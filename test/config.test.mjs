@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, server, cli } from "./helpers.mjs";
+import { spawnSync } from "node:child_process";
+import { sandbox, server, cli, BIN } from "./helpers.mjs";
 
 test("config set/get/reset, validation, broken file left alone", () => {
   const s = sandbox();
@@ -58,4 +59,12 @@ test("settings apply to the next call without restart, and allow_* caps the mast
     writeFileSync(join(s.config, "config.json"), "{ broken");
     assert.ok(!(await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true })).isError);
   } finally { srv.kill(); }
+});
+
+test("interactive menu works with piped input", () => {
+  const s = sandbox();
+  const r = spawnSync(process.execPath, [BIN, "config"], { env: s.env, input: "l\n4\ntrue\n\nq\n", encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /set to true\./);
+  assert.equal(cli(s.env, "config", "get", "claude.strict_read").stdout.trim(), "true");
 });

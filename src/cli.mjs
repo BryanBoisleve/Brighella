@@ -1,5 +1,5 @@
 // Command line entry point.
-import { createInterface } from "node:readline/promises";
+import { createInterface } from "node:readline";
 import { VERSION, configFile } from "./paths.mjs";
 import { SCHEMA, AGENTS, effective, getSetting, setSetting, resetSetting, resetAll, parseKey, ConfigError } from "./config.mjs";
 
@@ -42,11 +42,29 @@ function listSettings(agent) {
   }
 }
 
+// Line queue: works with a keyboard and with piped input (rl.question drops early lines).
+function prompter() {
+  const rl = createInterface({ input: process.stdin, terminal: process.stdin.isTTY });
+  const lines = [], waiters = [];
+  let closed = false;
+  rl.on("line", (l) => (waiters.length ? waiters.shift()(l) : lines.push(l)));
+  rl.on("close", () => { closed = true; while (waiters.length) waiters.shift()(null); });
+  return {
+    question(q) {
+      process.stdout.write(q);
+      if (lines.length) return Promise.resolve(lines.shift());
+      if (closed) return Promise.resolve(null);
+      return new Promise((r) => waiters.push(r));
+    },
+    close: () => rl.close(),
+  };
+}
+
 async function interactive() {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const rl = prompter();
   try {
     for (;;) {
-      const sec = (await rl.question("\nSection to edit: [g]lobal (both directions), [c]odex (Claude calls Codex), c[l]aude (Codex calls Claude), [q]uit: ")).trim().toLowerCase();
+      const sec = ((await rl.question("\nSection to edit: [g]lobal (both directions), [c]odex (Claude calls Codex), c[l]aude (Codex calls Claude), [q]uit: ")) ?? "q").trim().toLowerCase();
       if (!sec || sec === "q") return;
       const section = { g: "global", c: "codex", l: "claude" }[sec];
       if (!section) continue;
@@ -55,13 +73,13 @@ async function interactive() {
         const { values, sources } = effective(section === "global" ? null : section);
         console.log(`\n${section}:`);
         keys.forEach((k, i) => console.log(`  ${String(i + 1).padStart(2)}. ${k.padEnd(25)} ${JSON.stringify(values[k]).padEnd(22)} ${sources[k]}`));
-        const n = (await rl.question("Number to change (Enter to go back): ")).trim();
+        const n = ((await rl.question("Number to change (Enter to go back): ")) ?? "").trim();
         if (!n) break;
         const key = keys[Number(n) - 1];
         if (!key) continue;
         const s = SCHEMA[key];
         console.log(`${key}: ${s.desc}${s.values ? ` Values: ${s.values.join(", ")}.` : ""}${s.type === "list" ? " Comma-separated." : ""}`);
-        const v = await rl.question("New value (Enter to keep, \"reset\" for the default): ");
+        const v = (await rl.question("New value (Enter to keep, \"reset\" for the default): ")) ?? "";
         if (!v.trim()) continue;
         const full = section === "global" ? key : `${section}.${key}`;
         try {
