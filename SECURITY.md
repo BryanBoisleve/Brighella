@@ -16,8 +16,8 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 
 ## What each agent can change
 
-- Read-only calls (the default): no file changes. Codex runs `-s read-only`. Claude only has Read, Grep and Glob.
-- `write=true`: Codex runs `-s workspace-write` with network off. Claude gets Edit and Write with `acceptEdits`, which accepts edits inside `cwd` only. Claude gets no shell.
+- Read-only calls (the default): no file changes. Codex runs under its `:read-only`-based profile (`-s read-only` on older Codex). Claude only has Read, Grep and Glob.
+- `write=true`: Codex runs under its `:workspace`-based profile (`-s workspace-write` on older Codex), writes limited to `cwd`, network off. Claude gets Edit and Write with `acceptEdits`, which accepts edits inside `cwd` only. Claude gets no shell.
 - Brighella never uses `--dangerously-bypass-approvals-and-sandbox` or `bypassPermissions`.
 - `setup` pre-approves `ask_claude` and `get_job` in Codex: `codex exec` has no human to approve them. They run with the limits above.
 
