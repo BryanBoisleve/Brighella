@@ -26,7 +26,7 @@ export const SCHEMA = {
   allow_web_search:   { type: "bool", default: true, desc: "Allow calls with web_search=true." },
   allow_background:   { type: "bool", default: true, desc: "Allow calls with background=true." },
   strict_read:        { type: "bool", default: false, agents: ["claude"], desc: "Claude may only read inside cwd. Not enforceable for Codex (see SECURITY.md)." },
-  deny_paths:         { type: "list", default: DEFAULT_DENY, agents: ["claude"], desc: "Paths Claude may never read or edit. Not enforceable for Codex." },
+  deny_paths:         { type: "list", default: DEFAULT_DENY, desc: "Paths the agent may never read or edit (Codex: needs Codex 0.180+ permission profiles)." },
   subagents:          { type: "bool", default: false, agents: ["codex"], desc: "Let Codex start its own sub-agents (uses more quota)." },
   effort:             { type: "enum", values: EFFORTS, default: "medium", desc: "Default reasoning effort." },
   max_effort:         { type: "enum", values: EFFORTS, default: "medium", desc: "Highest effort a call may ask for." },

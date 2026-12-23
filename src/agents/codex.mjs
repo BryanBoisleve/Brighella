@@ -4,6 +4,31 @@ import { readFileSync } from "node:fs";
 
 const capsCache = new Map();
 
+// TOML inline value for -c overrides (JSON strings are valid TOML basic strings).
+const toml = (v) => (typeof v === "string" ? JSON.stringify(v)
+  : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(", ")}}`);
+
+// Brighella's deny_paths -> Codex permission-profile filesystem entries.
+// "~/x/**" and "/x/**" become the folder itself (a denied folder covers its subtree);
+// relative patterns ("**/.env", "*.pem") apply under the project roots.
+export function codexFilesystem(denyPaths) {
+  const fs = {}, project = {};
+  for (const raw of denyPaths || []) {
+    const p = raw.trim();
+    if (!p) continue;
+    if (p.startsWith("~/") || p.startsWith("/")) fs[p.replace(/\/\*\*$/, "") || p] = "deny";
+    else project[p.startsWith("**/") ? p : `**/${p}`] = "deny";
+  }
+  if (Object.keys(project).length) fs[":project_roots"] = project;
+  return fs;
+}
+const PROFILE = "brighella";
+const profileArgs = (write, denyPaths) => [
+  "-c", `default_permissions="${PROFILE}"`,
+  "-c", `permissions.${PROFILE}.extends="${write ? ":workspace" : ":read-only"}"`,
+  ...(denyPaths?.length ? ["-c", `permissions.${PROFILE}.filesystem=${toml(codexFilesystem(denyPaths))}`] : []),
+];
+
 export default {
   id: "codex",
   label: "Codex",
@@ -11,13 +36,14 @@ export default {
   binName: "codex",
   binSetting: "codex_bin",
   envBin: "BRIGHELLA_CODEX_BIN",
-  enforcesDenyPaths: false,
+  // Enforced through a Codex permission profile when the installed Codex supports them (0.180+).
+  enforcesDenyPaths: (caps) => !!caps.permissionProfiles,
   usesOutFile: true,
 
   description:
     "Hand a task or a question to Codex (OpenAI, uses your ChatGPT plan) and get its final answer. " +
     "Sandbox: read-only by default; write=true lets it edit files inside cwd only; its shell commands never get network; " +
-    "built-in web search only with web_search=true. Note: Codex can READ files anywhere on this machine, cwd only limits writing. " +
+    "built-in web search only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied by the sandbox; other files outside cwd stay readable. " +
     "Write calls lock the folder against other conversations and return the list of changed files. " +
     "Returns a session_id: pass it back to continue the same Codex session (it keeps its original sandbox). " +
     "background=true returns a job id at once: read the result with get_job.",
@@ -40,6 +66,10 @@ export default {
       skipGitCheck: has("--skip-git-repo-check"),
       outFile: has("-o") || has("--output-last-message"),
       resume: /\bresume\b/.test(help),
+      // Permission profiles are not in --help: probe them with a command that loads the config
+      // and calls no model.
+      permissionProfiles: spawnSync(bin, ["mcp", "list", ...profileArgs(false, ["~/.brighella-probe", "**/.env"])],
+        { encoding: "utf8", timeout: 20_000 }).status === 0,
     };
     capsCache.set(bin, caps);
     return caps;
@@ -53,9 +83,13 @@ export default {
     common.push("--json");
     if (caps.outFile) common.push("-o", o.outFile);
     if (o.model) common.push("-m", o.model);
-    if (o.sessionId) return ["exec", "resume", o.sessionId, ...common, o.prompt];
-    return ["exec", "-C", o.cwd, "-s", o.write ? "workspace-write" : "read-only",
-      "-c", "sandbox_workspace_write.network_access=false",
+    // With profiles: reads of deny_paths are refused by the sandbox, network stays off, writes
+    // only in cwd for write calls. Without (older Codex): the plain -s sandbox modes.
+    const sandbox = caps.permissionProfiles
+      ? profileArgs(o.write, o.denyPaths)
+      : ["-s", o.write ? "workspace-write" : "read-only", "-c", "sandbox_workspace_write.network_access=false"];
+    if (o.sessionId) return ["exec", "resume", o.sessionId, ...(caps.permissionProfiles ? sandbox : []), ...common, o.prompt];
+    return ["exec", "-C", o.cwd, ...sandbox,
       ...(caps.subagents ? [o.subagents ? "--subagents" : "--no-subagents"] : []),
       ...common, o.prompt];
   },

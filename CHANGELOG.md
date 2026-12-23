@@ -10,5 +10,6 @@ First public version.
 - Per-folder write lock across conversations, optional Claude Code edit hook.
 - Git checkpoint before write calls, list of changed files and undo command.
 - Cancellation kills the agent's whole process group and frees the lock.
-- Progress notifications, rate limit, loop guard, sensitive paths denied for Claude.
+- Progress notifications, rate limit, loop guard.
+- Sensitive paths (`deny_paths`) denied for both agents: Claude through permission rules, Codex through a permission profile enforced by its sandbox (Codex 0.180+, `-s` fallback before).
 - Settings file with `brighella config`, applied without restart; `setup`, `doctor`, `uninstall`.

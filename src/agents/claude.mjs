@@ -11,7 +11,7 @@ export default {
   binName: "claude",
   binSetting: "claude_bin",
   envBin: "BRIGHELLA_CLAUDE_BIN",
-  enforcesDenyPaths: true,
+  enforcesDenyPaths: () => true,
   usesOutFile: false,
 
   description:

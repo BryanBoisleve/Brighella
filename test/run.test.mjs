@@ -143,6 +143,43 @@ test("Claude agent: tools, permissions and deny rules follow the call and the se
   } finally { srv.kill(); }
 });
 
+test("Codex agent: permission profile denies sensitive paths", async () => {
+  const s = sandbox();
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_codex", { ...s.env, FAKE_ARGS_FILE: argsFile });
+  const last = () => JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l.startsWith('["exec"') && !l.includes("--help")).pop());
+  const cs = (a) => a.filter((_, i) => a[i - 1] === "-c");
+  try {
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    let a = last();
+    assert.ok(!a.includes("-s"), "the profile replaces -s");
+    assert.ok(cs(a).includes('default_permissions="brighella"'));
+    assert.ok(cs(a).includes('permissions.brighella.extends=":read-only"'));
+    const fsArg = cs(a).find((x) => x.startsWith("permissions.brighella.filesystem="));
+    assert.match(fsArg, /"~\/\.ssh"="deny"/);
+    assert.match(fsArg, /":project_roots"=\{"\*\*\/\.env"="deny"/);
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    assert.ok(cs(last()).includes('permissions.brighella.extends=":workspace"'));
+  } finally { srv.kill(); }
+});
+
+test("Codex agent without permission profiles falls back to -s", async () => {
+  const s = sandbox();
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_codex", { ...s.env, FAKE_ARGS_FILE: argsFile, FAKE_NO_PROFILES: "1" });
+  const last = () => JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l.startsWith('["exec"') && !l.includes("--help")).pop());
+  try {
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    let a = last();
+    assert.equal(a[a.indexOf("-s") + 1], "read-only");
+    assert.ok(!a.some((x) => x.startsWith("default_permissions")));
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    a = last();
+    assert.equal(a[a.indexOf("-s") + 1], "workspace-write");
+    assert.ok(a.includes("sandbox_workspace_write.network_access=false"));
+  } finally { srv.kill(); }
+});
+
 test("Codex agent: sandbox and options", async () => {
   const s = sandbox();
   const argsFile = join(s.root, "args.jsonl");
@@ -151,13 +188,10 @@ test("Codex agent: sandbox and options", async () => {
   try {
     await srv.call("ask_codex", { prompt: "x", cwd: s.work });
     let a = last();
-    assert.equal(a[a.indexOf("-s") + 1], "read-only");
     assert.ok(a.includes("--no-subagents"));
     assert.equal(a[a.indexOf("--web-search") + 1], "disabled");
     await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true, web_search: true, subagents: true });
     a = last();
-    assert.equal(a[a.indexOf("-s") + 1], "workspace-write");
-    assert.ok(a.includes("sandbox_workspace_write.network_access=false"));
     assert.ok(a.includes("--subagents"));
     assert.equal(a[a.indexOf("--web-search") + 1], "live");
   } finally { srv.kill(); }

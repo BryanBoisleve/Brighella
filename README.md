@@ -69,11 +69,12 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 
 | | Codex (called by Claude) | Claude (called by Codex) |
 |---|---|---|
-| Read-only call | `codex exec -s read-only` | tools Read, Grep, Glob |
-| `write=true` | `-s workspace-write`, writes limited to `cwd` | adds Edit, Write; edits accepted inside `cwd` only |
+| Read-only call | permission profile based on `:read-only` | tools Read, Grep, Glob |
+| `write=true` | profile based on `:workspace`, writes limited to `cwd` | adds Edit, Write; edits accepted inside `cwd` only |
 | Shell | sandboxed, no network | none |
 | `web_search=true` | built-in live web search | WebSearch, WebFetch |
-| Reads outside `cwd` | **yes, anywhere this user can read** | yes, except `deny_paths`; inside `cwd` only with `strict_read` |
+| `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules |
+| Other reads outside `cwd` | yes | yes; inside `cwd` only with `strict_read` |
 | MCP servers | your Codex config | none (`--strict-mcp-config`) |
 
 Anything that would need a permission prompt is refused automatically: nobody is there to answer it. See [SECURITY.md](SECURITY.md) for what is sent to OpenAI and Anthropic, and for the limits.
@@ -108,7 +109,7 @@ A key without prefix applies to both directions; `codex.<key>` applies when Clau
 | `allow_web_search` | `true` | Allow `web_search=true`. |
 | `allow_background` | `true` | Allow `background=true`. |
 | `strict_read` | `false` | Claude only: reads limited to `cwd`. |
-| `deny_paths` | keys, `.env`, `~/.ssh`... | Claude only: paths never read or edited. |
+| `deny_paths` | keys, `.env`, `~/.ssh`... | Paths never read or edited, for both agents. |
 | `subagents` | `false` | Codex only: sub-agents by default. |
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
 | `model` | CLI default | Default model. |

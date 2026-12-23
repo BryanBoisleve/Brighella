@@ -52,7 +52,7 @@ Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `
 ## Ce que l'agent appelé peut faire
 
 - Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.
-- Codex : bac à sable `read-only` ou `workspace-write`, commandes sans réseau. **Codex peut lire tout ce que l'utilisateur peut lire** : sa CLI ne permet pas de limiter la lecture.
+- Codex : profil de permissions (`:read-only` ou `:workspace`), commandes sans réseau, chemins sensibles (`deny_paths`) refusés par le bac à sable (Codex 0.180 ou plus récent). Les autres fichiers hors de `cwd` restent lisibles.
 - Claude : Read, Grep et Glob ; Edit et Write en plus avec `write=true`, acceptés dans `cwd` seulement ; pas de shell ; chemins sensibles refusés (`deny_paths`) ; lecture limitée à `cwd` avec `strict_read`.
 - Toute demande de permission est refusée automatiquement.
 

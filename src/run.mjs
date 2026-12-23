@@ -126,7 +126,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     const snap = lockTarget && cfg.checkpoint ? snapshot(lockTarget, job.id, cfg.retention_days) : null;
     const outFile = join(tmp, "last.txt");
     const o = {
-      prompt: p.prompt, cwd: p.cwd, write: p.write, webSearch: p.webSearch, sessionId: p.sessionId,
+      prompt: p.prompt, cwd: p.cwd, write: p.write || (!!p.sessionId && !!lockTarget), webSearch: p.webSearch, sessionId: p.sessionId,
       effort: p.effort, subagents: p.subagents, model: p.model, outFile,
       denyPaths: cfg.deny_paths, strictRead: cfg.strict_read, maxBudgetUsd: cfg.max_budget_usd,
     };

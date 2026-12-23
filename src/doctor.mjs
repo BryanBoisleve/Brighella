@@ -77,7 +77,11 @@ export async function doctor() {
     }
     for (const p of problems) warn(`setting ignored: ${p}`);
   }
-  warn("Codex can read any file this user can read: deny_paths and strict_read only apply to Claude (see SECURITY.md).");
+  const cb = which("codex", process.env.BRIGHELLA_CODEX_BIN || g.codex_bin);
+  if (cb) {
+    if (codex.capabilities(cb).permissionProfiles) ok("Codex: deny_paths enforced by a permission profile (other files outside cwd stay readable; strict_read is Claude only)");
+    else warn("Codex: this version has no permission profiles, so it can read any file, deny_paths included. Upgrade Codex (0.180+). See SECURITY.md.");
+  }
 
   const locks = activeLocks();
   console.log(`\nLocks: ${locks.length ? "" : "none"}`);
