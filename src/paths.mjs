@@ -14,6 +14,9 @@ export function configDir() {
 export function stateDir() {
   return process.env.BRIGHELLA_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), NAME);
 }
+export function dataDir() {
+  return process.env.BRIGHELLA_DATA_DIR || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), NAME);
+}
 export const configFile = () => join(configDir(), "config.json");
 export const lockDir = () => join(stateDir(), "locks");
 export const jobsDir = () => join(stateDir(), "jobs");

@@ -1,9 +1,9 @@
 // setup / uninstall: register Brighella in Claude Code (exposes ask_codex) and Codex (exposes ask_claude).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
-import { PKG_DIR, VERSION, configDir } from "./paths.mjs";
+import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which } from "./proc.mjs";
 
@@ -13,13 +13,25 @@ const claudeSettings = () => join(homedir(), ".claude", "settings.json");
 const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
 const installFile = () => join(configDir(), "install.json");
 
-// How the MCP clients should start Brighella. From an npx cache the path is temporary, so use npx.
-export function launch(expose) {
-  if (PKG_DIR.includes(`${"/"}_npx${"/"}`)) {
-    const npx = which("npx") || "npx";
-    return { command: npx, args: ["-y", `brighella@${VERSION}`, "serve", "--expose", expose] };
+// Where the MCP clients start Brighella from. Run through npx (from npm or from GitHub), the
+// package sits in a temporary cache, so setup copies it to a stable folder first. A global
+// install or a git clone is used in place.
+const fromNpxCache = () => PKG_DIR.includes(`${"/"}_npx${"/"}`) || process.env.BRIGHELLA_FORCE_COPY === "1";
+export const installedDir = () => join(dataDir(), VERSION);
+let runDir = PKG_DIR;
+export function prepareInstall(dry) {
+  if (!fromNpxCache()) { runDir = PKG_DIR; return null; }
+  const dest = installedDir();
+  if (!dry) {
+    rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dest, { recursive: true });
+    for (const f of ["bin", "src", "package.json", "LICENSE"]) if (existsSync(join(PKG_DIR, f))) cpSync(join(PKG_DIR, f), join(dest, f), { recursive: true });
   }
-  return { command: nodeBin(), args: [join(PKG_DIR, "bin", "brighella.mjs"), "serve", "--expose", expose] };
+  runDir = dest;
+  return dest;
+}
+export function launch(expose) {
+  return { command: nodeBin(), args: [join(runDir, "bin", "brighella.mjs"), "serve", "--expose", expose] };
 }
 
 // Prefer the stable `node` from PATH (e.g. /opt/homebrew/bin/node) over a versioned path that
@@ -105,6 +117,8 @@ export function setup(opts = {}) {
   if (!codexBin) say("! codex not found in PATH: install Codex CLI, or set BRIGHELLA_CODEX_BIN.");
   if (!claudeBin || !codexBin) say("  Both CLIs are needed: each one is the agent of the other.");
   say(`${dry ? "Dry run, nothing is changed. " : ""}Brighella ${VERSION}`);
+  const copied = prepareInstall(dry);
+  if (copied) say(`- files: copied to ${copied} (the npx cache is temporary)`);
 
   if (!dry) {
     ensureFile();
@@ -215,7 +229,10 @@ export function uninstall(opts = {}) {
     say(`- Codex: server removed from ${codexToml()}`);
     delete record.codex;
   }
-  if (!record.claude && !record.codex) rmSync(installFile(), { force: true });
+  if (!record.claude && !record.codex) {
+    rmSync(installFile(), { force: true });
+    if (existsSync(dataDir())) { rmSync(dataDir(), { recursive: true, force: true }); say(`- files: removed ${dataDir()}`); }
+  }
   else writeFileSync(installFile(), JSON.stringify(record, null, 2) + "\n");
   say("Your settings file is kept; delete it with `rm -r " + configDir() + "` if you want.");
 }

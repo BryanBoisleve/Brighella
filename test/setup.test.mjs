@@ -59,6 +59,22 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   assert.match(readFileSync(join(h.s.root, "args.jsonl"), "utf8"), /"mcp","remove","-s","user","brighella"/);
 });
 
+test("run through npx: setup copies the package to a stable folder, uninstall removes it", () => {
+  const h = home();
+  const data = join(h.s.root, "data");
+  const env = { ...h.env, BRIGHELLA_FORCE_COPY: "1", BRIGHELLA_DATA_DIR: data };
+  assert.equal(cli(env, "setup").status, 0);
+  const version = JSON.parse(readFileSync(join(BIN, "..", "..", "package.json"), "utf8")).version;
+  const copy = join(data, version, "bin", "brighella.mjs");
+  assert.ok(existsSync(copy) && existsSync(join(data, version, "src", "server.mjs")));
+  assert.ok(readFileSync(h.tomlFile, "utf8").includes(JSON.stringify(copy)), "Codex starts the copy");
+  assert.match(readFileSync(join(h.s.root, "args.jsonl"), "utf8"), new RegExp(copy.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")));
+  const r = spawnSync(process.execPath, [copy, "--version"], { encoding: "utf8" });
+  assert.equal(r.stdout.trim(), version, "the copy runs on its own");
+  assert.equal(cli(env, "uninstall").status, 0);
+  assert.ok(!existsSync(data), "uninstall removes the copy");
+});
+
 test("--only codex leaves Claude Code alone, --no-hook removes the hook", () => {
   const h = home();
   cli(h.env, "setup", "--hook");

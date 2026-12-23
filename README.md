@@ -23,9 +23,11 @@ Brighella has no dependencies.
 ## Install
 
 ```sh
-npx brighella setup          # add --hook for the edit lock in Claude Code (see below)
-npx brighella doctor         # check that everything is in place
+npx github:BryanBoisleve/Brighella setup     # add --hook for the edit lock in Claude Code (see below)
+npx github:BryanBoisleve/Brighella doctor    # check that everything is in place
 ```
+
+Once the package is on npm, `npx brighella setup` does the same. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -35,7 +37,7 @@ npx brighella doctor         # check that everything is in place
 
 Restart Claude Code and Codex afterwards. Options: `--only claude|codex`, `--hook` / `--no-hook`, `--dry-run`.
 
-Prefer a global install? `npm i -g brighella && brighella setup`: the clients then start Brighella from that install instead of through npx.
+Prefer a git clone or a global install? `git clone https://github.com/BryanBoisleve/Brighella && node Brighella/bin/brighella.mjs setup`: the clients then start Brighella from that folder.
 
 ## Use
 
@@ -130,11 +132,12 @@ If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeou
 |---|---|
 | `~/.config/brighella/config.json` | settings (`$XDG_CONFIG_HOME`, or `BRIGHELLA_CONFIG_DIR`) |
 | `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job outputs (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`) |
+| `~/.local/share/brighella/<version>/` | the copy started by the clients, when set up through npx (`$XDG_DATA_HOME`, or `BRIGHELLA_DATA_DIR`) |
 
 ## Uninstall
 
 ```sh
-npx brighella uninstall      # removes both registrations, restores settings.json and config.toml
+npx github:BryanBoisleve/Brighella uninstall   # removes both registrations and the copy, restores settings.json and config.toml
 ```
 
 Your settings file is kept; delete `~/.config/brighella` if you want.

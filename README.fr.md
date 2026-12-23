@@ -23,9 +23,11 @@ Brighella n'a aucune dépendance.
 ## Installation
 
 ```sh
-npx brighella setup          # ajouter --hook pour le verrou des modifications dans Claude Code
-npx brighella doctor         # vérifier que tout est en place
+npx github:BryanBoisleve/Brighella setup     # ajouter --hook pour le verrou des modifications dans Claude Code
+npx github:BryanBoisleve/Brighella doctor    # vérifier que tout est en place
 ```
+
+Une fois le paquet publié sur npm, `npx brighella setup` fera la même chose. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
@@ -82,10 +84,10 @@ Une clé sans préfixe vaut pour les deux sens ; `codex.<clé>` quand Claude app
 ## Désinstallation
 
 ```sh
-npx brighella uninstall
+npx github:BryanBoisleve/Brighella uninstall
 ```
 
-Retire les deux enregistrements et remet `settings.json` et `config.toml` comme avant. Le fichier de réglages est gardé.
+Retire les deux enregistrements et la copie, et remet `settings.json` et `config.toml` comme avant. Le fichier de réglages est gardé.
 
 ## Développement
 
