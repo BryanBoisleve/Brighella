@@ -150,6 +150,8 @@ npm test            # protocol, locks, cancellation, checkpoints, jobs, settings
 npm run test:live   # real round trips in both directions (uses a little quota)
 ```
 
+CI runs `npm test` on Linux (Node 20 and 22). GitHub's hosted macOS runners are often unavailable, so macOS is tested locally before each release (`npm test` and `npm run test:live`).
+
 Brighella reads the options each CLI offers (`--help`) and skips the ones it does not find, so a CLI update degrades gracefully instead of breaking calls. `brighella doctor` shows the versions it was tested with.
 
 ## License
