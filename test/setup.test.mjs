@@ -1,0 +1,94 @@
+// setup / uninstall in a temporary HOME, with fake CLIs. Real config files are never touched.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { sandbox, cli, BIN, server, sleep } from "./helpers.mjs";
+
+function home() {
+  const s = sandbox();
+  const env = { ...s.env, HOME: s.home, CODEX_HOME: join(s.home, ".codex"), FAKE_ARGS_FILE: join(s.root, "args.jsonl") };
+  mkdirSync(join(s.home, ".claude"), { recursive: true });
+  mkdirSync(join(s.home, ".codex"), { recursive: true });
+  const settings = `{\n  "model": "opus",\n  "env": {\n    "FOO": "1"\n  }\n}\n`;
+  const toml = `model = "gpt"\n\n[mcp_servers.other]\ncommand = "x"\n`;
+  writeFileSync(join(s.home, ".claude", "settings.json"), settings);
+  writeFileSync(join(s.home, ".codex", "config.toml"), toml);
+  return { s, env, settings, toml, settingsFile: join(s.home, ".claude", "settings.json"), tomlFile: join(s.home, ".codex", "config.toml") };
+}
+
+test("dry run changes nothing", () => {
+  const h = home();
+  const r = cli(h.env, "setup", "--dry-run");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Dry run/);
+  assert.equal(readFileSync(h.settingsFile, "utf8"), h.settings);
+  assert.equal(readFileSync(h.tomlFile, "utf8"), h.toml);
+  assert.ok(!existsSync(join(h.s.config, "config.json")));
+});
+
+test("setup registers both sides, uninstall restores the files exactly", () => {
+  const h = home();
+  const r = cli(h.env, "setup", "--hook");
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const calls = readFileSync(join(h.s.root, "args.jsonl"), "utf8");
+  assert.match(calls, /"mcp","add-json","-s","user","brighella"/);
+  assert.match(calls, /ask_codex/);
+  const settings = JSON.parse(readFileSync(h.settingsFile, "utf8"));
+  assert.equal(settings.env.MCP_TOOL_TIMEOUT, "660000");
+  assert.equal(settings.env.FOO, "1");
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /brighella\.mjs' hook$|brighella\.mjs hook$/);
+  const toml = readFileSync(h.tomlFile, "utf8");
+  assert.ok(toml.startsWith(h.toml.trimEnd()), "existing Codex config kept");
+  assert.match(toml, /\[mcp_servers\.brighella\]\ncommand = ".+"\nargs = \[.*"--expose", "ask_claude"\]/);
+  assert.match(toml, /tool_timeout_sec = 660/);
+  assert.match(toml, /\[mcp_servers\.brighella\.tools\.ask_claude\]\napproval_mode = "approve"/);
+  assert.ok(existsSync(`${h.settingsFile}.bak-brighella`) && existsSync(`${h.tomlFile}.bak-brighella`));
+  assert.match(cli(h.env, "config", "get", "claude_bin").stdout, /fakes\/claude/);
+
+  // setup twice is idempotent
+  assert.equal(cli(h.env, "setup").status, 0);
+  assert.equal((readFileSync(h.tomlFile, "utf8").match(/\[mcp_servers\.brighella\]/g) || []).length, 1);
+  assert.equal(JSON.parse(readFileSync(h.settingsFile, "utf8")).hooks.PreToolUse.length, 1, "hook kept, not duplicated");
+
+  const u = cli(h.env, "uninstall");
+  assert.equal(u.status, 0, u.stderr);
+  assert.equal(readFileSync(h.settingsFile, "utf8"), h.settings, "settings.json identical to before");
+  assert.equal(readFileSync(h.tomlFile, "utf8"), h.toml, "config.toml identical to before");
+  assert.match(readFileSync(join(h.s.root, "args.jsonl"), "utf8"), /"mcp","remove","-s","user","brighella"/);
+});
+
+test("--only codex leaves Claude Code alone, --no-hook removes the hook", () => {
+  const h = home();
+  cli(h.env, "setup", "--hook");
+  assert.equal(cli(h.env, "setup", "--no-hook").status, 0);
+  assert.equal(JSON.parse(readFileSync(h.settingsFile, "utf8")).hooks, undefined);
+  cli(h.env, "uninstall");
+  const h2 = home();
+  assert.equal(cli(h2.env, "setup", "--only", "codex").status, 0);
+  assert.equal(readFileSync(h2.settingsFile, "utf8"), h2.settings);
+  assert.match(readFileSync(h2.tomlFile, "utf8"), /mcp_servers\.brighella/);
+});
+
+test("hook blocks the master's edits in a folder an agent is writing in", async () => {
+  const h = home();
+  const srv = server("ask_codex", { ...h.env, FAKE_MS: "3000" });
+  const runHook = (file, extraEnv = {}) => spawnSync(process.execPath, [BIN, "hook"], {
+    input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: file }, cwd: h.s.work }),
+    env: { ...h.env, ...extraEnv }, encoding: "utf8",
+  });
+  try {
+    assert.equal(runHook(join(h.s.work, "a.txt")).status, 0, "no lock: allowed");
+    const call = srv.call("ask_codex", { prompt: "x", cwd: h.s.work, write: true });
+    for (let i = 0; i < 60; i++) { if (existsSync(join(h.s.state, "locks")) && runHook(join(h.s.work, "a.txt")).status === 2) break; await sleep(50); }
+    const r = runHook(join(h.s.work, "new", "deep.txt"));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /Codex is writing in/);
+    assert.equal(runHook(join(h.s.root, "elsewhere.txt")).status, 0, "other folders are free");
+    const lock = JSON.parse(readFileSync(join(h.s.state, "locks", spawnSync("ls", [join(h.s.state, "locks")], { encoding: "utf8" }).stdout.split("\n").find((f) => f.endsWith(".lock"))), "utf8"));
+    assert.equal(runHook(join(h.s.work, "a.txt"), { BRIGHELLA_JOB: lock.job }).status, 0, "the agent holding the lock may edit");
+    await call;
+    assert.equal(runHook(join(h.s.work, "a.txt")).status, 0, "lock released: allowed");
+  } finally { srv.kill(); }
+});

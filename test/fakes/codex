@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+// Fake Codex CLI for tests. Behaviour from env: FAKE_MS, FAKE_WRITE, FAKE_OUT_CHARS, FAKE_FAIL,
+// FAKE_ARGS_FILE (appends argv as JSON), FAKE_CHILD_PID_FILE (spawns a long-lived child).
+import { writeFileSync, appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGS_FILE) appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(args) + "\n");
+if (args[0] === "--version") { console.log("codex-cli 0.180.0"); process.exit(0); }
+if (args[0] === "exec" && args.includes("--help")) {
+  console.log("Usage: codex exec [OPTIONS] [PROMPT]\n  resume  Resume a session\n  -s, --sandbox <MODE>\n  --effort <E>\n  --web-search <M>\n  --subagents\n  --no-subagents\n  --skip-git-repo-check\n  --json\n  -o, --output-last-message <FILE>\n  -C, --cd <DIR>");
+  process.exit(0);
+}
+if (args[0] === "mcp") process.exit(args[1] === "get" ? 1 : 0);
+if (args[0] !== "exec") process.exit(0);
+const out = args[args.indexOf("-o") + 1];
+const resumed = args[1] === "resume" ? args[2] : null;
+const cdIdx = args.indexOf("-C");
+const cwd = cdIdx > -1 ? args[cdIdx + 1] : process.cwd();
+const id = resumed || randomUUID();
+console.log(JSON.stringify({ type: "thread.started", thread_id: id }));
+console.log(JSON.stringify({ type: "item.started", item: { type: "command_execution", command: "ls -la" } }));
+if (process.env.FAKE_CHILD_PID_FILE) {
+  const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: "ignore" });
+  writeFileSync(process.env.FAKE_CHILD_PID_FILE, String(c.pid));
+}
+setTimeout(() => {
+  if (process.env.FAKE_FAIL) { console.error("fake failure: " + process.env.FAKE_FAIL); process.exit(3); }
+  if (process.env.FAKE_WRITE) writeFileSync(join(cwd, process.env.FAKE_WRITE), "written by fake codex\n");
+  const text = process.env.FAKE_OUT_CHARS ? "x".repeat(Number(process.env.FAKE_OUT_CHARS)) : "fait";
+  writeFileSync(out, text);
+  console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
+  console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3 } }));
+  process.exit(0);
+}, Number(process.env.FAKE_MS || 300));

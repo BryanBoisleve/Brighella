@@ -1,0 +1,113 @@
+// Adapter: Claude Code as the called agent (`claude -p --output-format stream-json`).
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+
+const capsCache = new Map();
+
+export default {
+  id: "claude",
+  label: "Claude",
+  tool: "ask_claude",
+  binName: "claude",
+  binSetting: "claude_bin",
+  envBin: "BRIGHELLA_CLAUDE_BIN",
+  enforcesDenyPaths: true,
+  usesOutFile: false,
+
+  description:
+    "Hand a task or a question to Claude (Anthropic, uses your Claude plan) and get its final answer. " +
+    "Claude works in cwd with Read, Grep and Glob; write=true adds Edit and Write, accepted inside cwd only; no shell; " +
+    "web tools only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied. " +
+    "Write calls lock the folder against other conversations and return the list of changed files. " +
+    "Returns a session_id: pass it back to continue the same Claude session. " +
+    "background=true returns a job id at once: read the result with get_job.",
+
+  extraSchema: {
+    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Effort level (default from settings, capped by max_effort)." },
+    model: { type: "string", description: "Claude model, e.g. sonnet to save quota. Default from settings." },
+  },
+
+  capabilities(bin) {
+    if (capsCache.has(bin)) return capsCache.get(bin);
+    const r = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });
+    const help = `${r.stdout || ""}${r.stderr || ""}`;
+    const has = (flag) => help.includes(flag);
+    const caps = {
+      ok: r.status === 0,
+      tools: has("--tools"),
+      allowedTools: has("--allowed-tools") || has("--allowedTools"),
+      permissionPrompts: has("--permission-prompts"),
+      manualMode: /"manual"/.test(help),
+      effort: has("--effort"),
+      budget: has("--max-budget-usd"),
+      sessionId: has("--session-id"),
+      strictMcp: has("--strict-mcp-config"),
+      noSlash: has("--disable-slash-commands"),
+      settings: has("--settings"),
+    };
+    capsCache.set(bin, caps);
+    return caps;
+  },
+
+  build(o, caps) {
+    const tools = ["Read", "Grep", "Glob"];
+    const allowed = o.strictRead ? [] : ["Read", "Grep", "Glob"];
+    if (o.write) tools.push("Edit", "Write", "NotebookEdit");
+    if (o.webSearch) { tools.push("WebSearch", "WebFetch"); allowed.push("WebSearch", "WebFetch"); }
+
+    const deny = [];
+    for (const p of o.denyPaths || []) for (const t of ["Read", "Edit", "Write"]) deny.push(`${t}(${p})`);
+
+    const args = ["-p", "--output-format", "stream-json", "--verbose"];
+    if (caps.strictMcp) args.push("--strict-mcp-config"); // no MCP servers at all: no loop back
+    if (caps.noSlash) args.push("--disable-slash-commands");
+    if (caps.tools) args.push("--tools", tools.join(","));
+    if (caps.allowedTools && allowed.length) args.push("--allowed-tools", allowed.join(","));
+    args.push("--permission-mode", o.write ? "acceptEdits" : caps.manualMode ? "manual" : "default");
+    if (caps.permissionPrompts) args.push("--permission-prompts", "none");
+    if (caps.settings && deny.length) args.push("--settings", JSON.stringify({ permissions: { deny } }));
+    if (o.model) args.push("--model", o.model);
+    if (caps.effort && o.effort) args.push("--effort", o.effort);
+    if (caps.budget && o.maxBudgetUsd != null) args.push("--max-budget-usd", String(o.maxBudgetUsd));
+    if (o.sessionId) args.push("--resume", o.sessionId);
+    else if (caps.sessionId) args.push("--session-id", (o.newSessionId = randomUUID()));
+    args.push("--", o.prompt);
+    return args;
+  },
+
+  parse(line, st) {
+    let ev;
+    try { ev = JSON.parse(line); } catch { return null; }
+    if (ev.session_id && !st.sessionId) st.sessionId = ev.session_id;
+    if (ev.type === "result") {
+      st.final = typeof ev.result === "string" ? ev.result : st.final;
+      st.usage = { ...(ev.usage || {}), cost: ev.total_cost_usd, turns: ev.num_turns };
+      if (ev.is_error) st.error = ev.result || ev.subtype || "error";
+      return null;
+    }
+    if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
+      const uses = ev.message.content.filter((c) => c.type === "tool_use");
+      if (uses.length) {
+        return uses.map((u) => {
+          const i = u.input || {};
+          const target = i.file_path || i.path || i.pattern || i.query || i.url || "";
+          return `${u.name}${target ? ` ${String(target).slice(0, 120)}` : ""}`;
+        }).join("; ");
+      }
+    }
+    return null;
+  },
+
+  finalText(st) { return st.final || ""; },
+
+  usageText(st) {
+    const u = st.usage;
+    if (!u) return "";
+    const parts = [];
+    if (u.input_tokens !== undefined) parts.push(`${u.input_tokens} in`);
+    if (u.output_tokens !== undefined) parts.push(`${u.output_tokens} out`);
+    let s = parts.length ? `tokens: ${parts.join(", ")}` : "";
+    if (typeof u.cost === "number") s += `${s ? ", " : ""}cost: $${u.cost.toFixed(4)}`;
+    return s;
+  },
+};

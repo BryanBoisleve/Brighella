@@ -1,0 +1,66 @@
+// Test helpers: an isolated environment and an MCP client for a Brighella server process.
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+
+export const HERE = dirname(fileURLToPath(import.meta.url));
+export const BIN = join(HERE, "..", "bin", "brighella.mjs");
+export const FAKES = join(HERE, "fakes");
+
+// Fresh config/state/home folders and a work folder.
+export function sandbox() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-test-")));
+  const dirs = { root, config: join(root, "config"), state: join(root, "state"), home: join(root, "home"), work: join(root, "work") };
+  for (const d of [dirs.home, dirs.work]) mkdirSync(d, { recursive: true });
+  dirs.env = {
+    ...process.env,
+    BRIGHELLA_CONFIG_DIR: dirs.config, BRIGHELLA_STATE_DIR: dirs.state,
+    BRIGHELLA_CODEX_BIN: join(FAKES, "codex"), BRIGHELLA_CLAUDE_BIN: join(FAKES, "claude"),
+    BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "",
+  };
+  delete dirs.env.BRIGHELLA_DEPTH;
+  return dirs;
+}
+
+export function cli(env, ...args) {
+  return spawnSync(process.execPath, [BIN, ...args], { env, encoding: "utf8" });
+}
+
+export function server(expose, env, extra = {}) {
+  const p = spawn(process.execPath, [BIN, "serve", "--expose", expose], { stdio: ["pipe", "pipe", "inherit"], env: { ...env, ...extra } });
+  const pending = new Map();
+  const progress = [];
+  let buf = "", next = 1;
+  p.stdout.on("data", (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) > -1) {
+      const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      if (m.method === "notifications/progress") { progress.push(m.params); continue; }
+      pending.get(m.id)?.(m); pending.delete(m.id);
+    }
+  });
+  const write = (m) => p.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  const request = (method, params) => {
+    const id = next++;
+    const t0 = Date.now();
+    const promise = new Promise((resolve) => pending.set(id, (m) => resolve({ ...m, ms: Date.now() - t0 })));
+    write({ id, method, params });
+    return { id, promise };
+  };
+  // Tool call: resolves to { text, isError, ms }.
+  const call = (name, args, meta) => {
+    const { id, promise } = request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) });
+    const done = promise.then((m) => ({ text: m.result?.content?.[0]?.text ?? m.error?.message, isError: !!m.result?.isError || !!m.error, ms: m.ms, raw: m }));
+    done.id = id;
+    return done;
+  };
+  return { call, request, notify: (method, params) => write({ method, params }), progress, proc: p, kill: () => p.kill() };
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sid = (t) => (t.match(/\[session_id: ([^\]]+)\]/) || [])[1];
+export const jobId = (t) => (t.match(/job_id: ([0-9a-f]{8})/) || t.match(/job ([0-9a-f]{8})/) || [])[1];
+export function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }

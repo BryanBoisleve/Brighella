@@ -1,0 +1,19 @@
+{
+  "name": "brighella",
+  "version": "0.1.0",
+  "description": "Claude Code and Codex CLI as each other's agent, over MCP: either one can be the master.",
+  "type": "module",
+  "bin": { "brighella": "bin/brighella.mjs" },
+  "files": ["bin/", "src/", "README.md", "README.fr.md", "SECURITY.md", "LICENSE", "CHANGELOG.md"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:live": "node test/live.mjs"
+  },
+  "keywords": ["mcp", "claude", "claude-code", "codex", "openai", "anthropic", "agents", "model-context-protocol"],
+  "license": "MIT",
+  "author": "Bryan Boisleve",
+  "repository": { "type": "git", "url": "git+https://github.com/BryanBoisleve/Brighella.git" },
+  "homepage": "https://github.com/BryanBoisleve/Brighella#readme",
+  "bugs": { "url": "https://github.com/BryanBoisleve/Brighella/issues" }
+}

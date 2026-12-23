@@ -1,0 +1,153 @@
+# Brighella
+
+**Claude Code and Codex CLI as each other's agent, over MCP.** Either one can be the master: Claude Code gets an `ask_codex` tool, Codex gets an `ask_claude` tool. The agent being called works for real (reads files, edits them when allowed, keeps its session), inside a sandbox, with the same safety rules in both directions.
+
+[Version française](README.fr.md)
+
+```
+Claude Code ──ask_codex──▶ Brighella ──▶ codex exec   (Codex works in your folder)
+Codex CLI   ──ask_claude─▶ Brighella ──▶ claude -p    (Claude works in your folder)
+```
+
+Use it to get a second opinion, hand a side task to the other agent, or let each model do what it is best at, with your existing Claude and ChatGPT plans. No API key, no extra cost beyond your plans' quota.
+
+## Requirements
+
+- Node.js 20 or newer
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), signed in
+- [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
+- macOS or Linux (Windows is untested)
+
+Brighella has no dependencies.
+
+## Install
+
+```sh
+npx brighella setup          # add --hook for the edit lock in Claude Code (see below)
+npx brighella doctor         # check that everything is in place
+```
+
+`setup` shows what it changes and backs up each file first (`*.bak-brighella`):
+
+- Claude Code: an MCP server `brighella` (user scope) exposing `ask_codex`, and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json` so long calls are not cut off;
+- Codex: an MCP server `brighella` in `~/.codex/config.toml` exposing `ask_claude`, with a matching tool timeout, and `ask_claude` / `get_job` pre-approved (`codex exec` cannot ask a human);
+- a settings file, `~/.config/brighella/config.json`.
+
+Restart Claude Code and Codex afterwards. Options: `--only claude|codex`, `--hook` / `--no-hook`, `--dry-run`.
+
+Prefer a global install? `npm i -g brighella && brighella setup`: the clients then start Brighella from that install instead of through npx.
+
+## Use
+
+Just ask, in either tool:
+
+> Ask Codex to review the error handling in src/server.ts and list concrete bugs.
+
+> Use ask_claude to write the tests for parser.py, with write enabled.
+
+Tool parameters (same in both directions):
+
+| Parameter | Meaning |
+|---|---|
+| `prompt`, `cwd` | Required. Instructions, and the absolute path of the working folder. |
+| `write` | Let the agent edit files inside `cwd` (default false: read-only). |
+| `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
+| `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). |
+| `effort` | Reasoning effort, capped by your `max_effort` setting. |
+| `model` | Claude only: e.g. `sonnet` or `haiku` to save quota. |
+| `subagents` | Codex only: let Codex start its own sub-agents. |
+| `timeout_s` | Time limit, capped by your settings. |
+| `background` | Return a `job_id` at once; get the result later with `get_job`. |
+
+`get_job(job_id, wait_s?, offset?, cancel?)` waits for a background job, reads the rest of a long answer, or cancels a job.
+
+Each answer ends with a footer: files changed (for write calls), tokens or cost, `job_id`, `session_id`.
+
+## What the called agent may do
+
+| | Codex (called by Claude) | Claude (called by Codex) |
+|---|---|---|
+| Read-only call | `codex exec -s read-only` | tools Read, Grep, Glob |
+| `write=true` | `-s workspace-write`, writes limited to `cwd` | adds Edit, Write; edits accepted inside `cwd` only |
+| Shell | sandboxed, no network | none |
+| `web_search=true` | built-in live web search | WebSearch, WebFetch |
+| Reads outside `cwd` | **yes, anywhere this user can read** | yes, except `deny_paths`; inside `cwd` only with `strict_read` |
+| MCP servers | your Codex config | none (`--strict-mcp-config`) |
+
+Anything that would need a permission prompt is refused automatically: nobody is there to answer it. See [SECURITY.md](SECURITY.md) for what is sent to OpenAI and Anthropic, and for the limits.
+
+## Safety nets
+
+- **Folder lock.** A write call locks its folder (with its parents and subfolders) for every conversation on the machine. Another write call there waits (up to `lock_wait_s`, 5 min), then gets "Folder busy". Read-only calls are never blocked. Locks are freed when a call ends, fails, is cancelled, or when its process dies.
+- **Edit hook (optional, `setup --hook`).** Claude Code's own Edit and Write calls are blocked while an agent is writing in that folder for any conversation.
+- **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command to undo. Outside git, the changed files are listed (no undo).
+- **Cancellation.** Stopping the call in your client kills the agent and its child processes, and frees the lock.
+- **No loops.** An agent called by Brighella cannot call back through Brighella (`max_depth`).
+- **Long work.** Progress is reported while the agent works (clients that show MCP progress), `background=true` avoids client timeouts, and full answers are kept on disk and read in pages.
+
+## Settings
+
+Change them any time; they apply from the next call, no restart:
+
+```sh
+brighella config                              # interactive menu
+brighella config list                         # every value and where it comes from
+brighella config set codex.allow_write false  # Claude may no longer let Codex write
+brighella config set claude.model sonnet      # Codex calls Claude with Sonnet
+brighella config set max_calls_per_hour 30    # both directions
+brighella config reset codex.allow_write
+```
+
+A key without prefix applies to both directions; `codex.<key>` applies when Claude calls Codex, `claude.<key>` when Codex calls Claude. Environment variables override the file: `BRIGHELLA_<KEY>` or `BRIGHELLA_<AGENT>_<KEY>` (for example `BRIGHELLA_CODEX_EFFORT=low`). Call arguments come last, and can never go past the `allow_*` and `max_*` caps.
+
+| Setting | Default | |
+|---|---|---|
+| `allow_write` | `true` | Allow `write=true`. |
+| `allow_web_search` | `true` | Allow `web_search=true`. |
+| `allow_background` | `true` | Allow `background=true`. |
+| `strict_read` | `false` | Claude only: reads limited to `cwd`. |
+| `deny_paths` | keys, `.env`, `~/.ssh`... | Claude only: paths never read or edited. |
+| `subagents` | `false` | Codex only: sub-agents by default. |
+| `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
+| `model` | CLI default | Default model. |
+| `max_calls_per_hour` | none | Cap per direction, all conversations together. |
+| `max_budget_usd` | none | Claude only, API billing: cap per call. |
+| `timeout_s` / `max_timeout_s` | `600` / `600` | Default and highest time limit of a call, lock wait included. |
+| `background_max_timeout_s` | `3600` | Highest time limit of a background job. |
+| `lock_wait_s` | `300` | Wait for a busy folder. |
+| `lock`, `checkpoint` | `true` | Folder lock, checkpoints. |
+| `max_depth` | `1` | Allowed nesting of agent calls. |
+| `output_max_chars` | `60000` | Longest answer returned at once. |
+| `retention_days` | `30` | Kept job outputs, session records, checkpoint refs. |
+| `log_level` | `info` | `off`, `error`, `info`, `debug`. Prompts and answers are never logged. |
+| `codex_bin`, `claude_bin` | found in PATH | Set by `setup`. |
+
+If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeouts follow.
+
+## Files
+
+| | |
+|---|---|
+| `~/.config/brighella/config.json` | settings (`$XDG_CONFIG_HOME`, or `BRIGHELLA_CONFIG_DIR`) |
+| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job outputs (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`) |
+
+## Uninstall
+
+```sh
+npx brighella uninstall      # removes both registrations, restores settings.json and config.toml
+```
+
+Your settings file is kept; delete `~/.config/brighella` if you want.
+
+## Develop
+
+```sh
+npm test            # protocol, locks, cancellation, checkpoints, jobs, settings, setup: fake CLIs, no quota used
+npm run test:live   # real round trips in both directions (uses a little quota)
+```
+
+Brighella reads the options each CLI offers (`--help`) and skips the ones it does not find, so a CLI update degrades gracefully instead of breaking calls. `brighella doctor` shows the versions it was tested with.
+
+## License
+
+MIT. Brighella is not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.

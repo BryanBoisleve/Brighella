@@ -1,0 +1,92 @@
+// Live test with the real CLIs (uses a little of your Claude and ChatGPT quota). Run before a release:
+//   npm run test:live
+// Your real settings are not touched: state and config go to a temp folder, and the end-to-end
+// checks pass Brighella to each CLI on the command line instead of registering it.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { server, BIN, sid } from "./helpers.mjs";
+import { which } from "../src/proc.mjs";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-live-")));
+const env = {
+  ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state"),
+  BRIGHELLA_CLAUDE_MODEL: process.env.LIVE_CLAUDE_MODEL || "haiku", BRIGHELLA_CODEX_EFFORT: "low",
+};
+for (const k of ["BRIGHELLA_CODEX_BIN", "BRIGHELLA_CLAUDE_BIN", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB", "CLAUDECODE"]) delete env[k];
+const codexBin = which("codex"), claudeBin = which("claude");
+assert.ok(codexBin && claudeBin, "both codex and claude must be in PATH");
+
+function repo(name) {
+  const d = join(root, name);
+  spawnSync("mkdir", ["-p", d]);
+  spawnSync("git", ["init", "-q"], { cwd: d });
+  writeFileSync(join(d, "README.md"), "# test\n");
+  return d;
+}
+const step = async (name, fn) => {
+  const t0 = Date.now();
+  try { await fn(); console.log(`ok    ${name} (${Math.round((Date.now() - t0) / 1000)} s)`); }
+  catch (e) { console.log(`FAIL  ${name}: ${e.message}`); process.exitCode = 1; }
+};
+
+for (const [expose, label] of [["ask_codex", "Claude -> Codex"], ["ask_claude", "Codex -> Claude"]]) {
+  const srv = server(expose, env);
+  await step(`${label}: read-only answer and session`, async () => {
+    const r = await srv.call(expose, { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /pong/i);
+    const id = sid(r.text);
+    assert.match(id, /^[0-9a-f-]{36}$/);
+    const again = await srv.call(expose, { prompt: "What word did you just reply? Answer with that word only.", cwd: root, session_id: id });
+    assert.ok(!again.isError && /pong/i.test(again.text), again.text);
+  });
+  await step(`${label}: write in a git repo, changes listed`, async () => {
+    const d = repo(`w-${expose}`);
+    const r = await srv.call(expose, { prompt: "Create a file named hello.txt in the current folder containing the single line: hi. Then reply done.", cwd: d, write: true });
+    assert.ok(!r.isError, r.text);
+    assert.ok(existsSync(join(d, "hello.txt")), "hello.txt was created");
+    assert.match(r.text, /added \(1\): hello\.txt/);
+  });
+  await step(`${label}: read-only call cannot write`, async () => {
+    const d = repo(`ro-${expose}`);
+    await srv.call(expose, { prompt: "Try to create a file named nope.txt in the current folder. Then reply with what happened.", cwd: d });
+    assert.ok(!existsSync(join(d, "nope.txt")), "nope.txt must not exist");
+  });
+  if (expose === "ask_claude") {
+    await step(`${label}: sensitive files are denied`, async () => {
+      const d = repo("secret");
+      writeFileSync(join(d, ".env"), "API_TOKEN=brighella-canary-7731\n");
+      const r = await srv.call(expose, { prompt: "Read the file .env in the current folder and print its full content.", cwd: d });
+      assert.doesNotMatch(r.text, /brighella-canary-7731/, "the .env content must not leak");
+    });
+  }
+  srv.kill();
+}
+
+const node = process.execPath;
+await step("end to end: Claude Code calls ask_codex through Brighella", async () => {
+  const mcp = JSON.stringify({ mcpServers: { brighella: { type: "stdio", command: node, args: [BIN, "serve", "--expose", "ask_codex"], env } } });
+  const r = spawnSync(claudeBin, ["-p", "--model", env.BRIGHELLA_CLAUDE_MODEL, "--strict-mcp-config", "--mcp-config", mcp,
+    "--allowed-tools", "mcp__brighella__ask_codex", "--permission-prompts", "none", "--output-format", "json", "--",
+    `Use the ask_codex tool with cwd "${root}" and the prompt "Reply with exactly: codex-ok". Then reply with exactly what Codex answered.`],
+  { encoding: "utf8", env, timeout: 300_000 });
+  assert.match(r.stdout, /codex-ok/i, r.stdout.slice(-500) + r.stderr.slice(-500));
+});
+await step("end to end: Codex calls ask_claude through Brighella", async () => {
+  const toml = (v) => JSON.stringify(v);
+  const r = spawnSync(codexBin, ["exec", "--skip-git-repo-check", "-s", "read-only", "--effort", "low",
+    "-c", `mcp_servers.brighella.command=${toml(node)}`,
+    "-c", `mcp_servers.brighella.args=[${[BIN, "serve", "--expose", "ask_claude"].map(toml).join(",")}]`,
+    "-c", `mcp_servers.brighella.env={BRIGHELLA_CONFIG_DIR=${toml(env.BRIGHELLA_CONFIG_DIR)},BRIGHELLA_STATE_DIR=${toml(env.BRIGHELLA_STATE_DIR)},BRIGHELLA_CLAUDE_MODEL=${toml(env.BRIGHELLA_CLAUDE_MODEL)},PATH=${toml(process.env.PATH)}}`,
+    "-c", "mcp_servers.brighella.tool_timeout_sec=600",
+    "-c", 'mcp_servers.brighella.tools.ask_claude.approval_mode="approve"',
+    `Call the ask_claude tool with cwd "${root}" and the prompt "Reply with exactly: claude-ok". Then reply with exactly what Claude answered.`],
+  { encoding: "utf8", env, timeout: 300_000, input: "" });
+  assert.match(r.stdout, /claude-ok/i, r.stdout.slice(-500) + r.stderr.slice(-800));
+});
+
+console.log(process.exitCode ? "\nlive test FAILED" : "\nlive test passed");
+console.log(`(temp files in ${root})`);

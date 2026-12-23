@@ -1,0 +1,143 @@
+// MCP server over stdio (one JSON-RPC message per line). Exposes one agent tool plus get_job.
+import { createInterface } from "node:readline";
+import { readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import codex from "./agents/codex.mjs";
+import claude from "./agents/claude.mjs";
+import { prepare, start, getJob, pruneJobs, cancelAll, UserError } from "./run.mjs";
+import { effective } from "./config.mjs";
+import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
+import { killAll, depth } from "./proc.mjs";
+import { spawnedDir, VERSION } from "./paths.mjs";
+import { log } from "./log.mjs";
+
+export const ADAPTERS = { ask_codex: codex, ask_claude: claude };
+
+function toolList(adapter) {
+  return [
+    {
+      name: adapter.tool,
+      description: adapter.description,
+      inputSchema: {
+        type: "object",
+        properties: {
+          prompt: { type: "string", description: `Full instructions for ${adapter.label}.` },
+          cwd: { type: "string", description: "Absolute path of the working folder." },
+          write: { type: "boolean", description: "Allow editing files inside cwd (default false)." },
+          web_search: { type: "boolean", description: "Allow web search (default false)." },
+          session_id: { type: "string", description: `Continue an earlier ${adapter.label} session.` },
+          timeout_s: { type: "number", description: "Time limit in seconds, lock wait included (default and cap from settings)." },
+          background: { type: "boolean", description: "Return a job_id at once and run in the background; read the result with get_job." },
+          ...adapter.extraSchema,
+        },
+        required: ["prompt", "cwd"],
+      },
+    },
+    {
+      name: "get_job",
+      description: `Status or result of a ${adapter.label} job: wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          job_id: { type: "string", description: "The job_id returned by the call." },
+          wait_s: { type: "number", description: "Wait up to this many seconds for a running job (max 540)." },
+          offset: { type: "number", description: "Character offset to read the answer from." },
+          cancel: { type: "boolean", description: "Cancel the running job." },
+        },
+        required: ["job_id"],
+      },
+    },
+  ];
+}
+
+function housekeeping() {
+  try {
+    const { values } = effective(null);
+    pruneJobs(values.retention_days);
+    pruneSessions(values.retention_days);
+    activeLocks({ clean: true });
+    for (const f of readdirSync(spawnedDir())) if (!pidAlive(Number(f))) rmSync(join(spawnedDir(), f), { force: true });
+  } catch { /* nothing to clean */ }
+}
+
+export function serve(expose) {
+  const adapter = ADAPTERS[expose];
+  if (!adapter) { process.stderr.write("usage: brighella serve --expose ask_codex|ask_claude\n"); process.exit(2); }
+  housekeeping();
+  depth(); // walk the process tree once, before the first call
+
+  const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
+  const inflight = new Map(); // request id -> job
+  const cancelled = new Set();
+
+  const shutdown = (code) => { cancelAll(); killAll(); releaseAllLocks(); setTimeout(() => process.exit(code), 200).unref(); };
+  process.on("exit", () => { killAll(); releaseAllLocks(); });
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => shutdown(128));
+
+  async function callTool(id, params) {
+    const a = params.arguments || {};
+    const token = params._meta?.progressToken;
+    let n = 0, last = 0;
+    const onProgress = token === undefined ? undefined : (message) => {
+      const now = Date.now();
+      if (now - last < 500) return;
+      last = now;
+      send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: ++n, message: String(message).slice(0, 300) } });
+    };
+    if (params.name === "get_job") {
+      const { values } = effective(adapter.id);
+      return getJob(a, values.output_max_chars);
+    }
+    const p = prepare(adapter, a);
+    const job = start(p, { onProgress: p.background ? undefined : onProgress });
+    if (p.background) return `Started ${adapter.label} job ${job.id} in the background. Read it with get_job job_id="${job.id}" (wait_s to wait, cancel=true to stop).`;
+    inflight.set(id, job);
+    try { return await job.done; } finally { inflight.delete(id); }
+  }
+
+  async function handle(msg) {
+    const { id, method, params } = msg;
+    if (method === "notifications/cancelled") {
+      const rid = params?.requestId;
+      const job = inflight.get(rid);
+      if (job) { cancelled.add(rid); job.cancel(); log("info", { event: "cancel", job: job.id }); }
+      return;
+    }
+    if (id === undefined || id === null) return; // other notifications
+    try {
+      if (method === "initialize") {
+        return send({ jsonrpc: "2.0", id, result: {
+          protocolVersion: params?.protocolVersion || "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "brighella", version: VERSION },
+        } });
+      }
+      if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
+      if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools: toolList(adapter) } });
+      if (method === "tools/call") {
+        const names = toolList(adapter).map((t) => t.name);
+        if (!names.includes(params?.name)) return send({ jsonrpc: "2.0", id, error: { code: -32602, message: `unknown tool: ${params?.name}` } });
+        try {
+          const text = await callTool(id, params);
+          if (!cancelled.delete(id)) send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+        } catch (e) {
+          if (!(e instanceof UserError)) log("error", { event: "call-error", tool: params.name, message: String(e.message).slice(0, 300) });
+          if (!cancelled.delete(id)) send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: String(e.message || e) }], isError: true } });
+        }
+        return;
+      }
+      send({ jsonrpc: "2.0", id, error: { code: -32601, message: `method not supported: ${method}` } });
+    } catch (e) {
+      send({ jsonrpc: "2.0", id, error: { code: -32603, message: String(e.message || e) } });
+    }
+  }
+
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    let msg;
+    try { msg = JSON.parse(line); } catch { return send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "invalid JSON" } }); }
+    handle(msg);
+  });
+  rl.on("close", () => shutdown(0)); // the client is gone: stop agents, free locks
+}

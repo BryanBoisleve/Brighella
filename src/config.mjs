@@ -1,0 +1,172 @@
+// User settings. Read again on every call, so a change applies without restarting anything.
+//
+// File: <config dir>/config.json
+//   { "global": { ... }, "codex": { ... }, "claude": { ... } }
+// "codex" applies when Codex is the agent being called (Claude is the master),
+// "claude" when Claude is the agent being called (Codex is the master).
+//
+// Precedence, lowest to highest: defaults < file "global" < file "<agent>" <
+// env BRIGHELLA_<KEY> < env BRIGHELLA_<AGENT>_<KEY>. Call arguments then apply on top, but
+// never beyond the allow_* / max_* caps.
+import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { configFile } from "./paths.mjs";
+
+export const AGENTS = ["codex", "claude"];
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+export const DEFAULT_DENY = [
+  "~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/gh/**", "~/.netrc",
+  "**/.env", "**/.env.*", "**/*.pem", "**/*.key",
+];
+
+// scope "global": only in the "global" section. agents: the setting only matters for those agents.
+export const SCHEMA = {
+  allow_write:        { type: "bool", default: true, desc: "Allow calls with write=true (agent may edit files in cwd)." },
+  allow_web_search:   { type: "bool", default: true, desc: "Allow calls with web_search=true." },
+  allow_background:   { type: "bool", default: true, desc: "Allow calls with background=true." },
+  strict_read:        { type: "bool", default: false, agents: ["claude"], desc: "Claude may only read inside cwd. Not enforceable for Codex (see SECURITY.md)." },
+  deny_paths:         { type: "list", default: DEFAULT_DENY, agents: ["claude"], desc: "Paths Claude may never read or edit. Not enforceable for Codex." },
+  subagents:          { type: "bool", default: false, agents: ["codex"], desc: "Let Codex start its own sub-agents (uses more quota)." },
+  effort:             { type: "enum", values: EFFORTS, default: "medium", desc: "Default reasoning effort." },
+  max_effort:         { type: "enum", values: EFFORTS, default: "medium", desc: "Highest effort a call may ask for." },
+  model:              { type: "string", nullable: true, default: null, desc: "Model to use (null: the CLI's default)." },
+  max_calls_per_hour: { type: "int", nullable: true, min: 1, default: null, desc: "Cap on calls per hour, all conversations together (null: no cap)." },
+  max_budget_usd:     { type: "number", nullable: true, min: 0, default: null, agents: ["claude"], desc: "Spending cap per Claude call, in USD (API billing only)." },
+  timeout_s:          { type: "int", min: 10, default: 600, desc: "Default time limit of a call, lock wait included." },
+  max_timeout_s:      { type: "int", min: 10, default: 600, desc: "Highest timeout_s for a foreground call. Keep it under the client's MCP timeout." },
+  background_max_timeout_s: { type: "int", min: 10, default: 3600, desc: "Highest timeout_s for a background call." },
+  lock_wait_s:        { type: "int", min: 0, default: 300, desc: "How long a write call waits for a folder locked by another conversation." },
+  lock:               { type: "bool", default: true, desc: "Lock folders during write calls." },
+  checkpoint:         { type: "bool", default: true, desc: "Snapshot the folder before a write call and report what changed." },
+  max_depth:          { type: "int", min: 0, default: 1, desc: "How deep agents may call each other (1: master -> agent only)." },
+  output_max_chars:   { type: "int", min: 1000, default: 60000, desc: "Longest answer returned at once; the rest is read with get_job offset." },
+  retention_days:     { type: "int", min: 1, default: 30, desc: "Days to keep job outputs, session records and checkpoints." },
+  log_level:          { type: "enum", values: ["off", "error", "info", "debug"], default: "info", desc: "Log detail. Prompts and answers are never logged." },
+  hook:               { type: "bool", default: false, scope: "global", desc: "Set by `setup --hook`: Claude Code edits respect the locks." },
+  codex_bin:          { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the codex binary (null: found in PATH)." },
+  claude_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the claude binary (null: found in PATH)." },
+};
+
+export class ConfigError extends Error {}
+
+export function parseValue(key, raw) {
+  const s = SCHEMA[key];
+  if (!s) throw new ConfigError(`unknown setting: ${key}`);
+  if (typeof raw !== "string") return validate(key, raw);
+  const t = raw.trim();
+  if (s.nullable && ["null", "none", ""].includes(t.toLowerCase())) return null;
+  switch (s.type) {
+    case "bool": {
+      const v = t.toLowerCase();
+      if (["true", "yes", "on", "1"].includes(v)) return true;
+      if (["false", "no", "off", "0"].includes(v)) return false;
+      throw new ConfigError(`${key} expects true or false, got "${raw}"`);
+    }
+    case "int": case "number": return validate(key, Number(t));
+    case "list": {
+      if (t.startsWith("[")) {
+        try { return validate(key, JSON.parse(t)); } catch (e) { if (e instanceof ConfigError) throw e; throw new ConfigError(`${key}: invalid JSON list`); }
+      }
+      return validate(key, t ? t.split(",").map((x) => x.trim()).filter(Boolean) : []);
+    }
+    default: return validate(key, t);
+  }
+}
+
+export function validate(key, v) {
+  const s = SCHEMA[key];
+  if (!s) throw new ConfigError(`unknown setting: ${key}`);
+  if (v === null) {
+    if (s.nullable) return null;
+    throw new ConfigError(`${key} cannot be null`);
+  }
+  const bad = (what) => { throw new ConfigError(`${key} expects ${what}, got ${JSON.stringify(v)}`); };
+  switch (s.type) {
+    case "bool": if (typeof v !== "boolean") bad("true or false"); break;
+    case "int": if (!Number.isInteger(v)) bad("an integer"); if (s.min !== undefined && v < s.min) bad(`a value >= ${s.min}`); break;
+    case "number": if (typeof v !== "number" || !Number.isFinite(v)) bad("a number"); if (s.min !== undefined && v < s.min) bad(`a value >= ${s.min}`); break;
+    case "enum": if (!s.values.includes(v)) bad(`one of ${s.values.join(", ")}`); break;
+    case "list": if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) bad("a list of strings"); break;
+    case "string": if (typeof v !== "string" || !v) bad("a non-empty string"); break;
+  }
+  return v;
+}
+
+// Splits "codex.allow_write" into { section: "codex", key: "allow_write" }.
+export function parseKey(full) {
+  const [a, b] = full.includes(".") ? full.split(".", 2) : ["global", full];
+  if (!["global", ...AGENTS].includes(a)) throw new ConfigError(`unknown section "${a}" (use global, codex or claude)`);
+  if (!SCHEMA[b]) throw new ConfigError(`unknown setting: ${b}`);
+  if (a !== "global" && SCHEMA[b].scope === "global") throw new ConfigError(`${b} can only be set globally`);
+  return { section: a, key: b };
+}
+
+export function readFile() {
+  const f = configFile();
+  if (!existsSync(f)) return { global: {}, codex: {}, claude: {} };
+  let raw;
+  try { raw = JSON.parse(readFileSync(f, "utf8")); } catch (e) {
+    throw new ConfigError(`${f} is not valid JSON (${e.message}). Fix it or run \`brighella config reset --all\`.`);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError(`${f} must contain a JSON object`);
+  return { global: raw.global || {}, codex: raw.codex || {}, claude: raw.claude || {} };
+}
+
+function writeFile(data) {
+  const f = configFile();
+  mkdirSync(dirname(f), { recursive: true });
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  renameSync(tmp, f);
+}
+
+// Effective settings for one agent, with the source of each value.
+// Invalid values in the file or env are skipped and reported in `problems`, never fatal.
+export function effective(agent, { strict = false } = {}) {
+  let file;
+  const problems = [];
+  try { file = readFile(); } catch (e) { if (strict) throw e; problems.push(e.message); file = { global: {}, codex: {}, claude: {} }; }
+  const values = {}, sources = {};
+  for (const [key, s] of Object.entries(SCHEMA)) {
+    values[key] = s.default; sources[key] = "default";
+    const layers = [["file:global", file.global[key]], [`file:${agent}`, s.scope === "global" ? undefined : file[agent]?.[key]]];
+    for (const [src, v] of layers) {
+      if (v === undefined) continue;
+      try { values[key] = validate(key, v); sources[key] = src; } catch (e) { problems.push(`${src}: ${e.message}`); }
+    }
+    const envs = [`BRIGHELLA_${key.toUpperCase()}`];
+    if (agent && s.scope !== "global") envs.push(`BRIGHELLA_${agent.toUpperCase()}_${key.toUpperCase()}`);
+    for (const name of envs) {
+      if (process.env[name] === undefined) continue;
+      try { values[key] = parseValue(key, process.env[name]); sources[key] = `env:${name}`; } catch (e) { problems.push(`env ${name}: ${e.message}`); }
+    }
+  }
+  return { values, sources, problems };
+}
+
+export function getSetting(full) {
+  const { section, key } = parseKey(full);
+  const file = readFile();
+  return file[section][key];
+}
+
+export function setSetting(full, raw) {
+  const { section, key } = parseKey(full);
+  const value = parseValue(key, raw);
+  const file = readFile(); // throws on a broken file: never overwrite it
+  file[section][key] = value;
+  writeFile(file);
+  return value;
+}
+
+export function resetSetting(full) {
+  const { section, key } = parseKey(full);
+  const file = readFile();
+  delete file[section][key];
+  writeFile(file);
+}
+
+export function resetAll() { writeFile({ global: {}, codex: {}, claude: {} }); }
+
+export function ensureFile() { if (!existsSync(configFile())) resetAll(); }

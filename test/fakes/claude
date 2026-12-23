@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+// Fake Claude Code CLI for tests. Same FAKE_* env as the fake Codex.
+import { writeFileSync, appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGS_FILE) appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(args) + "\n");
+if (args[0] === "--version") { console.log("2.1.352 (Claude Code)"); process.exit(0); }
+if (args[0] === "--help") {
+  console.log('--tools <tools...>\n--allowed-tools <tools...>\n--permission-prompts <target>\n--permission-mode <mode> (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")\n--effort <level>\n--max-budget-usd <amount>\n--session-id <uuid>\n--strict-mcp-config\n--disable-slash-commands\n--settings <file-or-json>');
+  process.exit(0);
+}
+if (args[0] === "mcp") process.exit(args[1] === "get" ? 1 : 0);
+if (args[0] !== "-p") process.exit(0);
+const i = args.indexOf("--session-id"), r = args.indexOf("--resume");
+const id = i > -1 ? args[i + 1] : r > -1 ? args[r + 1] : randomUUID();
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id }));
+console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "README.md" } }] } }));
+if (process.env.FAKE_CHILD_PID_FILE) {
+  const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: "ignore" });
+  writeFileSync(process.env.FAKE_CHILD_PID_FILE, String(c.pid));
+}
+setTimeout(() => {
+  if (process.env.FAKE_FAIL) { console.error("fake failure: " + process.env.FAKE_FAIL); process.exit(3); }
+  if (process.env.FAKE_WRITE) writeFileSync(join(process.cwd(), process.env.FAKE_WRITE), "written by fake claude\n");
+  const text = process.env.FAKE_OUT_CHARS ? "y".repeat(Number(process.env.FAKE_OUT_CHARS)) : "done";
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, session_id: id, total_cost_usd: 0.0012, num_turns: 2, usage: { input_tokens: 20, output_tokens: 5 } }));
+  process.exit(0);
+}, Number(process.env.FAKE_MS || 300));
