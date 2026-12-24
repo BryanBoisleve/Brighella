@@ -1,4 +1,6 @@
-// setup / uninstall: register Brighella in Claude Code (exposes ask_codex) and Codex (exposes ask_claude).
+// setup / uninstall: register Brighella in each installed CLI. Each one gets the tools of the
+// other installed agents: Claude Code ask_codex + ask_gemini, Codex ask_claude + ask_gemini,
+// Antigravity (Gemini) ask_claude + ask_codex.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,12 +8,21 @@ import { join, dirname } from "node:path";
 import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which } from "./proc.mjs";
+import claudeA from "./agents/claude.mjs";
+import codexA from "./agents/codex.mjs";
+import geminiA from "./agents/gemini.mjs";
+
+const AGENT_LIST = [claudeA, codexA, geminiA];
+const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)" };
 
 export const SERVER = "brighella";
 const HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
 const claudeSettings = () => join(homedir(), ".claude", "settings.json");
 const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
 const installFile = () => join(configDir(), "install.json");
+const agyMcpFile = () => join(homedir(), ".gemini", "config", "mcp_config.json");
+const agySettings = () => join(homedir(), ".gemini", "antigravity-cli", "settings.json");
+const AGY_RULE = `mcp(${"brighella"}/*)`;
 
 // Where the MCP clients start Brighella from. Run through npx (from npm or from GitHub), the
 // package sits in a temporary cache, so setup copies it to a stable folder first. A global
@@ -75,7 +86,7 @@ export function removeCodexTables(text) {
   }
   return out.join("\n").replace(/\n{3,}$/, "\n\n");
 }
-export function codexTables({ command, args, env, timeoutS }) {
+export function codexTables({ command, args, env, timeoutS, tools }) {
   const envLine = Object.entries(env).map(([k, v]) => `${k} = ${tq(v)}`).join(", ");
   return [
     `[mcp_servers.${SERVER}]`,
@@ -85,12 +96,7 @@ export function codexTables({ command, args, env, timeoutS }) {
     `startup_timeout_sec = 60`,
     `tool_timeout_sec = ${timeoutS}`,
     "",
-    `[mcp_servers.${SERVER}.tools.ask_claude]`,
-    `approval_mode = "approve"`,
-    "",
-    `[mcp_servers.${SERVER}.tools.get_job]`,
-    `approval_mode = "approve"`,
-    "",
+    ...[...tools, "get_job"].flatMap((t) => [`[mcp_servers.${SERVER}.tools.${t}]`, `approval_mode = "approve"`, ""]),
   ].join("\n");
 }
 
@@ -99,40 +105,44 @@ function run(bin, args) {
   return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
 }
 
+export function findBin(adapter, values = effective(null).values) {
+  return which(adapter.binName, process.env[adapter.envBin] || values[adapter.binSetting])
+    || (adapter.fallbackBins?.() || []).find((p) => existsSync(p)) || null;
+}
+
 function plan(opts) {
-  const { values } = effective(null);
-  const claudeBin = which("claude", process.env.BRIGHELLA_CLAUDE_BIN || values.claude_bin);
-  const codexBin = which("codex", process.env.BRIGHELLA_CODEX_BIN || values.codex_bin);
-  const sides = opts.only ? [opts.only] : ["claude", "codex"];
-  const maxS = Math.max(effective("codex").values.max_timeout_s, effective("claude").values.max_timeout_s);
-  return { claudeBin, codexBin, sides, maxS };
+  const bins = Object.fromEntries(AGENT_LIST.map((a) => [a.id, findBin(a)]));
+  const sides = opts.only ? [opts.only] : AGENT_LIST.map((a) => a.id);
+  const maxS = Math.max(...AGENT_LIST.map((a) => effective(a.id).values.max_timeout_s));
+  // Tools a master gets: the other installed agents.
+  const toolsFor = (side) => AGENT_LIST.filter((a) => a.id !== side && bins[a.id]).map((a) => a.tool);
+  return { bins, claudeBin: bins.claude, codexBin: bins.codex, geminiBin: bins.gemini, sides, maxS, toolsFor };
 }
 
 export function setup(opts = {}) {
   const say = (s) => console.log(s);
-  const { claudeBin, codexBin, sides, maxS } = plan(opts);
+  const { bins, claudeBin, codexBin, geminiBin, sides, maxS, toolsFor } = plan(opts);
   const dry = !!opts.dryRun;
   const record = existsSync(installFile()) ? JSON.parse(readFileSync(installFile(), "utf8")) : {};
-  if (!claudeBin) say("! claude not found in PATH: install Claude Code, or set BRIGHELLA_CLAUDE_BIN.");
-  if (!codexBin) say("! codex not found in PATH: install Codex CLI, or set BRIGHELLA_CODEX_BIN.");
-  if (!claudeBin || !codexBin) say("  Both CLIs are needed: each one is the agent of the other.");
+  for (const a of AGENT_LIST) if (!bins[a.id]) say(`! ${a.binName} not found: ${NAMES[a.id]} is skipped (install it, or set ${a.envBin}).`);
+  if (Object.values(bins).filter(Boolean).length < 2) say("  At least two of the CLIs are needed: each one is the agent of the others.");
   say(`${dry ? "Dry run, nothing is changed. " : ""}Brighella ${VERSION}`);
   const copied = prepareInstall(dry);
   if (copied) say(`- files: copied to ${copied} (the npx cache is temporary)`);
 
   if (!dry) {
     ensureFile();
-    if (claudeBin) setSetting("claude_bin", claudeBin);
-    if (codexBin) setSetting("codex_bin", codexBin);
+    for (const a of AGENT_LIST) if (bins[a.id]) setSetting(a.binSetting, bins[a.id]);
   }
   say(`- settings: ${join(configDir(), "config.json")} (change them later with \`brighella config\`)`);
 
   if (sides.includes("claude")) {
     if (!claudeBin) say("- Claude Code: skipped (claude not found)");
+    else if (!toolsFor("claude").length) say("- Claude Code: skipped (no other agent installed)");
     else {
-      const l = launch("ask_codex");
+      const l = launch(toolsFor("claude").join(","));
       const json = JSON.stringify({ type: "stdio", command: l.command, args: l.args, env: {} });
-      say(`- Claude Code: MCP server "${SERVER}" (user scope) exposing ask_codex: ${[l.command, ...l.args].join(" ")}`);
+      say(`- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
       const timeoutMs = String((maxS + 60) * 1000);
       say(`- Claude Code: env MCP_TOOL_TIMEOUT=${timeoutMs} in ${claudeSettings()}`);
       const wantHook = opts.hook === undefined ? !!record.claude?.hook : opts.hook;
@@ -167,21 +177,53 @@ export function setup(opts = {}) {
     }
   }
 
+  // Codex and Antigravity start MCP servers with a reduced environment: give the paths we need.
+  const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), "/usr/local/bin", "/usr/bin", "/bin"])].join(":");
+
   if (sides.includes("codex")) {
+    const tools = toolsFor("codex");
     if (!codexBin) say("- Codex: skipped (codex not found)");
+    else if (!tools.length) say("- Codex: skipped (no other agent installed)");
     else {
-      const l = launch("ask_claude");
-      // Codex starts MCP servers with a reduced environment: give the paths we need.
-      const path = [...new Set([dirname(nodeBin()), claudeBin && dirname(claudeBin), dirname(codexBin), "/usr/local/bin", "/usr/bin", "/bin"].filter(Boolean))].join(":");
-      say(`- Codex: MCP server "${SERVER}" exposing ask_claude in ${codexToml()} (tool_timeout_sec=${maxS + 60}, ask_claude and get_job pre-approved)`);
+      const l = launch(tools.join(","));
+      say(`- Codex: MCP server "${SERVER}" exposing ${tools.join(", ")} in ${codexToml()} (tool_timeout_sec=${maxS + 60}, tools pre-approved)`);
       if (!dry) {
         backup(codexToml());
         const before = existsSync(codexToml()) ? readFileSync(codexToml(), "utf8") : "";
         let text = removeCodexTables(before).replace(/\s*$/, "");
-        text = (text ? `${text}\n\n` : "") + codexTables({ command: l.command, args: l.args, env: { PATH: path, HOME: homedir() }, timeoutS: maxS + 60 });
+        text = (text ? `${text}\n\n` : "") + codexTables({ command: l.command, args: l.args, env: { PATH: path, HOME: homedir() }, timeoutS: maxS + 60, tools });
         mkdirSync(dirname(codexToml()), { recursive: true });
         writeFileSync(codexToml(), text);
         record.codex = { ...(record.codex || {}), createdFile: record.codex?.createdFile ?? !before };
+      }
+    }
+  }
+
+  if (sides.includes("gemini")) {
+    const tools = toolsFor("gemini");
+    if (!geminiBin) say("- Antigravity (Gemini): skipped (agy not found)");
+    else if (!tools.length) say("- Antigravity (Gemini): skipped (no other agent installed)");
+    else {
+      const l = launch(tools.join(","));
+      say(`- Antigravity (Gemini): MCP server "${SERVER}" exposing ${tools.join(", ")} in ${agyMcpFile()} (timeoutSeconds=${maxS + 60})`);
+      say(`- Antigravity (Gemini): permission rule ${AGY_RULE} in ${agySettings()} (Gemini may call them without a prompt)`);
+      if (!dry) {
+        const rec = record.gemini || {};
+        for (const f of [agyMcpFile(), agySettings()]) backup(f);
+        if (rec.mcpPrev === undefined) rec.mcpPrev = existsSync(agyMcpFile()) ? readFileSync(agyMcpFile(), "utf8") : null;
+        if (rec.settingsPrev === undefined) rec.settingsPrev = existsSync(agySettings()) ? readFileSync(agySettings(), "utf8") : null;
+        editJson(agyMcpFile(), (d) => {
+          d.mcpServers ||= {};
+          d.mcpServers[SERVER] = { command: l.command, args: l.args, env: { PATH: path, HOME: homedir() }, timeoutSeconds: maxS + 60 };
+          return true;
+        });
+        editJson(agySettings(), (d) => {
+          d.permissions ||= {};
+          d.permissions.allow ||= [];
+          if (!d.permissions.allow.includes(AGY_RULE)) d.permissions.allow.push(AGY_RULE);
+          return true;
+        });
+        record.gemini = rec;
       }
     }
   }
@@ -192,7 +234,7 @@ export function setup(opts = {}) {
   if (!dry) {
     mkdirSync(configDir(), { recursive: true });
     writeFileSync(installFile(), JSON.stringify({ ...record, version: VERSION }, null, 2) + "\n");
-    say("Done. Restart Claude Code and Codex, then run `brighella doctor`.");
+    say("Done. Restart the CLIs you use (Claude Code, Codex, Antigravity), then run `brighella doctor`.");
   }
 }
 
@@ -229,10 +271,49 @@ export function uninstall(opts = {}) {
     say(`- Codex: server removed from ${codexToml()}`);
     delete record.codex;
   }
-  if (!record.claude && !record.codex) {
+  if (sides.includes("gemini") && record.gemini) {
+    const rec = record.gemini;
+    const restore = (file, prev, clean) => {
+      if (!existsSync(file)) return;
+      let d;
+      try { d = JSON.parse(readFileSync(file, "utf8") || "{}"); } catch { return say(`! ${file} is not valid JSON: left as is`); }
+      clean(d);
+      // Back to the exact previous file when nothing else was added since.
+      const emptyBefore = prev === null || !prev.trim();
+      if (emptyBefore && isEmptyDeep(d)) { if (prev === null) rmSync(file); else writeFileSync(file, prev); return; }
+      let before = null;
+      try { before = prev && JSON.parse(prev); } catch { /* not JSON before */ }
+      if (before && JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(d))) { writeFileSync(file, prev); return; }
+      editJson(file, (x) => { clean(x); return true; });
+    };
+    restore(agyMcpFile(), rec.mcpPrev, (d) => { if (d.mcpServers) { delete d.mcpServers[SERVER]; if (!Object.keys(d.mcpServers).length) delete d.mcpServers; } });
+    restore(agySettings(), rec.settingsPrev, (d) => {
+      if (d.permissions?.allow) {
+        d.permissions.allow = d.permissions.allow.filter((r) => r !== AGY_RULE);
+        if (!d.permissions.allow.length) delete d.permissions.allow;
+        if (!Object.keys(d.permissions).length) delete d.permissions;
+      }
+    });
+    say("- Antigravity (Gemini): server and permission rule removed");
+    delete record.gemini;
+  }
+  if (!record.claude && !record.codex && !record.gemini) {
     rmSync(installFile(), { force: true });
     if (existsSync(dataDir())) { rmSync(dataDir(), { recursive: true, force: true }); say(`- files: removed ${dataDir()}`); }
   }
   else writeFileSync(installFile(), JSON.stringify(record, null, 2) + "\n");
   say("Your settings file is kept; delete it with `rm -r " + configDir() + "` if you want.");
+}
+
+function isEmptyDeep(v) {
+  if (v === null || v === undefined) return true;
+  if (Array.isArray(v)) return v.every(isEmptyDeep);
+  if (typeof v === "object") return Object.values(v).every(isEmptyDeep);
+  return false;
+}
+
+function sortKeys(v) {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])]));
+  return v;
 }

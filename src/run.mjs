@@ -75,7 +75,8 @@ export function prepare(adapter, a) {
   if (!Number.isFinite(requested) || requested <= 0) throw new UserError("timeout_s must be a positive number");
   const timeoutMs = Math.min(requested, cap) * 1000;
 
-  const bin = which(adapter.binName, process.env[adapter.envBin] || cfg[adapter.binSetting]);
+  const bin = which(adapter.binName, process.env[adapter.envBin] || cfg[adapter.binSetting])
+    || (adapter.fallbackBins?.() || []).find((p) => existsSync(p));
   if (!bin) throw new UserError(`${adapter.binName} not found in PATH. Install it or run \`brighella config set ${adapter.binSetting} /path/to/${adapter.binName}\`.`);
 
   checkRate(adapter.id, cfg.max_calls_per_hour);
@@ -135,7 +136,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     const env = { ...process.env, BRIGHELLA_DEPTH: String(p.depth + 1), BRIGHELLA_JOB: job.id };
     delete env.CLAUDECODE; // a nested `claude -p` refuses to start otherwise
 
-    const st = { sessionId: o.newSessionId || p.sessionId || null, final: "", usage: null, error: null };
+    const st = { sessionId: o.newSessionId || p.sessionId || null, final: "", usage: null, error: null, write: o.write };
     const budget = p.timeoutMs - (Date.now() - t0);
     if (budget < 5_000) throw new Error(`No time left after waiting ${Math.round(waited / 1000)} s for the folder.`);
     const proc = runProcess(p.bin, args, {
@@ -144,6 +145,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     });
     setProc(proc);
     const r = await proc.done;
+    adapter.afterRun?.(st, r);
     const answer = adapter.finalText(st, outFile).trim();
     const ch = snap ? changes(snap) : null;
     if (!p.sessionId && p.write && st.sessionId) recordWriteSession(adapter.id, st.sessionId, p.cwd);
@@ -159,7 +161,8 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       (waited > 1000 ? ` (after waiting ${Math.round(waited / 1000)} s for the folder)` : "") + `.${changed ? `\n${changed}` : ""}`);
     if (!answer && (r.code !== 0 || st.error)) {
       const tail = (st.error || r.stderr.trim().split("\n").slice(-15).join("\n")).slice(-4000);
-      throw new Error(`${adapter.label} failed (exit ${r.code}): ${tail}${changed ? `\n${changed}` : ""}`);
+      const head = r.code === 0 ? `${adapter.label}:` : `${adapter.label} failed (exit ${r.code}):`;
+      throw new Error(`${head} ${tail}${changed ? `\n${changed}` : ""}`);
     }
 
     const full = answer || `(${adapter.label} returned no final message)`;

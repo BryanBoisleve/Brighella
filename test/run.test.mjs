@@ -7,7 +7,7 @@ import { sandbox, server, sleep, alive, jobId } from "./helpers.mjs";
 
 const git = (cwd, ...a) => spawnSync("git", a, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
 
-for (const expose of ["ask_codex", "ask_claude"]) {
+for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
   test(`${expose}: checkpoint in a git repo lists changes and can undo`, async () => {
     const s = sandbox();
     git(s.work, "init", "-q");
@@ -50,7 +50,7 @@ test("read-only calls take no checkpoint and report no changes", async () => {
   } finally { srv.kill(); }
 });
 
-for (const expose of ["ask_codex", "ask_claude"]) {
+for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
   test(`${expose}: cancellation kills the agent and its children and frees the lock`, async () => {
     const s = sandbox();
     const pidFile = join(s.root, "child.pid");
@@ -239,4 +239,59 @@ test("stdin closing stops running agents", async () => {
   for (let i = 0; i < 120 && alive(child); i++) await sleep(50);
   assert.ok(!alive(child));
   srv.kill();
+});
+
+test("Gemini agent: session settings follow the call (read-only, write, web, deny_paths)", async () => {
+  const s = sandbox();
+  mkdirSync(join(s.work, "app"), { recursive: true });
+  writeFileSync(join(s.work, "app", ".env"), "X=1");
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_gemini", { ...s.env, FAKE_ARGS_FILE: argsFile });
+  const last = () => JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l.includes('"--print"')).pop()).slice(1);
+  const settings = (a) => JSON.parse(a[a.indexOf("--settings") + 1]);
+  try {
+    await srv.call("ask_gemini", { prompt: "x", cwd: s.work });
+    let a = last(), st = settings(a);
+    assert.equal(st.agentMode, "");
+    assert.ok(st.permissions.deny.includes("write_file(*)") && st.permissions.deny.includes("command(*)") && st.permissions.deny.includes("mcp(*)"));
+    assert.ok(st.permissions.deny.includes("read_url(*)"), "no web by default");
+    assert.ok(st.permissions.deny.includes(`read_file(${join(s.work, "app", ".env")})`), "a .env found in cwd is denied by absolute path");
+    assert.ok(st.permissions.deny.some((r) => /^read_file\(\/.*\/\.ssh\)$/.test(r)), "~/.ssh is denied");
+    assert.ok(!a.includes("--sandbox"));
+
+    await srv.call("ask_gemini", { prompt: "x", cwd: s.work, write: true, web_search: true, model: "gemini-x", effort: "low" });
+    a = last(); st = settings(a);
+    assert.equal(st.agentMode, "accept-edits");
+    assert.equal(st.enableTerminalSandbox, true);
+    assert.equal(st.allowNonWorkspaceAccess, false, "no writes outside cwd");
+    assert.ok(st.permissions.allow.includes("read_file(*)") && st.permissions.allow.includes("read_url(*)"));
+    assert.ok(!st.permissions.deny.includes("write_file(*)"));
+    assert.ok(a.includes("--sandbox"));
+    assert.equal(a[a.indexOf("--model") + 1], "gemini-x");
+    assert.equal(a[a.indexOf("--effort") + 1], "low");
+  } finally { srv.kill(); }
+});
+
+test("Gemini agent: a run stopped by a permission prompt says why", async () => {
+  const s = sandbox();
+  const srv = server("ask_gemini", { ...s.env, FAKE_ABORT: "1" });
+  try {
+    const r = await srv.call("ask_gemini", { prompt: "x", cwd: s.work, write: true });
+    assert.ok(r.isError, r.text);
+    assert.match(r.text, /Gemini stopped before finishing: .*"write_file" permission.*outside cwd/);
+  } finally { srv.kill(); }
+});
+
+test("Gemini agent: resume passes --conversation", async () => {
+  const s = sandbox();
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_gemini", { ...s.env, FAKE_ARGS_FILE: argsFile });
+  try {
+    const first = await srv.call("ask_gemini", { prompt: "x", cwd: s.work });
+    const id = first.text.match(/\[session_id: ([^\]]+)\]/)[1];
+    const again = await srv.call("ask_gemini", { prompt: "y", cwd: s.work, session_id: id });
+    assert.ok(again.text.includes(`[session_id: ${id}]`));
+    const a = JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").pop()).slice(1);
+    assert.equal(a[a.indexOf("--conversation") + 1], id);
+  } finally { srv.kill(); }
 });

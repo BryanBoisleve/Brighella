@@ -1,21 +1,26 @@
 # Brighella
 
-**Claude Code et Codex CLI, chacun agent de l'autre, par MCP.** L'un ou l'autre peut être le maître : Claude Code reçoit un outil `ask_codex`, Codex un outil `ask_claude`. L'agent appelé travaille vraiment (il lit les fichiers, les modifie si on l'autorise, garde sa session), dans un bac à sable, avec les mêmes règles de sécurité dans les deux sens.
+**Claude Code, Codex CLI et Google Antigravity (Gemini), chacun agent des autres, par MCP.** N'importe lequel peut être le maître et appeler les autres : Claude Code reçoit `ask_codex` et `ask_gemini`, Codex reçoit `ask_claude` et `ask_gemini`, Antigravity reçoit `ask_claude` et `ask_codex`. L'agent appelé travaille vraiment (il lit les fichiers, les modifie si on l'autorise, garde sa session), dans un bac à sable, avec les mêmes règles de sécurité dans tous les sens. Deux des trois CLI suffisent.
 
 [English version](README.md)
 
 ```
-Claude Code ──ask_codex──▶ Brighella ──▶ codex exec   (Codex travaille dans ton dossier)
-Codex CLI   ──ask_claude─▶ Brighella ──▶ claude -p    (Claude travaille dans ton dossier)
+Claude Code ─ask_codex / ask_gemini─▶ Brighella ─▶ codex exec | agy --print
+Codex CLI   ─ask_claude / ask_gemini─▶ Brighella ─▶ claude -p  | agy --print
+Antigravity ─ask_claude / ask_codex──▶ Brighella ─▶ claude -p  | codex exec
 ```
 
-Pour demander un second avis, confier une tâche annexe à l'autre agent, ou laisser chaque modèle faire ce qu'il fait le mieux, avec tes abonnements Claude et ChatGPT existants. Pas de clé d'API, aucun coût en plus du quota de tes abonnements.
+Pour demander un second avis, confier une tâche annexe à l'autre agent, ou laisser chaque modèle faire ce qu'il fait le mieux, avec tes abonnements Claude, ChatGPT et Google existants. Pas de clé d'API, aucun coût en plus du quota de tes abonnements.
 
 ## Prérequis
 
 - Node.js 20 ou plus récent
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
+- [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
+- au moins deux des trois
+
+Pourquoi Antigravity et pas Gemini CLI : Google remplace Gemini CLI par Antigravity (voir geminicli.com), et Gemini CLI n'accepte plus les comptes Google personnels gratuits ou Google One.
 - macOS ou Linux (Windows non testé)
 
 Brighella n'a aucune dépendance.
@@ -31,11 +36,12 @@ Une fois le paquet publié sur npm, `npx brighella setup` fera la même chose. L
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
-- Claude Code : un serveur MCP `brighella` (portée utilisateur) qui publie `ask_codex`, et `MCP_TOOL_TIMEOUT` dans `~/.claude/settings.json` pour que les longs appels ne soient pas coupés ;
-- Codex : un serveur MCP `brighella` dans `~/.codex/config.toml` qui publie `ask_claude`, avec un délai assorti, et `ask_claude` et `get_job` pré-approuvés (`codex exec` ne peut demander à personne) ;
+- Claude Code : un serveur MCP `brighella` (portée utilisateur) qui publie `ask_codex` et `ask_gemini`, et `MCP_TOOL_TIMEOUT` dans `~/.claude/settings.json` pour que les longs appels ne soient pas coupés ;
+- Codex : un serveur MCP `brighella` dans `~/.codex/config.toml` qui publie `ask_claude` et `ask_gemini`, avec un délai assorti, et ses outils pré-approuvés (`codex exec` ne peut demander à personne) ;
+- Antigravity : un serveur MCP `brighella` dans `~/.gemini/config/mcp_config.json` qui publie `ask_claude` et `ask_codex` (délai de 660 s au lieu de 180), et la règle `mcp(brighella/*)` dans `~/.gemini/antigravity-cli/settings.json` ;
 - un fichier de réglages, `~/.config/brighella/config.json`.
 
-Redémarre ensuite Claude Code et Codex. Options : `--only claude|codex`, `--hook` / `--no-hook`, `--dry-run`.
+Redémarre ensuite les CLI. Seules les CLI trouvées sont configurées, chacune avec les outils des autres. Options : `--only claude|codex|gemini`, `--hook` / `--no-hook`, `--dry-run`.
 
 ## Utilisation
 
@@ -54,7 +60,8 @@ Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `
 - Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.
 - Codex : profil de permissions (`:read-only` ou `:workspace`), commandes sans réseau, chemins sensibles (`deny_paths`) refusés par le bac à sable (Codex 0.180 ou plus récent). Les autres fichiers hors de `cwd` restent lisibles.
 - Claude : Read, Grep et Glob ; Edit et Write en plus avec `write=true`, acceptés dans `cwd` seulement ; pas de shell ; chemins sensibles refusés (`deny_paths`) ; lecture limitée à `cwd` avec `strict_read`.
-- Toute demande de permission est refusée automatiquement.
+- Gemini (Antigravity) : lecture seule par défaut (écritures et commandes refusées par des règles explicites) ; avec `write=true`, mode `accept-edits` limité à `cwd`, commandes dans le bac à sable du terminal sans réseau ; chemins sensibles refusés ; aucun serveur MCP.
+- Toute demande de permission est refusée automatiquement. Chez Gemini, une telle demande arrête l'exécution : Brighella transforme donc tout ce qu'il refuse en règles explicites, et une écriture hors de `cwd` arrête l'appel sans rien écrire, avec un message qui le dit.
 
 Détails dans [SECURITY.md](SECURITY.md).
 
@@ -79,7 +86,7 @@ brighella config set claude.model sonnet      # Codex appelle Claude avec Sonnet
 brighella config reset codex.allow_write
 ```
 
-Une clé sans préfixe vaut pour les deux sens ; `codex.<clé>` quand Claude appelle Codex, `claude.<clé>` quand Codex appelle Claude. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [README anglais](README.md#settings).
+Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>` et `gemini.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [README anglais](README.md#settings).
 
 ## Désinstallation
 

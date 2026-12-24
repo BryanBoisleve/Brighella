@@ -15,7 +15,14 @@ function home() {
   const toml = `model = "gpt"\n\n[mcp_servers.other]\ncommand = "x"\n`;
   writeFileSync(join(s.home, ".claude", "settings.json"), settings);
   writeFileSync(join(s.home, ".codex", "config.toml"), toml);
-  return { s, env, settings, toml, settingsFile: join(s.home, ".claude", "settings.json"), tomlFile: join(s.home, ".codex", "config.toml") };
+  // As after a fresh Antigravity install: an empty mcp_config.json, and user settings.
+  mkdirSync(join(s.home, ".gemini", "config"), { recursive: true });
+  mkdirSync(join(s.home, ".gemini", "antigravity-cli"), { recursive: true });
+  const agyMcp = join(s.home, ".gemini", "config", "mcp_config.json"), agySettings = join(s.home, ".gemini", "antigravity-cli", "settings.json");
+  const agySettingsText = `{\n  "agentMode": "auto"\n}\n`;
+  writeFileSync(agyMcp, "");
+  writeFileSync(agySettings, agySettingsText);
+  return { s, env, settings, toml, agyMcp, agySettings, agySettingsText, settingsFile: join(s.home, ".claude", "settings.json"), tomlFile: join(s.home, ".codex", "config.toml") };
 }
 
 test("dry run changes nothing", () => {
@@ -41,7 +48,13 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /brighella\.mjs' hook$|brighella\.mjs hook$/);
   const toml = readFileSync(h.tomlFile, "utf8");
   assert.ok(toml.startsWith(h.toml.trimEnd()), "existing Codex config kept");
-  assert.match(toml, /\[mcp_servers\.brighella\]\ncommand = ".+"\nargs = \[.*"--expose", "ask_claude"\]/);
+  assert.match(toml, /\[mcp_servers\.brighella\]\ncommand = ".+"\nargs = \[.*"--expose", "ask_claude,ask_gemini"\]/);
+  assert.match(toml, /\[mcp_servers\.brighella\.tools\.ask_gemini\]\napproval_mode = "approve"/);
+  assert.match(calls, /ask_codex,ask_gemini/, "Claude Code gets ask_codex and ask_gemini");
+  const agyMcp = JSON.parse(readFileSync(join(h.s.home, ".gemini", "config", "mcp_config.json"), "utf8")).mcpServers.brighella;
+  assert.deepEqual(agyMcp.args.slice(-2), ["--expose", "ask_claude,ask_codex"], "Gemini gets ask_claude and ask_codex");
+  assert.equal(agyMcp.timeoutSeconds, 660);
+  assert.deepEqual(JSON.parse(readFileSync(join(h.s.home, ".gemini", "antigravity-cli", "settings.json"), "utf8")).permissions.allow, ["mcp(brighella/*)"]);
   assert.match(toml, /tool_timeout_sec = 660/);
   assert.match(toml, /\[mcp_servers\.brighella\.tools\.ask_claude\]\napproval_mode = "approve"/);
   assert.ok(existsSync(`${h.settingsFile}.bak-brighella`) && existsSync(`${h.tomlFile}.bak-brighella`));
@@ -56,6 +69,8 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   assert.equal(u.status, 0, u.stderr);
   assert.equal(readFileSync(h.settingsFile, "utf8"), h.settings, "settings.json identical to before");
   assert.equal(readFileSync(h.tomlFile, "utf8"), h.toml, "config.toml identical to before");
+  assert.equal(readFileSync(h.agyMcp, "utf8"), "", "mcp_config.json back to its empty state");
+  assert.equal(readFileSync(h.agySettings, "utf8"), h.agySettingsText, "Antigravity settings.json identical to before");
   assert.match(readFileSync(join(h.s.root, "args.jsonl"), "utf8"), /"mcp","remove","-s","user","brighella"/);
 });
 

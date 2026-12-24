@@ -3,26 +3,26 @@ import { createInterface } from "node:readline";
 import { VERSION, configFile } from "./paths.mjs";
 import { SCHEMA, AGENTS, effective, getSetting, setSetting, resetSetting, resetAll, parseKey, ConfigError } from "./config.mjs";
 
-const HELP = `Brighella ${VERSION}: Claude Code and Codex CLI as each other's agent, over MCP.
+const HELP = `Brighella ${VERSION}: Claude Code, Codex CLI and Antigravity (Gemini) as each other's agents, over MCP.
 
 Usage: brighella <command>
 
-  setup [--only claude|codex] [--hook|--no-hook] [--dry-run]
-                     Register Brighella in Claude Code (tool ask_codex) and Codex (tool ask_claude).
+  setup [--only claude|codex|gemini] [--hook|--no-hook] [--dry-run]
+                     Register Brighella in each installed CLI, with the tools of the other agents.
   doctor             Check versions, registration, settings, locks.
-  uninstall [--only claude|codex]
+  uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
   config             Interactive settings menu.
-  config list [codex|claude]
-  config get <key>   Keys: <setting> (all agents) or codex.<setting> / claude.<setting>.
+  config list [codex|claude|gemini]
+  config get <key>   Keys: <setting> (all agents) or codex.<setting>, claude.<setting>, gemini.<setting>.
   config set <key> <value>
   config reset <key> | --all
   config path
-  serve --expose ask_codex|ask_claude
+  serve --expose <tools>  e.g. ask_codex,ask_gemini
                      Run the MCP server (started by Claude Code or Codex, not by hand).
   hook               Claude Code PreToolUse hook (installed by setup --hook).
 
-"codex.*" settings apply when Claude calls Codex, "claude.*" when Codex calls Claude.
+"codex.*" settings apply when Codex is the agent being called, "claude.*" for Claude, "gemini.*" for Gemini.
 `;
 
 function flag(args, name) { return args.includes(name); }
@@ -32,7 +32,7 @@ function listSettings(agent) {
   const agents = agent ? [agent] : AGENTS;
   for (const a of agents) {
     const { values, sources, problems } = effective(a);
-    console.log(`[${a}] ${a === "codex" ? "when Claude calls Codex" : "when Codex calls Claude"}`);
+    console.log(`[${a}] when ${{ codex: "Codex", claude: "Claude", gemini: "Gemini" }[a]} is the agent being called`);
     for (const [k, s] of Object.entries(SCHEMA)) {
       if (s.agents && !s.agents.includes(a)) continue;
       if (s.scope === "global" && a !== agents[0]) continue;
@@ -64,9 +64,9 @@ async function interactive() {
   const rl = prompter();
   try {
     for (;;) {
-      const sec = ((await rl.question("\nSection to edit: [g]lobal (both directions), [c]odex (Claude calls Codex), c[l]aude (Codex calls Claude), [q]uit: ")) ?? "q").trim().toLowerCase();
+      const sec = ((await rl.question("\nSection to edit: [g]lobal (all agents), [c]odex, c[l]aude, ge[m]ini (the agent being called), [q]uit: ")) ?? "q").trim().toLowerCase();
       if (!sec || sec === "q") return;
-      const section = { g: "global", c: "codex", l: "claude" }[sec];
+      const section = { g: "global", c: "codex", l: "claude", m: "gemini" }[sec];
       if (!section) continue;
       const keys = Object.entries(SCHEMA).filter(([, s]) => (section === "global" || s.scope !== "global") && (section === "global" || !s.agents || s.agents.includes(section))).map(([k]) => k);
       for (;;) {
@@ -97,7 +97,7 @@ async function config(args) {
     case undefined: return interactive();
     case "path": return console.log(configFile());
     case "list": {
-      if (rest[0] && !AGENTS.includes(rest[0])) throw new ConfigError("use: config list [codex|claude]");
+      if (rest[0] && !AGENTS.includes(rest[0])) throw new ConfigError(`use: config list [${AGENTS.join("|")}]`);
       return listSettings(rest[0]);
     }
     case "get": {
@@ -134,13 +134,13 @@ export async function main(argv) {
       case "setup": {
         const { setup } = await import("./setup.mjs");
         const only = opt(args, "--only");
-        if (only && !AGENTS.includes(only)) throw new ConfigError("--only expects claude or codex");
+        if (only && !AGENTS.includes(only)) throw new ConfigError(`--only expects one of ${AGENTS.join(", ")}`);
         return setup({ only, dryRun: flag(args, "--dry-run"), hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined });
       }
       case "uninstall": {
         const { uninstall } = await import("./setup.mjs");
         const only = opt(args, "--only");
-        if (only && !AGENTS.includes(only)) throw new ConfigError("--only expects claude or codex");
+        if (only && !AGENTS.includes(only)) throw new ConfigError(`--only expects one of ${AGENTS.join(", ")}`);
         return uninstall({ only });
       }
       case "doctor": { const { doctor } = await import("./doctor.mjs"); process.exitCode = await doctor(); return; }

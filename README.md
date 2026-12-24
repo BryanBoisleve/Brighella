@@ -1,21 +1,26 @@
 # Brighella
 
-**Claude Code and Codex CLI as each other's agent, over MCP.** Either one can be the master: Claude Code gets an `ask_codex` tool, Codex gets an `ask_claude` tool. The agent being called works for real (reads files, edits them when allowed, keeps its session), inside a sandbox, with the same safety rules in both directions.
+**Claude Code, Codex CLI and Google Antigravity (Gemini) as each other's agents, over MCP.** Any of them can be the master and call the others: Claude Code gets `ask_codex` and `ask_gemini`, Codex gets `ask_claude` and `ask_gemini`, Antigravity gets `ask_claude` and `ask_codex`. The agent being called works for real (reads files, edits them when allowed, keeps its session), inside a sandbox, with the same safety rules in every direction. Two of the three CLIs are enough.
 
 [Version française](README.fr.md)
 
 ```
-Claude Code ──ask_codex──▶ Brighella ──▶ codex exec   (Codex works in your folder)
-Codex CLI   ──ask_claude─▶ Brighella ──▶ claude -p    (Claude works in your folder)
+Claude Code ─ask_codex / ask_gemini─▶ Brighella ─▶ codex exec | agy --print
+Codex CLI   ─ask_claude / ask_gemini─▶ Brighella ─▶ claude -p  | agy --print
+Antigravity ─ask_claude / ask_codex──▶ Brighella ─▶ claude -p  | codex exec
 ```
 
-Use it to get a second opinion, hand a side task to the other agent, or let each model do what it is best at, with your existing Claude and ChatGPT plans. No API key, no extra cost beyond your plans' quota.
+Use it to get a second opinion, hand a side task to the other agent, or let each model do what it is best at, with your existing Claude, ChatGPT and Google plans. No API key, no extra cost beyond your plans' quota.
 
 ## Requirements
 
 - Node.js 20 or newer
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), signed in
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
+- [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
+- at least two of the three
+
+Why Antigravity and not Gemini CLI: Google is replacing Gemini CLI with Antigravity (see geminicli.com), and Gemini CLI no longer signs in personal Google accounts on the free tier or Google One.
 - macOS or Linux (Windows is untested)
 
 Brighella has no dependencies.
@@ -31,11 +36,12 @@ Once the package is on npm, `npx brighella setup` does the same. Run through npx
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
-- Claude Code: an MCP server `brighella` (user scope) exposing `ask_codex`, and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json` so long calls are not cut off;
-- Codex: an MCP server `brighella` in `~/.codex/config.toml` exposing `ask_claude`, with a matching tool timeout, and `ask_claude` / `get_job` pre-approved (`codex exec` cannot ask a human);
+- Claude Code: an MCP server `brighella` (user scope) exposing `ask_codex` and `ask_gemini`, and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json` so long calls are not cut off;
+- Codex: an MCP server `brighella` in `~/.codex/config.toml` exposing `ask_claude` and `ask_gemini`, with a matching tool timeout, and its tools pre-approved (`codex exec` cannot ask a human);
+- Antigravity: an MCP server `brighella` in `~/.gemini/config/mcp_config.json` exposing `ask_claude` and `ask_codex` (tool timeout 660 s instead of 180), and the rule `mcp(brighella/*)` in `~/.gemini/antigravity-cli/settings.json`;
 - a settings file, `~/.config/brighella/config.json`.
 
-Restart Claude Code and Codex afterwards. Options: `--only claude|codex`, `--hook` / `--no-hook`, `--dry-run`.
+Restart the CLIs afterwards. Only the CLIs found are set up, each with the tools of the others. Options: `--only claude|codex|gemini`, `--hook` / `--no-hook`, `--dry-run`.
 
 Prefer a git clone or a global install? `git clone https://github.com/BryanBoisleve/Brighella && node Brighella/bin/brighella.mjs setup`: the clients then start Brighella from that folder.
 
@@ -56,7 +62,7 @@ Tool parameters (same in both directions):
 | `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
 | `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). |
 | `effort` | Reasoning effort, capped by your `max_effort` setting. |
-| `model` | Claude only: e.g. `sonnet` or `haiku` to save quota. |
+| `model` | Claude and Gemini: e.g. `sonnet` or `haiku`; for Gemini, a name from `agy models`. |
 | `subagents` | Codex only: let Codex start its own sub-agents. |
 | `timeout_s` | Time limit, capped by your settings. |
 | `background` | Return a `job_id` at once; get the result later with `get_job`. |
@@ -67,15 +73,17 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 
 ## What the called agent may do
 
-| | Codex (called by Claude) | Claude (called by Codex) |
+| | Codex | Claude | Gemini (Antigravity) |
 |---|---|---|
-| Read-only call | permission profile based on `:read-only` | tools Read, Grep, Glob |
-| `write=true` | profile based on `:workspace`, writes limited to `cwd` | adds Edit, Write; edits accepted inside `cwd` only |
-| Shell | sandboxed, no network | none |
-| `web_search=true` | built-in live web search | WebSearch, WebFetch |
-| `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules |
-| Other reads outside `cwd` | yes | yes; inside `cwd` only with `strict_read` |
-| MCP servers | your Codex config | none (`--strict-mcp-config`) |
+| Read-only call | permission profile based on `:read-only` | tools Read, Grep, Glob | deny rules on every write and command |
+| `write=true` | profile based on `:workspace`, writes limited to `cwd` | adds Edit, Write; edits accepted inside `cwd` only | `accept-edits`, writes limited to `cwd` |
+| Shell | sandboxed, no network | none | write calls only: terminal sandbox, no network |
+| `web_search=true` | built-in live web search | WebSearch, WebFetch | `read_url`, browser navigation |
+| `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules | refused by deny rules (files found in `cwd`, and absolute paths) |
+| Other reads outside `cwd` | yes | yes; inside `cwd` only with `strict_read` | yes |
+| MCP servers | your Codex config | none (`--strict-mcp-config`) | none (`mcp(*)` denied) |
+
+Gemini detail: in headless mode, an action that would need a permission prompt ends the run with no answer. Brighella therefore turns everything it refuses into explicit deny rules, which the model sees and works around; a write outside `cwd` still ends the run (nothing is written), and the answer says so.
 
 Anything that would need a permission prompt is refused automatically: nobody is there to answer it. See [SECURITY.md](SECURITY.md) for what is sent to OpenAI and Anthropic, and for the limits.
 
@@ -101,7 +109,7 @@ brighella config set max_calls_per_hour 30    # both directions
 brighella config reset codex.allow_write
 ```
 
-A key without prefix applies to both directions; `codex.<key>` applies when Claude calls Codex, `claude.<key>` when Codex calls Claude. Environment variables override the file: `BRIGHELLA_<KEY>` or `BRIGHELLA_<AGENT>_<KEY>` (for example `BRIGHELLA_CODEX_EFFORT=low`). Call arguments come last, and can never go past the `allow_*` and `max_*` caps.
+A key without prefix applies to every agent; `codex.<key>`, `claude.<key>` and `gemini.<key>` apply when that agent is the one being called. Environment variables override the file: `BRIGHELLA_<KEY>` or `BRIGHELLA_<AGENT>_<KEY>` (for example `BRIGHELLA_CODEX_EFFORT=low`). Call arguments come last, and can never go past the `allow_*` and `max_*` caps.
 
 | Setting | Default | |
 |---|---|---|
@@ -109,7 +117,7 @@ A key without prefix applies to both directions; `codex.<key>` applies when Clau
 | `allow_web_search` | `true` | Allow `web_search=true`. |
 | `allow_background` | `true` | Allow `background=true`. |
 | `strict_read` | `false` | Claude only: reads limited to `cwd`. |
-| `deny_paths` | keys, `.env`, `~/.ssh`... | Paths never read or edited, for both agents. |
+| `deny_paths` | keys, `.env`, `~/.ssh`... | Paths never read or edited, for every agent. |
 | `subagents` | `false` | Codex only: sub-agents by default. |
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
 | `model` | CLI default | Default model. |
@@ -123,7 +131,7 @@ A key without prefix applies to both directions; `codex.<key>` applies when Clau
 | `output_max_chars` | `60000` | Longest answer returned at once. |
 | `retention_days` | `30` | Kept job outputs, session records, checkpoint refs. |
 | `log_level` | `info` | `off`, `error`, `info`, `debug`. Prompts and answers are never logged. |
-| `codex_bin`, `claude_bin` | found in PATH | Set by `setup`. |
+| `codex_bin`, `claude_bin`, `gemini_bin` | found in PATH (`agy`: also `~/.local/bin`) | Set by `setup`. |
 
 If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeouts follow.
 
