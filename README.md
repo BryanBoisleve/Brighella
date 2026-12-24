@@ -19,6 +19,8 @@ Use it to get a second opinion, hand a side task to the other agent, or let each
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
 - at least two of the three
+
+Why Antigravity and not Gemini CLI: Google is replacing Gemini CLI with Antigravity (see geminicli.com), and Gemini CLI no longer signs in personal Google accounts on the free tier or Google One.
 - macOS or Linux (Windows is untested)
 
 Brighella has no dependencies.
