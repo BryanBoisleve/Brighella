@@ -1,0 +1,176 @@
+// Adapter: Google Antigravity CLI (`agy`, Gemini models) as the called agent.
+//
+// Safety comes from per-session settings (`--settings`, never saved) built so that no action
+// ever needs a permission prompt: in headless mode a prompt does not just fail, it ends the run
+// with no answer. Everything Brighella refuses is an explicit deny rule instead (deny rules beat
+// allow rules and apply in every mode); the model sees the error and carries on.
+//
+//   read-only : default mode; deny write_file(*), command(*), mcp(*), web (unless web_search);
+//               reads anywhere except deny_paths.
+//   write     : accept-edits (workspace edits), terminal sandbox (no network, ~/.ssh and .env
+//               blocked by the OS sandbox), no access outside the workspace except reads
+//               (allow read_file(*)); a write outside cwd needs a prompt, so the run stops
+//               before writing anything.
+import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const capsCache = new Map();
+const IGNORED = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", "dist", "build"]);
+const SCAN_LIMIT = 20_000, MATCH_LIMIT = 500;
+
+// Brighella deny_paths -> absolute paths agy rules understand (no globs, no ~ in agy rules).
+// "~/x/**" and "/x/**" become the folder; relative patterns ("**/.env", "*.pem") are matched
+// against the files present in cwd now.
+export function denyTargets(denyPaths, cwd) {
+  const out = new Set(), patterns = [];
+  for (const raw of denyPaths || []) {
+    const p = raw.trim().replace(/\/\*\*$/, "");
+    if (!p) continue;
+    if (p.startsWith("~/")) out.add(join(homedir(), p.slice(2)));
+    else if (p.startsWith("/")) out.add(p);
+    else patterns.push(new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`));
+  }
+  if (patterns.length && cwd) {
+    let seen = 0;
+    const walk = (d) => {
+      let entries;
+      try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (++seen > SCAN_LIMIT || out.size > MATCH_LIMIT) return;
+        if (IGNORED.has(e.name)) continue;
+        const p = join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (patterns.some((r) => r.test(e.name))) out.add(p);
+      }
+    };
+    walk(cwd);
+  }
+  return [...out];
+}
+
+const WEB = ["read_url(*)", "execute_url(*)"];
+
+export function sessionSettings(o) {
+  const deny = ["mcp(*)", "download_url(*)"]; // no MCP: the called agent cannot call back
+  const allow = [];
+  if (o.webSearch) allow.push(...WEB); else deny.push(...WEB);
+  for (const t of denyTargets(o.denyPaths, o.cwd)) deny.push(`read_file(${t})`, `write_file(${t})`);
+  if (!o.write) {
+    return {
+      agentMode: "", toolPermission: "request-review", allowNonWorkspaceAccess: true,
+      permissions: { allow, deny: ["write_file(*)", "command(*)", ...deny] },
+    };
+  }
+  return {
+    agentMode: "accept-edits", toolPermission: "proceed-in-sandbox", enableTerminalSandbox: true,
+    allowNonWorkspaceAccess: false,
+    permissions: { allow: ["read_file(*)", ...allow], deny: ["unsandboxed(*)", ...deny] },
+  };
+}
+
+export default {
+  id: "gemini",
+  label: "Gemini",
+  tool: "ask_gemini",
+  binName: "agy",
+  binSetting: "gemini_bin",
+  envBin: "BRIGHELLA_GEMINI_BIN",
+  fallbackBins: () => [join(homedir(), ".local", "bin", "agy")], // where the installer puts it
+  enforcesDenyPaths: (caps) => !!caps.settings,
+  usesOutFile: false,
+
+  description:
+    "Hand a task or a question to Gemini (Google Antigravity CLI, uses your Google account) and get its final answer. " +
+    "Read-only by default: no edits, no shell. write=true lets it edit files inside cwd only and run sandboxed shell commands without network. " +
+    "Web access only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied. " +
+    "Write calls lock the folder against other conversations and return the list of changed files. " +
+    "Returns a session_id: pass it back to continue the same Gemini conversation. " +
+    "background=true returns a job id at once: read the result with get_job.",
+
+  extraSchema: {
+    effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"], description: "Reasoning effort (default from settings, capped by max_effort)." },
+    model: { type: "string", description: "Model name, see `agy models`. Default from settings." },
+  },
+
+  capabilities(bin) {
+    if (capsCache.has(bin)) return capsCache.get(bin);
+    const r = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });
+    const help = `${r.stdout || ""}${r.stderr || ""}`;
+    const has = (flag) => new RegExp(`(^|\\s)${flag.replace(/-/g, "\\-")}(\\s|$)`, "m").test(help);
+    const caps = {
+      ok: has("--print"),
+      settings: has("--settings"),
+      sandbox: has("--sandbox"),
+      effort: has("--effort"),
+      conversation: has("--conversation"),
+    };
+    capsCache.set(bin, caps);
+    return caps;
+  },
+
+  build(o, caps) {
+    const args = ["--print", o.prompt, "--output-format", "stream-json"];
+    if (caps.settings) args.push("--settings", JSON.stringify(sessionSettings(o)));
+    if (caps.sandbox && o.write) args.push("--sandbox");
+    if (o.model) args.push("--model", o.model);
+    if (caps.effort && o.effort) args.push("--effort", o.effort);
+    if (o.sessionId && caps.conversation) args.push("--conversation", o.sessionId);
+    return args;
+  },
+
+  // Events: {"event":"init"}, {"event":"step_update"} (many), {"event":"result"}.
+  parse(line, st) {
+    let ev;
+    try { ev = JSON.parse(line); } catch { return null; }
+    const body = ev[ev.event] || {};
+    const id = body.conversation_id || ev.conversation_id;
+    if (id && !st.sessionId) st.sessionId = id;
+    if (ev.event === "result") {
+      if (typeof body.response === "string") st.final = body.response;
+      if (body.usage) st.usage = body.usage;
+      if (body.status && body.status !== "SUCCESS") st.error = body.error?.message || body.error || `status ${body.status}`;
+      return null;
+    }
+    if (ev.event !== "step_update") return null;
+    if (body.step_type === "agent_response" && typeof body.text_delta === "string") {
+      st.texts ||= {};
+      st.texts[body.step_index] = (st.texts[body.step_index] || "") + body.text_delta;
+      st.lastStep = body.step_index;
+    }
+    if (body.step_type === "tool" && body.state === "ACTIVE" && body.tool_name) {
+      const p = body.tool_info?.parameters || {};
+      const target = p.Path || p.AbsolutePath || p.TargetFile || p.CommandLine || p.Command || p.Url || p.Query || "";
+      return `${body.tool_name}${target ? ` ${String(target).slice(0, 120)}` : ""}`;
+    }
+    return null;
+  },
+
+  // A permission prompt in headless mode ends the run with no answer: say why.
+  afterRun(st, r) {
+    if (st.final) return;
+    const m = r.stderr.match(/a tool required the "([^"]+)" permission/);
+    if (m) {
+      st.error = `Gemini stopped before finishing: it tried an action that needs the "${m[1]}" permission, which Brighella does not grant ` +
+        `(${st.write ? "outside cwd" : "read-only call"}).`;
+    }
+  },
+
+  finalText(st) {
+    if (st.final) return st.final;
+    return st.texts && st.lastStep !== undefined ? st.texts[st.lastStep] : "";
+  },
+
+  usageText(st) {
+    const u = st.usage;
+    if (!u || typeof u !== "object") return "";
+    const parts = [];
+    if (u.input_tokens !== undefined) parts.push(`${u.input_tokens} in`);
+    if (u.cache_read_tokens) parts.push(`${u.cache_read_tokens} cached`);
+    if (u.output_tokens !== undefined) parts.push(`${u.output_tokens} out`);
+    if (u.thinking_tokens) parts.push(`${u.thinking_tokens} thinking`);
+    return parts.length ? `tokens: ${parts.join(", ")}` : "";
+  },
+};
+

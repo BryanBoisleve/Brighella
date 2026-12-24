@@ -17,7 +17,7 @@ export function sandbox() {
   dirs.env = {
     ...process.env,
     BRIGHELLA_CONFIG_DIR: dirs.config, BRIGHELLA_STATE_DIR: dirs.state,
-    BRIGHELLA_CODEX_BIN: join(FAKES, "codex"), BRIGHELLA_CLAUDE_BIN: join(FAKES, "claude"),
+    BRIGHELLA_CODEX_BIN: join(FAKES, "codex"), BRIGHELLA_CLAUDE_BIN: join(FAKES, "claude"), BRIGHELLA_GEMINI_BIN: join(FAKES, "agy"),
     BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "",
   };
   delete dirs.env.BRIGHELLA_DEPTH;

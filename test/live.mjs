@@ -13,11 +13,15 @@ import { which } from "../src/proc.mjs";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-live-")));
 const env = {
   ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state"),
-  BRIGHELLA_CLAUDE_MODEL: process.env.LIVE_CLAUDE_MODEL || "haiku", BRIGHELLA_CODEX_EFFORT: "low",
+  BRIGHELLA_CLAUDE_MODEL: process.env.LIVE_CLAUDE_MODEL || "haiku", BRIGHELLA_CODEX_EFFORT: "low", BRIGHELLA_GEMINI_EFFORT: "low",
 };
-for (const k of ["BRIGHELLA_CODEX_BIN", "BRIGHELLA_CLAUDE_BIN", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB", "CLAUDECODE"]) delete env[k];
-const codexBin = which("codex"), claudeBin = which("claude");
-assert.ok(codexBin && claudeBin, "both codex and claude must be in PATH");
+for (const k of ["BRIGHELLA_CODEX_BIN", "BRIGHELLA_CLAUDE_BIN", "BRIGHELLA_GEMINI_BIN", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB", "CLAUDECODE"]) delete env[k];
+import geminiAdapter from "../src/agents/gemini.mjs";
+import { findBin } from "../src/setup.mjs";
+const codexBin = which("codex"), claudeBin = which("claude"), agyBin = findBin(geminiAdapter);
+assert.ok(codexBin && claudeBin, "codex and claude must be in PATH");
+const pairs = [["ask_codex", "-> Codex"], ["ask_claude", "-> Claude"], ...(agyBin ? [["ask_gemini", "-> Gemini"]] : [])];
+if (!agyBin) console.log("skip  Gemini: agy not found");
 
 function repo(name) {
   const d = join(root, name);
@@ -32,7 +36,7 @@ const step = async (name, fn) => {
   catch (e) { console.log(`FAIL  ${name}: ${e.message}`); process.exitCode = 1; }
 };
 
-for (const [expose, label] of [["ask_codex", "Claude -> Codex"], ["ask_claude", "Codex -> Claude"]]) {
+for (const [expose, label] of pairs) {
   const srv = server(expose, env);
   await step(`${label}: read-only answer and session`, async () => {
     const r = await srv.call(expose, { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
@@ -87,6 +91,20 @@ await step("end to end: Codex calls ask_claude through Brighella", async () => {
     `Call the ask_claude tool with cwd "${root}" and the prompt "Reply with exactly: claude-ok". Then reply with exactly what Claude answered.`],
   { encoding: "utf8", env, timeout: 300_000, input: "" });
   assert.match(r.stdout, /claude-ok/i, r.stdout.slice(-500) + r.stderr.slice(-800));
+});
+
+if (agyBin) await step("end to end: Gemini (Antigravity) calls ask_claude through Brighella", async () => {
+  // Workspace MCP config in a trusted temp folder: the user's global agy config is not touched.
+  const d = join(root, "e2e-gemini");
+  spawnSync("mkdir", ["-p", join(d, ".agents")]);
+  writeFileSync(join(d, ".agents", "mcp_config.json"), JSON.stringify({ mcpServers: { brighella: {
+    command: node, args: [BIN, "serve", "--expose", "ask_claude"], timeoutSeconds: 600,
+    env: { BRIGHELLA_CONFIG_DIR: env.BRIGHELLA_CONFIG_DIR, BRIGHELLA_STATE_DIR: env.BRIGHELLA_STATE_DIR, BRIGHELLA_CLAUDE_MODEL: env.BRIGHELLA_CLAUDE_MODEL, PATH: process.env.PATH, HOME: process.env.HOME },
+  } } }));
+  const settings = JSON.stringify({ trustedWorkspaces: [d], permissions: { allow: ["mcp(brighella/*)"] } });
+  const r = spawnSync(agyBin, ["--print", `Call the ask_claude tool with cwd "${d}" and the prompt "Reply with exactly: claude-ok". Then reply with exactly what Claude answered.`,
+    "--output-format", "json", "--settings", settings], { cwd: d, encoding: "utf8", env, timeout: 300_000, input: "" });
+  assert.match(r.stdout, /claude-ok/i, r.stdout.slice(-600) + r.stderr.slice(-600));
 });
 
 console.log(process.exitCode ? "\nlive test FAILED" : "\nlive test passed");

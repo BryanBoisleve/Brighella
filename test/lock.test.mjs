@@ -7,7 +7,7 @@ import { sandbox, server, sid, sleep } from "./helpers.mjs";
 
 const MS = 1000;
 
-for (const expose of ["ask_codex", "ask_claude"]) {
+for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
   test(`${expose}: per-folder write lock`, async (t) => {
     const s = sandbox();
     mkdirSync(join(s.work, "sub"));

@@ -1,9 +1,9 @@
 // User settings. Read again on every call, so a change applies without restarting anything.
 //
 // File: <config dir>/config.json
-//   { "global": { ... }, "codex": { ... }, "claude": { ... } }
-// "codex" applies when Codex is the agent being called (Claude is the master),
-// "claude" when Claude is the agent being called (Codex is the master).
+//   { "global": { ... }, "codex": { ... }, "claude": { ... }, "gemini": { ... } }
+// A section applies when that agent is the one being called: "codex" when Claude or Gemini
+// calls Codex, "claude" when Codex or Gemini calls Claude, "gemini" when Claude or Codex calls Gemini.
 //
 // Precedence, lowest to highest: defaults < file "global" < file "<agent>" <
 // env BRIGHELLA_<KEY> < env BRIGHELLA_<AGENT>_<KEY>. Call arguments then apply on top, but
@@ -12,8 +12,8 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "
 import { dirname } from "node:path";
 import { configFile } from "./paths.mjs";
 
-export const AGENTS = ["codex", "claude"];
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const AGENTS = ["codex", "claude", "gemini"];
+export const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 
 export const DEFAULT_DENY = [
   "~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/gh/**", "~/.netrc",
@@ -46,6 +46,7 @@ export const SCHEMA = {
   hook:               { type: "bool", default: false, scope: "global", desc: "Set by `setup --hook`: Claude Code edits respect the locks." },
   codex_bin:          { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the codex binary (null: found in PATH)." },
   claude_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the claude binary (null: found in PATH)." },
+  gemini_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the agy binary, Google Antigravity CLI (null: found in PATH or ~/.local/bin)." },
 };
 
 export class ConfigError extends Error {}
@@ -96,7 +97,7 @@ export function validate(key, v) {
 // Splits "codex.allow_write" into { section: "codex", key: "allow_write" }.
 export function parseKey(full) {
   const [a, b] = full.includes(".") ? full.split(".", 2) : ["global", full];
-  if (!["global", ...AGENTS].includes(a)) throw new ConfigError(`unknown section "${a}" (use global, codex or claude)`);
+  if (!["global", ...AGENTS].includes(a)) throw new ConfigError(`unknown section "${a}" (use global, ${AGENTS.join(", ")})`);
   if (!SCHEMA[b]) throw new ConfigError(`unknown setting: ${b}`);
   if (a !== "global" && SCHEMA[b].scope === "global") throw new ConfigError(`${b} can only be set globally`);
   return { section: a, key: b };
@@ -104,13 +105,13 @@ export function parseKey(full) {
 
 export function readFile() {
   const f = configFile();
-  if (!existsSync(f)) return { global: {}, codex: {}, claude: {} };
+  if (!existsSync(f)) return { global: {}, codex: {}, claude: {}, gemini: {} };
   let raw;
   try { raw = JSON.parse(readFileSync(f, "utf8")); } catch (e) {
     throw new ConfigError(`${f} is not valid JSON (${e.message}). Fix it or run \`brighella config reset --all\`.`);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError(`${f} must contain a JSON object`);
-  return { global: raw.global || {}, codex: raw.codex || {}, claude: raw.claude || {} };
+  return { global: raw.global || {}, codex: raw.codex || {}, claude: raw.claude || {}, gemini: raw.gemini || {} };
 }
 
 function writeFile(data) {
@@ -126,7 +127,7 @@ function writeFile(data) {
 export function effective(agent, { strict = false } = {}) {
   let file;
   const problems = [];
-  try { file = readFile(); } catch (e) { if (strict) throw e; problems.push(e.message); file = { global: {}, codex: {}, claude: {} }; }
+  try { file = readFile(); } catch (e) { if (strict) throw e; problems.push(e.message); file = { global: {}, codex: {}, claude: {}, gemini: {} }; }
   const values = {}, sources = {};
   for (const [key, s] of Object.entries(SCHEMA)) {
     values[key] = s.default; sources[key] = "default";
@@ -167,6 +168,6 @@ export function resetSetting(full) {
   writeFile(file);
 }
 
-export function resetAll() { writeFile({ global: {}, codex: {}, claude: {} }); }
+export function resetAll() { writeFile({ global: {}, codex: {}, claude: {}, gemini: {} }); }
 
 export function ensureFile() { if (!existsSync(configFile())) resetAll(); }

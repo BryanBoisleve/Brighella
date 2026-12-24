@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+// Fake Antigravity CLI (agy) for tests. Same FAKE_* env as the other fakes, plus FAKE_ABORT
+// (ends the run like a headless permission prompt: no answer, notice on stderr).
+import { writeFileSync, appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGS_FILE) appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(["agy", ...args]) + "\n");
+if (args[0] === "--version") { console.log("1.6.3"); process.exit(0); }
+if (args[0] === "--help") {
+  console.log("Usage of agy:\n  --conversation   Resume\n  --effort   Effort\n  --mode   Mode\n  --model   Model\n  --output-format   Format\n  --print   Run a single prompt\n  --sandbox   Sandbox\n  --settings   Settings\n\nAvailable subcommands:\n  login\n  mcp");
+  process.exit(0);
+}
+if (args[0] === "login") { console.log("Signed in as test@example.com (Google OAuth)."); process.exit(0); }
+if (args[0] === "mcp") process.exit(0);
+const pi = args.indexOf("--print");
+if (pi < 0) process.exit(0);
+const c = args.indexOf("--conversation");
+const id = c > -1 ? args[c + 1] : randomUUID();
+const out = (event, body) => console.log(JSON.stringify({ event, [event]: body }));
+out("init", { conversation_id: id, cwd: process.cwd(), tools: ["read_file"], permission_mode: "request-review" });
+out("step_update", { conversation_id: id, step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: join(process.cwd(), "README.md") } } });
+if (process.env.FAKE_CHILD_PID_FILE) {
+  const ch = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: "ignore" });
+  writeFileSync(process.env.FAKE_CHILD_PID_FILE, String(ch.pid));
+}
+setTimeout(() => {
+  if (process.env.FAKE_FAIL) { console.error("fake failure: " + process.env.FAKE_FAIL); process.exit(3); }
+  if (process.env.FAKE_ABORT) {
+    console.error('jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.');
+    out("result", { conversation_id: id, status: "SUCCESS", response: "", usage: { input_tokens: 5, output_tokens: 0 } });
+    process.exit(0);
+  }
+  if (process.env.FAKE_WRITE) writeFileSync(join(process.cwd(), process.env.FAKE_WRITE), "written by fake agy\n");
+  const text = process.env.FAKE_OUT_CHARS ? "z".repeat(Number(process.env.FAKE_OUT_CHARS)) : "gemini-done";
+  out("step_update", { conversation_id: id, step_index: 2, state: "DONE", step_type: "agent_response", text_delta: text });
+  out("result", { conversation_id: id, status: "SUCCESS", response: text, num_turns: 1, usage: { input_tokens: 30, output_tokens: 4, thinking_tokens: 2, cache_read_tokens: 0 } });
+  process.exit(0);
+}, Number(process.env.FAKE_MS || 300));

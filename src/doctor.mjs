@@ -9,9 +9,10 @@ import { activeLocks } from "./lock.mjs";
 import { PKG_DIR, VERSION, configFile, stateDir } from "./paths.mjs";
 import codex from "./agents/codex.mjs";
 import claude from "./agents/claude.mjs";
-import { SERVER } from "./setup.mjs";
+import gemini from "./agents/gemini.mjs";
+import { SERVER, findBin } from "./setup.mjs";
 
-export const TESTED = { codex: "0.180", claude: "2.1" };
+export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6" };
 
 function version(bin) {
   const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
@@ -42,9 +43,11 @@ export async function doctor() {
   console.log(`Brighella ${VERSION}, Node ${process.versions.node}`);
   if (Number(process.versions.node.split(".")[0]) < 20) fail("Node 20 or newer is required");
   const { values: g } = effective(null);
-  for (const a of [codex, claude]) {
-    const bin = which(a.binName, process.env[a.envBin] || g[a.binSetting]);
-    if (!bin) { fail(`${a.binName} not found (install it, or \`brighella config set ${a.binSetting} /path\`)`); continue; }
+  let found = 0;
+  for (const a of [codex, claude, gemini]) {
+    const bin = findBin(a, g);
+    if (!bin) { warn(`${a.binName} not found: ${a.label} is not available (install it, or \`brighella config set ${a.binSetting} /path\`)`); continue; }
+    found++;
     const v = version(bin);
     const tested = TESTED[a.id];
     (v && v.startsWith(tested) ? ok : warn)(`${a.binName} ${v || "?"} at ${bin} (tested with ${tested}.x)`);
@@ -53,7 +56,17 @@ export async function doctor() {
     if (missing.length) warn(`${a.binName}: options not found, Brighella works without them: ${missing.join(", ")}`);
   }
 
-  const claudeBin = which("claude", process.env.BRIGHELLA_CLAUDE_BIN || g.claude_bin);
+  if (found < 2) fail("at least two of codex, claude and agy are needed");
+  const geminiBin = findBin(gemini, g);
+  if (geminiBin) {
+    const r = spawnSync(geminiBin, ["login", "--status"], { encoding: "utf8", timeout: 30_000 });
+    (r.status === 0 ? ok : warn)(`Antigravity: ${r.status === 0 ? (r.stdout.trim() || "signed in") : "not signed in (run `agy login`)"}`);
+    const f = join(homedir(), ".gemini", "config", "mcp_config.json");
+    let reg = false;
+    try { reg = !!JSON.parse(readFileSync(f, "utf8") || "{}").mcpServers?.[SERVER]; } catch { /* missing or empty */ }
+    (reg ? ok : warn)(`Antigravity: MCP server "${SERVER}" ${reg ? "registered" : "not registered (run `brighella setup`)"} in ${f}`);
+  }
+  const claudeBin = findBin(claude, g);
   if (claudeBin) {
     const r = spawnSync(claudeBin, ["mcp", "get", SERVER], { encoding: "utf8", timeout: 30_000 });
     (r.status === 0 ? ok : warn)(`Claude Code: MCP server "${SERVER}" ${r.status === 0 ? "registered" : "not registered (run `brighella setup`)"}`);
@@ -62,22 +75,22 @@ export async function doctor() {
   const hasCodex = existsSync(toml) && readFileSync(toml, "utf8").includes(`[mcp_servers.${SERVER}]`);
   (hasCodex ? ok : warn)(`Codex: MCP server "${SERVER}" ${hasCodex ? "registered" : "not registered (run `brighella setup`)"} in ${toml}`);
 
-  for (const expose of ["ask_codex", "ask_claude"]) {
+  for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     const tools = await selfTest(expose);
     (tools ? ok : fail)(`self-test serve --expose ${expose}: ${tools ? tools.join(", ") : "no answer"}`);
   }
 
   console.log(`\nSettings: ${configFile()}  (state: ${stateDir()})`);
-  for (const agent of ["codex", "claude"]) {
+  for (const agent of ["codex", "claude", "gemini"]) {
     const { values, sources, problems } = effective(agent);
-    console.log(`\n  When ${agent === "codex" ? "Claude calls Codex" : "Codex calls Claude"} [${agent}]:`);
+    console.log(`\n  When ${{ codex: "Codex", claude: "Claude", gemini: "Gemini" }[agent]} is called [${agent}]:`);
     for (const k of Object.keys(SCHEMA)) {
       if (SCHEMA[k].scope === "global" || (SCHEMA[k].agents && !SCHEMA[k].agents.includes(agent))) continue;
       console.log(`    ${k.padEnd(25)} ${JSON.stringify(values[k]).padEnd(22)} ${sources[k]}`);
     }
     for (const p of problems) warn(`setting ignored: ${p}`);
   }
-  const cb = which("codex", process.env.BRIGHELLA_CODEX_BIN || g.codex_bin);
+  const cb = findBin(codex, g);
   if (cb) {
     if (codex.capabilities(cb).permissionProfiles) ok("Codex: deny_paths enforced by a permission profile (other files outside cwd stay readable; strict_read is Claude only)");
     else warn("Codex: this version has no permission profiles, so it can read any file, deny_paths included. Upgrade Codex (0.180+). See SECURITY.md.");

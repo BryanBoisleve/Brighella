@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Third agent: Google Antigravity CLI (`agy`, Gemini models), tool `ask_gemini`. All three CLIs can call each other: Claude Code gets `ask_codex` + `ask_gemini`, Codex `ask_claude` + `ask_gemini`, Antigravity `ask_claude` + `ask_codex`. Two CLIs are enough.
+- `serve --expose` takes a comma-separated list of tools.
+- Gemini safety through per-session settings: explicit deny rules (headless permission prompts end the run), terminal sandbox for write calls, `deny_paths` expanded to absolute paths, no MCP for the called agent; a run stopped by a permission prompt returns a clear error.
+- `setup`, `doctor`, `uninstall` and settings (`gemini.*`, `gemini_bin`) cover Antigravity; `agy` is also found in `~/.local/bin`.
+- Effort `none` accepted (Gemini).
+
 ## 0.1.0
 
 First public version.

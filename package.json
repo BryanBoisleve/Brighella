@@ -1,19 +1,48 @@
 {
   "name": "brighella",
-  "version": "0.1.0",
-  "description": "Claude Code and Codex CLI as each other's agent, over MCP: either one can be the master.",
+  "version": "0.2.0",
+  "description": "Claude Code, Codex CLI and Google Antigravity (Gemini) as each other's agents over MCP: any of them can be the master.",
   "type": "module",
-  "bin": { "brighella": "bin/brighella.mjs" },
-  "files": ["bin/", "src/", "README.md", "README.fr.md", "SECURITY.md", "LICENSE", "CHANGELOG.md"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "brighella": "bin/brighella.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "README.fr.md",
+    "SECURITY.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:live": "node test/live.mjs"
   },
-  "keywords": ["mcp", "claude", "claude-code", "codex", "openai", "anthropic", "agents", "model-context-protocol"],
+  "keywords": [
+    "mcp",
+    "claude",
+    "claude-code",
+    "codex",
+    "openai",
+    "anthropic",
+    "agents",
+    "model-context-protocol",
+    "gemini",
+    "antigravity",
+    "google"
+  ],
   "license": "MIT",
   "author": "Bryan Boisleve",
-  "repository": { "type": "git", "url": "git+https://github.com/BryanBoisleve/Brighella.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BryanBoisleve/Brighella.git"
+  },
   "homepage": "https://github.com/BryanBoisleve/Brighella#readme",
-  "bugs": { "url": "https://github.com/BryanBoisleve/Brighella/issues" }
+  "bugs": {
+    "url": "https://github.com/BryanBoisleve/Brighella/issues"
+  }
 }

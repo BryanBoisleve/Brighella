@@ -4,6 +4,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import codex from "./agents/codex.mjs";
 import claude from "./agents/claude.mjs";
+import gemini from "./agents/gemini.mjs";
 import { prepare, start, getJob, pruneJobs, cancelAll, UserError } from "./run.mjs";
 import { effective } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
@@ -11,11 +12,10 @@ import { killAll, depth } from "./proc.mjs";
 import { spawnedDir, VERSION } from "./paths.mjs";
 import { log } from "./log.mjs";
 
-export const ADAPTERS = { ask_codex: codex, ask_claude: claude };
+export const ADAPTERS = { ask_codex: codex, ask_claude: claude, ask_gemini: gemini };
 
-function toolList(adapter) {
-  return [
-    {
+function agentTool(adapter) {
+  return {
       name: adapter.tool,
       description: adapter.description,
       inputSchema: {
@@ -32,10 +32,16 @@ function toolList(adapter) {
         },
         required: ["prompt", "cwd"],
       },
-    },
+  };
+}
+
+function toolList(adapters) {
+  const labels = adapters.map((a) => a.label).join(" or ");
+  return [
+    ...adapters.map(agentTool),
     {
       name: "get_job",
-      description: `Status or result of a ${adapter.label} job: wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
+      description: `Status or result of a ${labels} job: wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -60,9 +66,16 @@ function housekeeping() {
   } catch { /* nothing to clean */ }
 }
 
+// expose: one tool name or a comma-separated list, e.g. "ask_codex,ask_gemini".
 export function serve(expose) {
-  const adapter = ADAPTERS[expose];
-  if (!adapter) { process.stderr.write("usage: brighella serve --expose ask_codex|ask_claude\n"); process.exit(2); }
+  const names = String(expose || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const adapters = names.map((n) => ADAPTERS[n]);
+  if (!names.length || adapters.some((a) => !a) || new Set(names).size !== names.length) {
+    process.stderr.write(`usage: brighella serve --expose <tools>, from ${Object.keys(ADAPTERS).join(", ")} (comma-separated)\n`);
+    process.exit(2);
+  }
+  const byTool = Object.fromEntries(adapters.map((a) => [a.tool, a]));
+  const tools = toolList(adapters);
   housekeeping();
   depth(); // walk the process tree once, before the first call
 
@@ -85,9 +98,10 @@ export function serve(expose) {
       send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: ++n, message: String(message).slice(0, 300) } });
     };
     if (params.name === "get_job") {
-      const { values } = effective(adapter.id);
+      const { values } = effective(null);
       return getJob(a, values.output_max_chars);
     }
+    const adapter = byTool[params.name];
     const p = prepare(adapter, a);
     const job = start(p, { onProgress: p.background ? undefined : onProgress });
     if (p.background) return `Started ${adapter.label} job ${job.id} in the background. Read it with get_job job_id="${job.id}" (wait_s to wait, cancel=true to stop).`;
@@ -113,10 +127,9 @@ export function serve(expose) {
         } });
       }
       if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
-      if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools: toolList(adapter) } });
+      if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools } });
       if (method === "tools/call") {
-        const names = toolList(adapter).map((t) => t.name);
-        if (!names.includes(params?.name)) return send({ jsonrpc: "2.0", id, error: { code: -32602, message: `unknown tool: ${params?.name}` } });
+        if (!tools.some((t) => t.name === params?.name)) return send({ jsonrpc: "2.0", id, error: { code: -32602, message: `unknown tool: ${params?.name}` } });
         try {
           const text = await callTool(id, params);
           if (!cancelled.delete(id)) send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
