@@ -54,7 +54,7 @@ test("ask_all: an unknown or failing agent is reported without failing the panel
 test("ask_swarm: parallel tasks, cap respected, writes in one repo get worktrees", async () => {
   const s = sandbox();
   repo(s.work);
-  const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_MS: "1500" });
+  const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_MS: "3000" });
   try {
     const t0 = Date.now();
     const r = await srv.call("ask_swarm", {
@@ -66,7 +66,7 @@ test("ask_swarm: parallel tasks, cap respected, writes in one repo get worktrees
       ],
     }, undefined);
     assert.ok(!r.isError, r.text);
-    assert.ok(Date.now() - t0 < 4000, `tasks ran in parallel (${Date.now() - t0} ms)`);
+    assert.ok(Date.now() - t0 < 7000, `tasks ran in parallel, not one after the other (>= 9000 ms) (${Date.now() - t0} ms)`);
     assert.match(r.text, /## Task 1: Codex, first \(worktree\)/);
     assert.match(r.text, /## Task 2: Claude \(worktree\)/);
     assert.match(r.text, /## Task 3: Codex \(job/);

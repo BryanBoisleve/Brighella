@@ -2,7 +2,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, existsSync } from "node:fs";
+import { delimiter } from "node:path";
 import { tmpdir } from "node:os";
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +24,10 @@ export function sandbox() {
     BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "",
   };
   delete dirs.env.BRIGHELLA_DEPTH;
+  // A real Vibe CLI on this machine must not leak into the tests: Mistral is opt-in per test.
+  const vibeNames = process.platform === "win32" ? ["vibe.exe", "vibe.cmd"] : ["vibe"];
+  dirs.env.PATH = (process.env.PATH || "").split(delimiter).filter((d) => !vibeNames.some((n) => existsSync(join(d, n)))).join(delimiter);
+  delete dirs.env.MISTRAL_API_KEY;
   return dirs;
 }
 
