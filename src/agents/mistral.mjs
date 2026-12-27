@@ -23,7 +23,10 @@ export const vibeHome = () => process.env.BRIGHELLA_VIBE_HOME || join(stateDir()
 const userVibeHome = () => process.env.VIBE_HOME_USER || join(homedir(), ".vibe");
 
 // Top-level keys Brighella sets; the user's own values for them are dropped.
-const OURS = ["enable_telemetry", "default_approval_policy", "outside_workdir"];
+const OURS = ["enable_telemetry", "default_approval_policy", "outside_workdir", "enable_mcp", "enable_connectors",
+  "enable_subagents", "enable_background_processes", "bypass_tool_permissions", "enable_auto_approve", "enable_auto_update", "enable_update_checks"];
+// Every shell tool of Vibe (3.2: bash, git_bash, powershell and their _output/_stdin/_sessions/_log_file helpers).
+const SHELL_TOOLS = ["re:^(bash|git_bash|powershell)(_|$)"];
 
 // The user's config.toml without MCP servers and without the keys we set, ours first.
 export function vibeConfig(userText = "") {
@@ -31,7 +34,7 @@ export function vibeConfig(userText = "") {
   let skip = false, inTable = false;
   for (const line of userText.split("\n")) {
     const h = line.match(/^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/);
-    if (h) { inTable = true; skip = /^mcp_servers?\b/.test(h[1]) || /^tools\.bash\b/.test(h[1]); }
+    if (h) { inTable = true; skip = /^mcp_servers?\b/.test(h[1]) || /^connectors\b/.test(h[1]) || /^tools\.(bash|git_bash|powershell)\b/.test(h[1]); }
     if (skip) continue;
     if (!inTable) {
       const k = (line.match(/^\s*([\w.-]+)\s*=/) || [])[1];
@@ -44,11 +47,17 @@ export function vibeConfig(userText = "") {
     "enable_telemetry = false",
     'default_approval_policy = "accept-edits"',
     'outside_workdir = "deny"',
+    "enable_mcp = false",
+    "enable_connectors = false",
+    "enable_subagents = false",
+    "enable_background_processes = false",
+    "bypass_tool_permissions = false",
+    "enable_auto_approve = false",
+    "enable_auto_update = false",
+    "enable_update_checks = false",
     out.join("\n").trim(),
     "",
-    "[tools.bash]",
-    'permission = "never"',
-    "",
+    ...["bash", "git_bash", "powershell"].flatMap((t) => [`[tools.${t}]`, 'permission = "never"', ""]),
   ].join("\n");
 }
 
@@ -67,7 +76,7 @@ function prepareHome() {
   return home;
 }
 
-const WRITE_TOOLS = ["write_file", "edit", "search_replace"];
+const WRITE_TOOLS = ["write_file", "edit"];
 const WEB_TOOLS = ["re:^web"];
 
 export default {
@@ -132,7 +141,7 @@ export default {
     if (caps.maxTurns && o.maxTurns) args.push("--max-turns", String(o.maxTurns));
     if (caps.timeLimit && o.timeLimitS) args.push("--time-limit", String(Math.max(10, Math.floor(o.timeLimitS))));
     if (caps.disabledTools) {
-      const off = ["bash", ...(o.write ? [] : WRITE_TOOLS), ...(o.webSearch ? [] : WEB_TOOLS)];
+      const off = [...SHELL_TOOLS, "task", ...(o.write ? [] : WRITE_TOOLS), ...(o.webSearch ? [] : WEB_TOOLS)];
       for (const t of off) args.push("--disabled-tools", t);
     }
     if (caps.outputDir && o.outDir) args.push("--output-dir", o.outDir);

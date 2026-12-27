@@ -243,13 +243,15 @@ test("ask_mistral: off by default, then read-only flags, isolated home, session 
     const sidv = r.text.match(/\[session_id: ([0-9a-f-]{36})\]/)[1];
     const a = readFileSync(argsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => x[0] === "vibe" && x.includes("-p")).pop();
     const disabled = a.flatMap((x, i) => (x === "--disabled-tools" ? [a[i + 1]] : []));
-    assert.deepEqual(disabled.sort(), ["bash", "edit", "re:^web", "search_replace", "write_file"].sort());
+    assert.deepEqual(disabled.sort(), ["re:^(bash|git_bash|powershell)(_|$)", "task", "edit", "re:^web", "write_file"].sort());
     assert.equal(a[a.indexOf("--workdir") + 1], s.work);
     assert.equal(a[a.indexOf("--thinking") + 1], "medium");
     const seen = JSON.parse(readFileSync(envFile, "utf8"));
     assert.equal(seen.VIBE_HOME, env.BRIGHELLA_VIBE_HOME);
     assert.match(seen.conf, /enable_telemetry = false/);
     assert.match(seen.conf, /outside_workdir = "deny"/);
+    for (const k of ["enable_mcp", "enable_connectors", "enable_subagents", "enable_auto_approve"]) assert.match(seen.conf, new RegExp(`${k} = false`));
+    for (const t of ["bash", "git_bash", "powershell"]) assert.match(seen.conf, new RegExp(`\\[tools\\.${t}\\]\npermission = "never"`));
     assert.match(seen.conf, /active_model = "devstral"/);
     assert.doesNotMatch(seen.conf, /mcp_servers|enable_telemetry = true/);
     assert.equal(readFileSync(join(env.BRIGHELLA_VIBE_HOME, ".env"), "utf8"), "MISTRAL_API_KEY=k\n");
@@ -257,7 +259,7 @@ test("ask_mistral: off by default, then read-only flags, isolated home, session 
     assert.ok(!cont.isError, cont.text);
     const b = readFileSync(argsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => x[0] === "vibe" && x.includes("-p")).pop();
     assert.equal(b[b.indexOf("--resume") + 1], sidv);
-    assert.deepEqual(b.flatMap((x, i) => (x === "--disabled-tools" ? [b[i + 1]] : [])).sort(), ["bash", "re:^web"]);
+    assert.deepEqual(b.flatMap((x, i) => (x === "--disabled-tools" ? [b[i + 1]] : [])).sort(), ["re:^(bash|git_bash|powershell)(_|$)", "re:^web", "task"].sort());
   } finally { srv.kill(); }
 });
 
