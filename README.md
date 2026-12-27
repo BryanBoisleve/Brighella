@@ -106,10 +106,11 @@ Tool parameters (same in both directions):
 
 More tools, in every server:
 
-- `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the panel.
+- `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the others.
 - `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when there are more tasks than that.
+- `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, what an earlier write, patch or worktree job changed, and answers KEEP, FIX or DISCARD with the problems at file:line. By default the reviewer is not the author. `review_by` does the same automatically, right after the write.
 - `list_jobs`: running and recent jobs of every conversation.
-- `get_job(job_id, wait_s?, offset?, cancel?)`: waits for a background job (single, panel or swarm), reads the rest of a long answer, or cancels a job, even one started by another conversation.
+- `get_job(job_id, wait_s?, offset?, cancel?)`: waits for a background job (single, ask_all or swarm), reads the rest of a long answer, or cancels a job, even one started by another conversation.
 
 Watch and measure:
 
@@ -117,11 +118,6 @@ Watch and measure:
 brighella watch          # local page (127.0.0.1, random token): running jobs, last step, swarm tasks, answers, stats, stop button
 brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, per agent (--days N, --json)
 ```
-
-Two more tools, built on the agents above:
-
-- `ask_all(prompt, cwd, agents?)`: the same question to several agents at once, in parallel and read-only, one section per agent (each with its `session_id`). Useful to compare answers or look for a consensus. Offered when at least two agents are available.
-- `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, the diff of a write call against the checkpoint taken before it, and answers KEEP, FIX or DISCARD with the problems at file:line. Example: let Codex write the code, then `review_job` with Claude before you keep it.
 
 Each answer ends with a footer: files changed (for write calls), tokens or cost, `job_id`, `session_id`.
 
@@ -204,8 +200,8 @@ If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeou
 ## Usage report
 
 ```sh
-brighella usage              # calls, failures, time, tokens and cost per agent, last 30 days
-brighella usage --days 7 --json
+brighella usage              # calls, success rate, failures, timeouts, quota errors, median, p90 and total time, tokens and cost per agent, last 30 days
+brighella usage --days 7 --json   # alias: brighella stats
 ```
 
 It reads Brighella's own log (metadata only). Cost appears where the CLI reports it (Claude); subscription plans bill by quota.

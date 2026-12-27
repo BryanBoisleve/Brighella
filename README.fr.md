@@ -95,20 +95,16 @@ Outils en plus, dans chaque serveur :
 
 - `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents en parallèle, en lecture seule, une section par agent.
 - `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan s'il y a plus de tâches que ça.
+- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, ce qu'un job en écriture, patch ou worktree a modifié, et répond KEEP, FIX ou DISCARD avec les problèmes en fichier:ligne. Par défaut, le relecteur n'est pas l'auteur. `review_by` fait la même chose automatiquement, juste après l'écriture.
 - `list_jobs` : les jobs en cours et récents de toutes les conversations.
-- `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, panel ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
+- `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
 
 Suivre et mesurer :
 
 ```sh
 brighella watch   # page locale (127.0.0.1, jeton aléatoire) : jobs en cours, dernière étape, tâches, réponses, stats, bouton stop
-brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane et p90, tokens, par agent (--days N, --json)
+brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens et coût, par agent (--days N, --json ; alias : stats)
 ```
-
-Deux outils de plus :
-
-- `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents à la fois, en parallèle et en lecture seule, une section par agent. Pour comparer leurs réponses ou chercher un consensus.
-- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, le diff d'un appel en écriture, et répond KEEP, FIX ou DISCARD avec les problèmes ligne par ligne. Par exemple : Codex écrit le code, Claude le relit avant que tu le gardes.
 
 ## Ce que l'agent appelé peut faire
 

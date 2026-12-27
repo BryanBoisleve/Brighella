@@ -56,6 +56,8 @@ test("ask_swarm: parallel tasks, cap respected, writes in one repo get worktrees
   repo(s.work);
   const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_MS: "3000" });
   try {
+    // Warm-up: the first call also probes each CLI's options once.
+    await srv.call("ask_swarm", { tasks: [{ agent: "codex", prompt: "w", cwd: s.work }, { agent: "claude", prompt: "w", cwd: s.work }] });
     const t0 = Date.now();
     const r = await srv.call("ask_swarm", {
       max_parallel: 3,
