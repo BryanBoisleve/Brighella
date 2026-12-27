@@ -29,7 +29,8 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     });
     await t.test("subfolder waits for its parent", async () => {
       const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.work, write: true }), B.call(expose, { prompt: "x", cwd: join(s.work, "sub"), write: true })]);
-      assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50);
+      assert.ok(!r1.isError && !r2.isError, `${r1.text} | ${r2.text}`);
+      assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50, `${r1.ms} / ${r2.ms}`);
     });
     await t.test("read-only and another folder run in parallel", async () => {
       const [, r2, r3] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.work, write: true }), B.call(expose, { prompt: "x", cwd: s.work }),

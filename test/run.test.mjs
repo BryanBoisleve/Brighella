@@ -24,7 +24,8 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
       const undo = r.text.match(/Undo: (.+?)  \(then/)[1];
       writeFileSync(join(s.work, "a.txt"), "changed later\n");
       spawnSync(undo, { shell: true, encoding: "utf8" });
-      assert.equal(readFileSync(join(s.work, "a.txt"), "utf8"), "two\n", "undo restores the state before the call");
+      // git may write CRLF on Windows (core.autocrlf): compare the content, not the line endings.
+      assert.equal(readFileSync(join(s.work, "a.txt"), "utf8").replace(/\r\n/g, "\n"), "two\n", "undo restores the state before the call");
       assert.match(git(s.work, "for-each-ref", "refs/brighella").stdout, /refs\/brighella\//);
     } finally { srv.kill(); }
   });
