@@ -178,6 +178,8 @@ npm run test:live   # real round trips in both directions (uses a little quota)
 
 CI runs `npm test` on Linux and Windows (Node 20 and 22) on every push. GitHub's hosted macOS runners are often unavailable, so macOS has its own workflow (`macos.yml`), run by hand (`gh workflow run macos.yml`) and every Monday, and is also tested locally before each release (`npm test` and `npm run test:live`).
 
+Want another agent CLI? See [`docs/ADAPTERS.md`](docs/ADAPTERS.md): the adapter interface, how to wire it in, and the safety checks it must pass.
+
 Brighella reads the options each CLI offers (`--help`) and skips the ones it does not find, so a CLI update degrades gracefully instead of breaking calls. `brighella doctor` shows the versions it was tested with.
 
 ## License
