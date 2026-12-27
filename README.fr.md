@@ -55,6 +55,11 @@ Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `
 
 `get_job(job_id, wait_s?, offset?, cancel?)` attend une tâche en arrière-plan, lit la suite d'une longue réponse, ou annule une tâche.
 
+Deux outils de plus :
+
+- `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents à la fois, en parallèle et en lecture seule, une section par agent. Pour comparer leurs réponses ou chercher un consensus.
+- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, le diff d'un appel en écriture, et répond KEEP, FIX ou DISCARD avec les problèmes ligne par ligne. Par exemple : Codex écrit le code, Claude le relit avant que tu le gardes.
+
 ## Ce que l'agent appelé peut faire
 
 - Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.

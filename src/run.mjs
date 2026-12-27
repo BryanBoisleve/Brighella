@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { effective, EFFORTS } from "./config.mjs";
 import { jobsDir, callsFile } from "./paths.mjs";
 import { acquireWriteLock, recordWriteSession, writeSessionDir } from "./lock.mjs";
-import { snapshot, changes, formatChanges } from "./checkpoint.mjs";
+import { snapshot, changes, formatChanges, diffText } from "./checkpoint.mjs";
 import { runProcess, which, depth } from "./proc.mjs";
 import { log } from "./log.mjs";
 
@@ -28,8 +28,8 @@ const outFileOf = (id) => join(jobsDir(), `${id}.md`);
 function saveMeta(job) {
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    const { id, agent, status, started, ended, error, sessionId, chars, background } = job;
-    writeFileSync(metaFile(id), JSON.stringify({ id, agent, status, started, ended, error, sessionId, chars, background, footer: job.footer }));
+    const { id, agent, status, started, ended, error, sessionId, chars, background, review } = job;
+    writeFileSync(metaFile(id), JSON.stringify({ id, agent, status, started, ended, error, sessionId, chars, background, review, footer: job.footer }));
   } catch { /* best effort */ }
 }
 
@@ -154,6 +154,8 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     adapter.afterRun?.(st, r);
     const answer = adapter.finalText(st, outFile).trim();
     const ch = snap ? changes(snap) : null;
+    // What a later review needs: where the snapshot is and which files changed (no prompt text).
+    if (snap && snap.kind !== "none") job.review = { cwd: lockTarget, snap: snap.kind === "git" ? { kind: "git", root: snap.root, sha: snap.sha, tree: snap.tree, prefix: snap.prefix, cwd: snap.cwd } : { kind: "fs" }, changes: ch };
     if (!p.sessionId && p.write && st.sessionId) recordWriteSession(adapter.id, st.sessionId, p.cwd);
     job.sessionId = st.sessionId;
 
@@ -231,3 +233,24 @@ export function pruneJobs(retentionDays) {
 }
 
 export function cancelAll() { for (const j of jobs.values()) if (j.status === "running") j.cancel(); }
+
+// review_job: the diff of a write job, read by another agent in read-only mode.
+export function reviewPrompt(id, focus) {
+  if (!/^[0-9a-f]{8}$/.test(String(id || ""))) throw new UserError("job_id is required (8 hex characters)");
+  let meta = jobs.get(id);
+  if (!meta) { try { meta = JSON.parse(readFileSync(metaFile(id), "utf8")); } catch { throw new UserError(`Unknown job ${id}.`); } }
+  if (meta.status === "running") throw new UserError(`Job ${id} is still running: review it when it is done.`);
+  if (!meta.review) throw new UserError(`Job ${id} has nothing to review: only write calls with checkpoints can be reviewed.`);
+  const { cwd, snap, changes: ch } = meta.review;
+  const diff = snap.kind === "git" ? diffText(snap) : null;
+  const author = meta.agent;
+  const parts = [
+    `You are reviewing changes that another AI agent (${author}) just made in ${cwd}. Do not edit anything.`,
+    focus ? `Focus: ${focus}` : "",
+    ch ? formatChanges(ch).replace(/\nUndo:.*$/s, "") : "",
+    diff ? `Diff (snapshot before the change -> folder now):\n\`\`\`diff\n${diff || "(no difference)"}\n\`\`\`` : "No git repository: read the changed files listed above.",
+    "Look for bugs, security problems, broken behaviour and anything that does not belong. Read the files around the changes when you need context.",
+    "Answer with: 1) a verdict on the first line: KEEP, FIX or DISCARD; 2) the problems found, each with file:line and a concrete fix; 3) nothing else.",
+  ];
+  return { prompt: parts.filter(Boolean).join("\n\n"), cwd, author };
+}

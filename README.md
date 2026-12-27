@@ -71,6 +71,11 @@ Tool parameters (same in both directions):
 
 `get_job(job_id, wait_s?, offset?, cancel?)` waits for a background job, reads the rest of a long answer, or cancels a job.
 
+Two more tools, built on the agents above:
+
+- `ask_all(prompt, cwd, agents?)`: the same question to several agents at once, in parallel and read-only, one section per agent (each with its `session_id`). Useful to compare answers or look for a consensus. Offered when at least two agents are available.
+- `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, the diff of a write call against the checkpoint taken before it, and answers KEEP, FIX or DISCARD with the problems at file:line. Example: let Codex write the code, then `review_job` with Claude before you keep it.
+
 Each answer ends with a footer: files changed (for write calls), tokens or cost, `job_id`, `session_id`.
 
 ## What the called agent may do

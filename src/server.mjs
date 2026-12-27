@@ -5,7 +5,7 @@ import { join } from "node:path";
 import codex from "./agents/codex.mjs";
 import claude from "./agents/claude.mjs";
 import gemini from "./agents/gemini.mjs";
-import { prepare, start, getJob, pruneJobs, cancelAll, UserError, agentBin } from "./run.mjs";
+import { prepare, start, getJob, pruneJobs, cancelAll, UserError, agentBin, reviewPrompt } from "./run.mjs";
 import { effective } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
 import { killAll, depth } from "./proc.mjs";
@@ -54,11 +54,30 @@ function askAllTool(adapters) {
   };
 }
 
+function reviewTool(adapters) {
+  return {
+    name: "review_job",
+    description: "Have an agent review, read-only, the changes a write call made (its diff against the checkpoint taken before it), before you keep them. " +
+      "By default the reviewer is a different agent from the author. The answer starts with KEEP, FIX or DISCARD, then the problems with file:line.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: { type: "string", description: "job_id of the write call to review (from its answer footer)." },
+        reviewer: { type: "string", enum: adapters.map((a) => a.tool), description: "Which agent reviews (default: one that is not the author)." },
+        focus: { type: "string", description: "What to look at first, e.g. security, tests, the API contract." },
+        timeout_s: { type: "number", description: "Time limit in seconds." },
+      },
+      required: ["job_id"],
+    },
+  };
+}
+
 function toolList(adapters) {
   const labels = adapters.map((a) => a.label).join(" or ");
   return [
     ...adapters.map(agentTool),
     ...(adapters.length >= 2 ? [askAllTool(adapters)] : []),
+    reviewTool(adapters),
     {
       name: "get_job",
       description: `Status or result of a ${labels} job: wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
@@ -134,6 +153,15 @@ export function serve({ self, expose } = {}) {
       return getJob(a, values.output_max_chars);
     }
     if (params.name === "ask_all") return askAll(id, a, onProgress);
+    if (params.name === "review_job") {
+      const { prompt, cwd, author } = reviewPrompt(a.job_id, a.focus);
+      const reviewer = a.reviewer ? byTool[a.reviewer] : (adapters.find((x) => x.id !== author) || adapters[0]);
+      if (!reviewer) throw new UserError(`review_job: unknown reviewer ${a.reviewer} (available: ${adapters.map((x) => x.tool).join(", ")})`);
+      const p = prepare(reviewer, { prompt, cwd, timeout_s: a.timeout_s });
+      const job = start(p, { onProgress });
+      inflight.set(id, job);
+      try { return `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n${await job.done}`; } finally { inflight.delete(id); }
+    }
     const adapter = byTool[params.name];
     const p = prepare(adapter, a);
     const job = start(p, { onProgress: p.background ? undefined : onProgress });
