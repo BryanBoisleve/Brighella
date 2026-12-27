@@ -25,6 +25,10 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 - Brighella never uses `--dangerously-bypass-approvals-and-sandbox`, `bypassPermissions` or `--dangerously-skip-permissions`.
 - `setup` pre-approves Brighella's tools in Codex (`codex exec` has no human to approve them) and adds `mcp(brighella/*)` to Antigravity's allow rules. They run with the limits above.
 
+## Windows
+
+Brighella's own protections (deny rules, permission profiles, folder lock, checkpoints, loop guard, cancellation of the whole process tree with `taskkill /T`) work the same on Windows. The sandboxes belong to the CLIs: Codex's Windows sandbox and Antigravity's terminal sandbox (Windows 11 24H2 with the August 2026 update or later) only apply where those CLIs support them. `brighella doctor` shows whether Codex's permission profile is active; where a sandbox is missing, the deny rules still apply to the agents' file tools.
+
 ## Other protections
 
 - Loop guard: an agent started by Brighella cannot call back through Brighella (`max_depth`, checked through an environment variable and the process tree).

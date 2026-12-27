@@ -83,7 +83,8 @@ test("run through npx: setup copies the package to a stable folder, uninstall re
   const copy = join(data, version, "bin", "brighella.mjs");
   assert.ok(existsSync(copy) && existsSync(join(data, version, "src", "server.mjs")));
   assert.ok(readFileSync(h.tomlFile, "utf8").includes(JSON.stringify(copy)), "Codex starts the copy");
-  assert.ok(readFileSync(join(h.s.root, "args.jsonl"), "utf8").includes(JSON.stringify(copy).slice(1, -1)), "Claude Code starts the copy");
+  const addJson = readFileSync(join(h.s.root, "args.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((a) => a[1] === "add-json");
+  assert.equal(JSON.parse(addJson[5]).args[0], copy, "Claude Code starts the copy");
   const r = spawnSync(process.execPath, [copy, "--version"], { encoding: "utf8" });
   assert.equal(r.stdout.trim(), version, "the copy runs on its own");
   assert.equal(cli(env, "uninstall").status, 0);

@@ -13,7 +13,7 @@ export const fake = (name) => join(FAKES, process.platform === "win32" ? `${name
 
 // Fresh config/state/home folders and a work folder.
 export function sandbox() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-test-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "brighella-test-")));
   const dirs = { root, config: join(root, "config"), state: join(root, "state"), home: join(root, "home"), work: join(root, "work") };
   for (const d of [dirs.home, dirs.work]) mkdirSync(d, { recursive: true });
   dirs.env = {

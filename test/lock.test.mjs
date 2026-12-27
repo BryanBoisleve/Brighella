@@ -39,6 +39,7 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     await t.test("wait limit gives a clear message", async () => {
       const C = server(expose, { ...env, BRIGHELLA_LOCK_WAIT_S: "0" });
       try {
+        await C.request("ping").promise; // startup can take a few seconds (Windows process-tree walk)
         const first = A.call(expose, { prompt: "x", cwd: s.work, write: true });
         await sleep(150);
         const r2 = await C.call(expose, { prompt: "x", cwd: s.work, write: true });

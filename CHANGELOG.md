@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Native Windows support (PowerShell, cmd): CLIs found through `PATHEXT`, npm `.cmd` shims started with node directly (no shell, prompts never go through cmd.exe quoting), cancellation with `taskkill /T`, loop guard through PowerShell, settings in `%APPDATA%`, state in `%LOCALAPPDATA%`, case-insensitive folder locks, Windows-friendly hook command and PATH, Windows equivalents in the default `deny_paths`.
+- CI on Linux and Windows (Node 20 and 22); test runner without shell globs; tests that simulate Windows on any system.
+
 ## 0.2.1
 
 - `docs/INSTALL.md`: installation guide written for AI agents (checks, what to ask the user, sign-in, setup, verification, troubleshooting), linked from the README.

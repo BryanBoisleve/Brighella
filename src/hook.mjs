@@ -18,7 +18,7 @@ function real(p) {
   let cur = p;
   const rest = [];
   while (!existsSync(cur) && dirname(cur) !== cur) { rest.unshift(basename(cur)); cur = dirname(cur); }
-  try { return resolve(realpathSync(cur), ...rest); } catch { return p; }
+  try { return resolve(realpathSync.native(cur), ...rest); } catch { return p; }
 }
 
 export async function hook() {

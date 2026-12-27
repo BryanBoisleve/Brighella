@@ -17,7 +17,7 @@ test("which: PATHEXT extensions, .cmd before the extensionless npm shell script"
   // explicit path without extension
   assert.equal(which("codex", "/npm/codex", { ...win, env, exists }).replace(/\\/g, "/"), "/npm/codex.cmd");
   // not Windows: no extension magic, ":" separator
-  assert.equal(which("codex", null, { platform: "linux", env: { PATH: "/npm" }, exists }), "/npm/codex");
+  assert.equal(which("codex", null, { platform: "linux", env: { PATH: "/npm" }, exists }).replace(/\\/g, "/"), "/npm/codex");
 });
 
 test("resolveLaunch: an npm .cmd shim starts node on the script, without a shell", () => {
@@ -66,5 +66,5 @@ test("default folders on Windows: %APPDATA% for settings, %LOCALAPPDATA% for sta
   assert.match(d.state, /Local.brighella.state$/);
   assert.match(d.data, /Local.brighella.versions$/);
   const l = defaultDirs({ platform: "linux", env: {}, home: "/home/u" });
-  assert.equal(l.config, "/home/u/.config/brighella");
+  assert.equal(l.config.replace(/\\/g, "/"), "/home/u/.config/brighella");
 });
