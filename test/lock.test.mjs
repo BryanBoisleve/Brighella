@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, server, sid, sleep } from "./helpers.mjs";
 
-const MS = 1000;
+const MS = 2500; // long enough that machine load does not blur serial vs parallel
 
 for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
   test(`${expose}: per-folder write lock`, async (t) => {
@@ -16,6 +16,11 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     const A = server(expose, env), B = server(expose, env);
     const locksLeft = () => readdirSync(join(s.state, "locks")).filter((f) => f.endsWith(".lock"));
     t.after(() => { A.kill(); B.kill(); });
+    // Baseline: one call alone on this machine (slow or loaded machines take longer than MS).
+    mkdirSync(join(s.root, "base"));
+    await A.call(expose, { prompt: "x", cwd: join(s.root, "base"), write: true }); // warm-up
+    const base = (await A.call(expose, { prompt: "x", cwd: join(s.root, "base"), write: true })).ms;
+    const parallelMax = base + 0.6 * MS; // clearly less than two calls in a row
 
     await t.test("same folder: writes run one after the other", async () => {
       const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.work, write: true }), B.call(expose, { prompt: "x", cwd: s.work, write: true })]);
@@ -29,7 +34,7 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     await t.test("read-only and another folder run in parallel", async () => {
       const [, r2, r3] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.work, write: true }), B.call(expose, { prompt: "x", cwd: s.work }),
         B.call(expose, { prompt: "x", cwd: join(s.root, "other"), write: true })]);
-      assert.ok(r2.ms < 1.6 * MS && r3.ms < 1.6 * MS, `${r2.ms} / ${r3.ms}`);
+      assert.ok(r2.ms < parallelMax && r3.ms < parallelMax, `${r2.ms} / ${r3.ms} (one call alone: ${base})`);
     });
     await t.test("wait limit gives a clear message", async () => {
       const C = server(expose, { ...env, BRIGHELLA_LOCK_WAIT_S: "0" });
@@ -44,7 +49,7 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     await t.test("a dead process's lock is ignored", async () => {
       writeFileSync(join(s.state, "locks", "999999-dead.lock"), JSON.stringify({ pid: 999999, cwd: s.work, ts: Date.now(), ttl: 600000 }));
       const r = await A.call(expose, { prompt: "x", cwd: s.work, write: true });
-      assert.ok(!r.isError && r.ms < 2 * MS, `${r.ms}`);
+      assert.ok(!r.isError && r.ms < parallelMax, `${r.ms} (one call alone: ${base})`);
     });
     await t.test("resuming a write session locks its original folder", async () => {
       const first = await A.call(expose, { prompt: "x", cwd: s.work, write: true });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- `docs/INSTALL.md`: installation guide written for AI agents (checks, what to ask the user, sign-in, setup, verification, troubleshooting), linked from the README.
+- `doctor` checks that Claude Code and Codex are signed in, like Antigravity.
+- `setup` says to run it again after installing a missing CLI; PATH written with the platform's separator.
+- Documented: what happens when a CLI is missing, and Windows (use WSL2).
+
 ## 0.2.0
 
 - Third agent: Google Antigravity CLI (`agy`, Gemini models), tool `ask_gemini`. All three CLIs can call each other: Claude Code gets `ask_codex` + `ask_gemini`, Codex `ask_claude` + `ask_gemini`, Antigravity `ask_claude` + `ask_codex`. Two CLIs are enough.
