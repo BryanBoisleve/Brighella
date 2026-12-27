@@ -10,6 +10,8 @@ Usage: brighella <command>
   setup [--only claude|codex|gemini] [--hook|--no-hook] [--dry-run]
                      Register Brighella in each installed CLI, with the tools of the other agents.
   doctor             Check versions, registration, settings, locks.
+  usage [--days N] [--json]
+                     Calls, time, tokens and cost per agent, from the log (default: 30 days).
   uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
   config             Interactive settings menu.
@@ -144,6 +146,7 @@ export async function main(argv) {
         if (only && !AGENTS.includes(only)) throw new ConfigError(`--only expects one of ${AGENTS.join(", ")}`);
         return uninstall({ only });
       }
+      case "usage": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "doctor": { const { doctor } = await import("./doctor.mjs"); process.exitCode = await doctor(); return; }
       case "config": return await config(args);
       case "--version": case "-v": return console.log(VERSION);

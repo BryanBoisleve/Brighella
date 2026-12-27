@@ -137,6 +137,15 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>` and `
 
 If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeouts follow.
 
+## Usage report
+
+```sh
+brighella usage              # calls, failures, time, tokens and cost per agent, last 30 days
+brighella usage --days 7 --json
+```
+
+It reads Brighella's own log (metadata only). Cost appears where the CLI reports it (Claude); subscription plans bill by quota.
+
 ## Files
 
 | | |

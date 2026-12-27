@@ -68,3 +68,20 @@ test("interactive menu works with piped input", () => {
   assert.match(r.stdout, /set to true\./);
   assert.equal(cli(s.env, "config", "get", "claude.strict_read").stdout.trim(), "true");
 });
+
+test("brighella usage sums calls, tokens and cost per agent from the log", async () => {
+  const s = sandbox();
+  const srv = server("ask_codex,ask_claude", s.env);
+  try {
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    await srv.call("ask_claude", { prompt: "x", cwd: s.work });
+  } finally { srv.kill(); }
+  const out = cli(s.env, "usage").stdout;
+  assert.match(out, /^codex\s+2\s+0\s+\d+ min\s+20\s+4\s+6\s+0\s+-$/m, out);
+  assert.match(out, /^claude\s+1\s+0\s+\d+ min\s+20\s+0\s+5\s+0\s+\$0\.00$/m, out);
+  const j = JSON.parse(cli(s.env, "usage", "--json", "--days", "1").stdout);
+  assert.equal(j.agents.codex.calls, 2);
+  assert.equal(j.agents.claude.cost, 0.0012);
+  assert.match(cli(s.env, "usage", "--days", "x").stderr, /--days expects/);
+});
