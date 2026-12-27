@@ -1,0 +1,24 @@
+name: macOS
+# GitHub's hosted macOS runners are often unavailable, so macOS does not run on every push:
+# run it by hand (Actions tab, or `gh workflow run macos.yml`) and once a week. It never blocks PRs.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+        node: [22]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - run: git config --global user.name ci
+      - run: git config --global user.email ci@example.com
+      - run: npm test
