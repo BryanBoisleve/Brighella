@@ -164,6 +164,23 @@ test("Codex agent: permission profile denies sensitive paths", async () => {
   } finally { srv.kill(); }
 });
 
+test("Codex agent: strict_read denies the disk and allows the project", async () => {
+  const s = sandbox();
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_codex", { ...s.env, FAKE_ARGS_FILE: argsFile, BRIGHELLA_CODEX_STRICT_READ: "true" });
+  const last = () => JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l.startsWith('["exec"') && !l.includes("--help")).pop());
+  try {
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    let fsArg = last().find((x) => x.startsWith("permissions.brighella.filesystem="));
+    assert.match(fsArg, /":root"="deny"/);
+    assert.match(fsArg, /":minimal"="read"/);
+    assert.match(fsArg, /":project_roots"=\{"\."="read", "\*\*\/\.env"="deny"/);
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    fsArg = last().find((x) => x.startsWith("permissions.brighella.filesystem="));
+    assert.match(fsArg, /":project_roots"=\{"\."="write"/);
+  } finally { srv.kill(); }
+});
+
 test("Codex agent without permission profiles falls back to -s", async () => {
   const s = sandbox();
   const argsFile = join(s.root, "args.jsonl");

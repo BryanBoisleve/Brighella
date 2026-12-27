@@ -82,7 +82,7 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 | Shell | sandboxed, no network | none | write calls only: terminal sandbox, no network |
 | `web_search=true` | built-in live web search | WebSearch, WebFetch | `read_url`, browser navigation |
 | `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules | refused by deny rules (files found in `cwd`, and absolute paths) |
-| Other reads outside `cwd` | yes | yes; inside `cwd` only with `strict_read` | yes |
+| Other reads outside `cwd` | yes; inside `cwd` only with `strict_read` | yes; inside `cwd` only with `strict_read` | read-only calls: yes; write calls: yes |
 | MCP servers | your Codex config | none (`--strict-mcp-config`) | none (`mcp(*)` denied) |
 
 Gemini detail: in headless mode, an action that would need a permission prompt ends the run with no answer. Brighella therefore turns everything it refuses into explicit deny rules, which the model sees and works around; a write outside `cwd` still ends the run (nothing is written), and the answer says so.
@@ -118,7 +118,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>` and `
 | `allow_write` | `true` | Allow `write=true`. |
 | `allow_web_search` | `true` | Allow `web_search=true`. |
 | `allow_background` | `true` | Allow `background=true`. |
-| `strict_read` | `false` | Claude only: reads limited to `cwd`. |
+| `strict_read` | `false` | Claude and Codex: reads limited to `cwd` (Codex keeps the system files it needs). |
 | `deny_paths` | keys, `.env`, `~/.ssh`... | Paths never read or edited, for every agent. |
 | `subagents` | `false` | Codex only: sub-agents by default. |
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
