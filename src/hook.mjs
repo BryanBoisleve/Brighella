@@ -1,7 +1,7 @@
 // Claude Code PreToolUse hook (optional, installed by `brighella setup --hook`):
 // blocks an edit by the master Claude in a folder that an agent is currently writing in.
 import { existsSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, basename, isAbsolute, resolve } from "node:path";
 import { activeLocks, inside } from "./lock.mjs";
 
 function readStdin() {
@@ -15,9 +15,10 @@ function readStdin() {
 
 // realpath of the nearest existing ancestor, so a new file is resolved like its folder.
 function real(p) {
-  let cur = p, rest = "";
-  while (!existsSync(cur) && dirname(cur) !== cur) { rest = rest ? `${cur.slice(dirname(cur).length + 1)}/${rest}` : cur.slice(dirname(cur).length + 1); cur = dirname(cur); }
-  try { const r = realpathSync(cur); return rest ? resolve(r, rest) : r; } catch { return p; }
+  let cur = p;
+  const rest = [];
+  while (!existsSync(cur) && dirname(cur) !== cur) { rest.unshift(basename(cur)); cur = dirname(cur); }
+  try { return resolve(realpathSync(cur), ...rest); } catch { return p; }
 }
 
 export async function hook() {

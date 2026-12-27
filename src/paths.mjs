@@ -8,14 +8,32 @@ export const NAME = "brighella";
 export const PKG_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const VERSION = JSON.parse(readFileSync(join(PKG_DIR, "package.json"), "utf8")).version;
 
+// Defaults: XDG on macOS and Linux; %APPDATA% (settings) and %LOCALAPPDATA% (state, copy) on
+// Windows. BRIGHELLA_*_DIR and XDG_* always win. `env`/`platform` let tests simulate Windows.
+export function defaultDirs({ platform = process.platform, env = process.env, home = homedir() } = {}) {
+  if (platform === "win32") {
+    const roaming = env.APPDATA || join(home, "AppData", "Roaming");
+    const local = env.LOCALAPPDATA || join(home, "AppData", "Local");
+    return {
+      config: join(env.XDG_CONFIG_HOME || roaming, NAME),
+      state: join(env.XDG_STATE_HOME || local, NAME, "state"),
+      data: join(env.XDG_DATA_HOME || local, NAME, "versions"),
+    };
+  }
+  return {
+    config: join(env.XDG_CONFIG_HOME || join(home, ".config"), NAME),
+    state: join(env.XDG_STATE_HOME || join(home, ".local", "state"), NAME),
+    data: join(env.XDG_DATA_HOME || join(home, ".local", "share"), NAME),
+  };
+}
 export function configDir() {
-  return process.env.BRIGHELLA_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), NAME);
+  return process.env.BRIGHELLA_CONFIG_DIR || defaultDirs().config;
 }
 export function stateDir() {
-  return process.env.BRIGHELLA_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), NAME);
+  return process.env.BRIGHELLA_STATE_DIR || defaultDirs().state;
 }
 export function dataDir() {
-  return process.env.BRIGHELLA_DATA_DIR || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), NAME);
+  return process.env.BRIGHELLA_DATA_DIR || defaultDirs().data;
 }
 export const configFile = () => join(configDir(), "config.json");
 export const lockDir = () => join(stateDir(), "locks");

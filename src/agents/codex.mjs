@@ -1,5 +1,6 @@
 // Adapter: Codex CLI as the called agent (`codex exec --json`).
-import { spawnSync } from "node:child_process";
+import { spawnSyncBin } from "../proc.mjs";
+import { isAbsolute } from "node:path";
 import { readFileSync } from "node:fs";
 
 const capsCache = new Map();
@@ -16,7 +17,7 @@ export function codexFilesystem(denyPaths) {
   for (const raw of denyPaths || []) {
     const p = raw.trim();
     if (!p) continue;
-    if (p.startsWith("~/") || p.startsWith("/")) fs[p.replace(/\/\*\*$/, "") || p] = "deny";
+    if (p.startsWith("~/") || isAbsolute(p)) fs[p.replace(/[\\/]\*\*$/, "") || p] = "deny";
     else project[p.startsWith("**/") ? p : `**/${p}`] = "deny";
   }
   if (Object.keys(project).length) fs[":project_roots"] = project;
@@ -55,7 +56,7 @@ export default {
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
-    const r = spawnSync(bin, ["exec", "--help"], { encoding: "utf8", timeout: 20_000 });
+    const r = spawnSyncBin(bin, ["exec", "--help"], { encoding: "utf8", timeout: 20_000 });
     const help = `${r.stdout || ""}${r.stderr || ""}`;
     const has = (flag) => new RegExp(`(^|\\s)${flag.replace(/[-]/g, "\\-")}([\\s,=<]|$)`, "m").test(help);
     const caps = {
@@ -68,7 +69,7 @@ export default {
       resume: /\bresume\b/.test(help),
       // Permission profiles are not in --help: probe them with a command that loads the config
       // and calls no model.
-      permissionProfiles: spawnSync(bin, ["mcp", "list", ...profileArgs(false, ["~/.brighella-probe", "**/.env"])],
+      permissionProfiles: spawnSyncBin(bin, ["mcp", "list", ...profileArgs(false, ["~/.brighella-probe", "**/.env"])],
         { encoding: "utf8", timeout: 20_000 }).status === 0,
     };
     capsCache.set(bin, caps);

@@ -90,7 +90,8 @@ export function changes(snap) {
       const p = relative(snap.cwd, join(snap.root, rest.join("\t")));
       (code[0] === "A" ? out.added : code[0] === "D" ? out.deleted : out.modified).push(p);
     }
-    out.undo = `git -C ${JSON.stringify(snap.root)} restore --source=${snap.sha} --worktree -- ${JSON.stringify(rel)}` +
+    const q = (s) => (process.platform === "win32" ? `"${s}"` : JSON.stringify(s));
+    out.undo = `git -C ${q(snap.root)} restore --source=${snap.sha} --worktree -- ${q(rel)}` +
       (out.added.length ? "  (then delete the added files)" : "");
     return out;
   }

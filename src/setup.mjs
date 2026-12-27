@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join, dirname, delimiter } from "node:path";
 import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
-import { which } from "./proc.mjs";
+import { which, spawnSyncBin } from "./proc.mjs";
 import claudeA from "./agents/claude.mjs";
 import codexA from "./agents/codex.mjs";
 import geminiA from "./agents/gemini.mjs";
@@ -53,7 +53,9 @@ function nodeBin() {
   try { if (realpathSync(fromPath) === realpathSync(process.execPath)) return fromPath; } catch { /* keep execPath */ }
   return process.execPath;
 }
-const shellQuote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+// Windows: double quotes, understood by cmd and by the Git Bash that Claude Code uses there.
+const shellQuote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s
+  : process.platform === "win32" ? `"${s.replace(/"/g, '\\"')}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 export const hookCommand = () => { const l = launch("x"); return [l.command, ...l.args.slice(0, -3), "hook"].map(shellQuote).join(" "); };
 
 function backup(file) {
@@ -101,7 +103,7 @@ export function codexTables({ command, args, env, timeoutS, tools }) {
 }
 
 function run(bin, args) {
-  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 60_000 });
+  const r = spawnSyncBin(bin, args, { encoding: "utf8", timeout: 60_000 });
   return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
 }
 
@@ -178,7 +180,11 @@ export function setup(opts = {}) {
   }
 
   // Codex and Antigravity start MCP servers with a reduced environment: give the paths we need.
-  const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), "/usr/local/bin", "/usr/bin", "/bin"])].join(delimiter);
+  const system = process.platform === "win32"
+    ? [join(process.env.SystemRoot || "C:\\Windows", "System32"), process.env.SystemRoot || "C:\\Windows", join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0")]
+    : ["/usr/local/bin", "/usr/bin", "/bin"];
+  const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), ...system])].join(delimiter);
+  const childEnv = { PATH: path, HOME: homedir(), ...(process.platform === "win32" ? { USERPROFILE: homedir(), SystemRoot: process.env.SystemRoot || "C:\\Windows", APPDATA: process.env.APPDATA || "", LOCALAPPDATA: process.env.LOCALAPPDATA || "" } : {}) };
 
   if (sides.includes("codex")) {
     const tools = toolsFor("codex");
@@ -191,7 +197,7 @@ export function setup(opts = {}) {
         backup(codexToml());
         const before = existsSync(codexToml()) ? readFileSync(codexToml(), "utf8") : "";
         let text = removeCodexTables(before).replace(/\s*$/, "");
-        text = (text ? `${text}\n\n` : "") + codexTables({ command: l.command, args: l.args, env: { PATH: path, HOME: homedir() }, timeoutS: maxS + 60, tools });
+        text = (text ? `${text}\n\n` : "") + codexTables({ command: l.command, args: l.args, env: childEnv, timeoutS: maxS + 60, tools });
         mkdirSync(dirname(codexToml()), { recursive: true });
         writeFileSync(codexToml(), text);
         record.codex = { ...(record.codex || {}), createdFile: record.codex?.createdFile ?? !before };
@@ -214,7 +220,7 @@ export function setup(opts = {}) {
         if (rec.settingsPrev === undefined) rec.settingsPrev = existsSync(agySettings()) ? readFileSync(agySettings(), "utf8") : null;
         editJson(agyMcpFile(), (d) => {
           d.mcpServers ||= {};
-          d.mcpServers[SERVER] = { command: l.command, args: l.args, env: { PATH: path, HOME: homedir() }, timeoutSeconds: maxS + 60 };
+          d.mcpServers[SERVER] = { command: l.command, args: l.args, env: childEnv, timeoutSeconds: maxS + 60 };
           return true;
         });
         editJson(agySettings(), (d) => {

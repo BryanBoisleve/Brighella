@@ -2,13 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, cli, BIN, server, sleep } from "./helpers.mjs";
 
 function home() {
   const s = sandbox();
-  const env = { ...s.env, HOME: s.home, CODEX_HOME: join(s.home, ".codex"), FAKE_ARGS_FILE: join(s.root, "args.jsonl") };
+  const env = { ...s.env, HOME: s.home, USERPROFILE: s.home, CODEX_HOME: join(s.home, ".codex"), FAKE_ARGS_FILE: join(s.root, "args.jsonl") };
   mkdirSync(join(s.home, ".claude"), { recursive: true });
   mkdirSync(join(s.home, ".codex"), { recursive: true });
   const settings = `{\n  "model": "opus",\n  "env": {\n    "FOO": "1"\n  }\n}\n`;
@@ -45,7 +45,7 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   const settings = JSON.parse(readFileSync(h.settingsFile, "utf8"));
   assert.equal(settings.env.MCP_TOOL_TIMEOUT, "660000");
   assert.equal(settings.env.FOO, "1");
-  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /brighella\.mjs' hook$|brighella\.mjs hook$/);
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /brighella\.mjs['"]? hook$/);
   const toml = readFileSync(h.tomlFile, "utf8");
   assert.ok(toml.startsWith(h.toml.trimEnd()), "existing Codex config kept");
   assert.match(toml, /\[mcp_servers\.brighella\]\ncommand = ".+"\nargs = \[.*"--expose", "ask_claude,ask_gemini"\]/);
@@ -58,7 +58,7 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   assert.match(toml, /tool_timeout_sec = 660/);
   assert.match(toml, /\[mcp_servers\.brighella\.tools\.ask_claude\]\napproval_mode = "approve"/);
   assert.ok(existsSync(`${h.settingsFile}.bak-brighella`) && existsSync(`${h.tomlFile}.bak-brighella`));
-  assert.match(cli(h.env, "config", "get", "claude_bin").stdout, /fakes\/claude/);
+  assert.match(cli(h.env, "config", "get", "claude_bin").stdout, /fakes[\\/]+claude/);
 
   // setup twice is idempotent
   assert.equal(cli(h.env, "setup").status, 0);
@@ -83,7 +83,7 @@ test("run through npx: setup copies the package to a stable folder, uninstall re
   const copy = join(data, version, "bin", "brighella.mjs");
   assert.ok(existsSync(copy) && existsSync(join(data, version, "src", "server.mjs")));
   assert.ok(readFileSync(h.tomlFile, "utf8").includes(JSON.stringify(copy)), "Codex starts the copy");
-  assert.match(readFileSync(join(h.s.root, "args.jsonl"), "utf8"), new RegExp(copy.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")));
+  assert.ok(readFileSync(join(h.s.root, "args.jsonl"), "utf8").includes(JSON.stringify(copy).slice(1, -1)), "Claude Code starts the copy");
   const r = spawnSync(process.execPath, [copy, "--version"], { encoding: "utf8" });
   assert.equal(r.stdout.trim(), version, "the copy runs on its own");
   assert.equal(cli(env, "uninstall").status, 0);
@@ -117,7 +117,7 @@ test("hook blocks the master's edits in a folder an agent is writing in", async 
     assert.equal(r.status, 2);
     assert.match(r.stderr, /Codex is writing in/);
     assert.equal(runHook(join(h.s.root, "elsewhere.txt")).status, 0, "other folders are free");
-    const lock = JSON.parse(readFileSync(join(h.s.state, "locks", spawnSync("ls", [join(h.s.state, "locks")], { encoding: "utf8" }).stdout.split("\n").find((f) => f.endsWith(".lock"))), "utf8"));
+    const lock = JSON.parse(readFileSync(join(h.s.state, "locks", readdirSync(join(h.s.state, "locks")).find((f) => f.endsWith(".lock"))), "utf8"));
     assert.equal(runHook(join(h.s.work, "a.txt"), { BRIGHELLA_JOB: lock.job }).status, 0, "the agent holding the lock may edit");
     await call;
     assert.equal(runHook(join(h.s.work, "a.txt")).status, 0, "lock released: allowed");

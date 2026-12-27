@@ -11,10 +11,10 @@
 //               blocked by the OS sandbox), no access outside the workspace except reads
 //               (allow read_file(*)); a write outside cwd needs a prompt, so the run stops
 //               before writing anything.
-import { spawnSync } from "node:child_process";
+import { spawnSyncBin } from "../proc.mjs";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, isAbsolute } from "node:path";
 
 const capsCache = new Map();
 const IGNORED = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", "dist", "build"]);
@@ -29,7 +29,7 @@ export function denyTargets(denyPaths, cwd) {
     const p = raw.trim().replace(/\/\*\*$/, "");
     if (!p) continue;
     if (p.startsWith("~/")) out.add(join(homedir(), p.slice(2)));
-    else if (p.startsWith("/")) out.add(p);
+    else if (isAbsolute(p)) out.add(p);
     else patterns.push(new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`));
   }
   if (patterns.length && cwd) {
@@ -77,7 +77,10 @@ export default {
   binName: "agy",
   binSetting: "gemini_bin",
   envBin: "BRIGHELLA_GEMINI_BIN",
-  fallbackBins: () => [join(homedir(), ".local", "bin", "agy")], // where the installer puts it
+  // Where the installers put it.
+  fallbackBins: () => process.platform === "win32"
+    ? [join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "Programs", "agy", "agy.exe"), join(homedir(), ".local", "bin", "agy.exe")]
+    : [join(homedir(), ".local", "bin", "agy")],
   enforcesDenyPaths: (caps) => !!caps.settings,
   usesOutFile: false,
 
@@ -96,7 +99,7 @@ export default {
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
-    const r = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });
+    const r = spawnSyncBin(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });
     const help = `${r.stdout || ""}${r.stderr || ""}`;
     const has = (flag) => new RegExp(`(^|\\s)${flag.replace(/-/g, "\\-")}(\\s|$)`, "m").test(help);
     const caps = {

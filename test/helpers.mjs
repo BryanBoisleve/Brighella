@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const BIN = join(HERE, "..", "bin", "brighella.mjs");
 export const FAKES = join(HERE, "fakes");
+// On Windows the fakes are started through npm-style .cmd shims, like the real CLIs.
+export const fake = (name) => join(FAKES, process.platform === "win32" ? `${name}.cmd` : name);
 
 // Fresh config/state/home folders and a work folder.
 export function sandbox() {
@@ -17,7 +19,7 @@ export function sandbox() {
   dirs.env = {
     ...process.env,
     BRIGHELLA_CONFIG_DIR: dirs.config, BRIGHELLA_STATE_DIR: dirs.state,
-    BRIGHELLA_CODEX_BIN: join(FAKES, "codex"), BRIGHELLA_CLAUDE_BIN: join(FAKES, "claude"), BRIGHELLA_GEMINI_BIN: join(FAKES, "agy"),
+    BRIGHELLA_CODEX_BIN: fake("codex"), BRIGHELLA_CLAUDE_BIN: fake("claude"), BRIGHELLA_GEMINI_BIN: fake("agy"),
     BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "",
   };
   delete dirs.env.BRIGHELLA_DEPTH;

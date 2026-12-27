@@ -23,7 +23,7 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
       assert.deepEqual(readFileSync(join(s.work, ".git", "index")), indexBefore, "the user's index is untouched");
       const undo = r.text.match(/Undo: (.+?)  \(then/)[1];
       writeFileSync(join(s.work, "a.txt"), "changed later\n");
-      spawnSync("sh", ["-c", undo], { encoding: "utf8" });
+      spawnSync(undo, { shell: true, encoding: "utf8" });
       assert.equal(readFileSync(join(s.work, "a.txt"), "utf8"), "two\n", "undo restores the state before the call");
       assert.match(git(s.work, "for-each-ref", "refs/brighella").stdout, /refs\/brighella\//);
     } finally { srv.kill(); }
@@ -256,7 +256,7 @@ test("Gemini agent: session settings follow the call (read-only, write, web, den
     assert.ok(st.permissions.deny.includes("write_file(*)") && st.permissions.deny.includes("command(*)") && st.permissions.deny.includes("mcp(*)"));
     assert.ok(st.permissions.deny.includes("read_url(*)"), "no web by default");
     assert.ok(st.permissions.deny.includes(`read_file(${join(s.work, "app", ".env")})`), "a .env found in cwd is denied by absolute path");
-    assert.ok(st.permissions.deny.some((r) => /^read_file\(\/.*\/\.ssh\)$/.test(r)), "~/.ssh is denied");
+    assert.ok(st.permissions.deny.some((r) => /^read_file\(.*[\\/]\.ssh\)$/.test(r)), "~/.ssh is denied");
     assert.ok(!a.includes("--sandbox"));
 
     await srv.call("ask_gemini", { prompt: "x", cwd: s.work, write: true, web_search: true, model: "gemini-x", effort: "low" });

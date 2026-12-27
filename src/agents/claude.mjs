@@ -1,5 +1,5 @@
 // Adapter: Claude Code as the called agent (`claude -p --output-format stream-json`).
-import { spawnSync } from "node:child_process";
+import { spawnSyncBin } from "../proc.mjs";
 import { randomUUID } from "node:crypto";
 
 const capsCache = new Map();
@@ -29,7 +29,7 @@ export default {
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
-    const r = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });
+    const r = spawnSyncBin(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });
     const help = `${r.stdout || ""}${r.stderr || ""}`;
     const has = (flag) => help.includes(flag);
     const caps = {
