@@ -14,7 +14,8 @@ for (const [expose, agent] of [["ask_codex", "codex"], ["ask_claude", "claude"],
       const i = await srv.request("initialize", init).promise;
       assert.equal(i.result.serverInfo.name, "brighella");
       const tools = (await srv.request("tools/list").promise).result.tools.map((t) => t.name);
-      assert.deepEqual(tools, [expose, "review_job", "get_job"]);
+      assert.deepEqual(tools, [expose, "ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"]);
+      assert.match(i.result.instructions, /ask_all/);
       const other = expose === "ask_codex" ? "ask_claude" : "ask_codex";
       assert.ok((await srv.request("tools/call", { name: other, arguments: {} }).promise).error, "the other agent's tool is not exposed");
       const noPrompt = await srv.call(expose, { cwd: s.work });
@@ -46,7 +47,7 @@ test("one server can expose several agents", async () => {
   const srv = server("ask_codex,ask_gemini", s.env);
   try {
     const tools = (await srv.request("tools/list").promise).result.tools.map((t) => t.name);
-    assert.deepEqual(tools, ["ask_codex", "ask_gemini", "ask_all", "review_job", "get_job"]);
+    assert.deepEqual(tools, ["ask_codex", "ask_gemini", "ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"]);
     const [a, b] = await Promise.all([srv.call("ask_codex", { prompt: "x", cwd: s.work }), srv.call("ask_gemini", { prompt: "x", cwd: s.work })]);
     assert.match(a.text, /^fait/);
     assert.match(b.text, /^gemini-done/);
@@ -64,10 +65,10 @@ test("serve --self publishes the other agents that are installed now", async () 
     p.stdout.on("data", (d) => { buf += d; const l = buf.split("\n").find((x) => x.includes('"id":1')); if (l) { p.kill(); resolve(JSON.parse(l).result.tools.map((t) => t.name)); } });
     p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
   });
-  assert.deepEqual(await list(s.env, "claude"), ["ask_codex", "ask_gemini", "ask_all", "review_job", "get_job"]);
-  assert.deepEqual(await list(s.env, "gemini"), ["ask_codex", "ask_claude", "ask_all", "review_job", "get_job"]);
+  assert.deepEqual(await list(s.env, "claude"), ["ask_codex", "ask_gemini", "ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"]);
+  assert.deepEqual(await list(s.env, "gemini"), ["ask_codex", "ask_claude", "ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"]);
   // Antigravity not installed: its tool is not offered.
-  assert.deepEqual(await list({ ...s.env, BRIGHELLA_GEMINI_BIN: join(s.root, "missing-agy") }, "claude"), ["ask_codex", "review_job", "get_job"]);
+  assert.deepEqual(await list({ ...s.env, BRIGHELLA_GEMINI_BIN: join(s.root, "missing-agy") }, "claude"), ["ask_codex", "ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"]);
 });
 
 test("ask_all asks several agents in parallel, read-only, one section each", async () => {
@@ -76,7 +77,7 @@ test("ask_all asks several agents in parallel, read-only, one section each", asy
   try {
     const r = await srv.call("ask_all", { prompt: "x", cwd: s.work });
     assert.ok(!r.isError, r.text);
-    assert.match(r.text, /## Codex\n\nfait[\s\S]*## Claude\n\ndone[\s\S]*## Gemini\n\ngemini-done/);
+    assert.match(r.text, /## Codex \(job [0-9a-f]{8}, \d+ s\)\nfait[\s\S]*## Claude \(job [0-9a-f]{8}, \d+ s\)\ndone[\s\S]*## Gemini \(job [0-9a-f]{8}, \d+ s\)\ngemini-done/);
     assert.equal((r.text.match(/\[session_id: /g) || []).length, 3);
     // Measured on a second call: the first one also probes each CLI's options once.
     const again = await srv.call("ask_all", { prompt: "x", cwd: s.work });
@@ -93,8 +94,8 @@ test("ask_all: one agent failing does not hide the others", async () => {
   const srv = server("ask_codex,ask_gemini", { ...s.env, BRIGHELLA_GEMINI_BIN: join(s.root, "missing-agy") });
   try {
     const r = await srv.call("ask_all", { prompt: "x", cwd: s.work });
-    assert.match(r.text, /## Codex\n\nfait/);
-    assert.match(r.text, /## Gemini\n\nError: agy not found/);
+    assert.match(r.text, /## Codex \(job [0-9a-f]{8}, \d+ s\)\nfait/);
+    assert.match(r.text, /## Gemini \(failed[^)]*\)\nagy not found/);
   } finally { srv.kill(); }
 });
 

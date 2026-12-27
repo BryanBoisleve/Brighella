@@ -1,6 +1,8 @@
 // setup / uninstall: register Brighella in each installed CLI. Each one gets the tools of the
 // other installed agents: Claude Code ask_codex + ask_gemini, Codex ask_claude + ask_gemini,
-// Antigravity (Gemini) ask_claude + ask_codex.
+// Antigravity (Gemini) ask_claude + ask_codex, and every one of them ask_mistral when the Vibe CLI
+// is installed (Mistral is only ever a called agent). Every server also has ask_all,
+// ask_swarm, list_jobs and get_job.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,12 +10,12 @@ import { join, dirname, delimiter } from "node:path";
 import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which, spawnSyncBin } from "./proc.mjs";
-import claudeA from "./agents/claude.mjs";
-import codexA from "./agents/codex.mjs";
-import geminiA from "./agents/gemini.mjs";
+import { AGENT_LIST as ALL, BY_ID, MASTERS } from "./agents/index.mjs";
 
-const AGENT_LIST = [claudeA, codexA, geminiA];
-const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)" };
+// Masters first (the order setup reports them in), then called-only agents.
+const AGENT_LIST = [BY_ID.claude, BY_ID.codex, BY_ID.gemini, ...ALL.filter((a) => !MASTERS.includes(a.id))];
+const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)" };
+const EXTRA_TOOLS = ["ask_all", "ask_swarm", "review_job", "list_jobs"];
 
 export const SERVER = "brighella";
 const HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
@@ -103,7 +105,7 @@ export function codexTables({ command, args, env, timeoutS, tools }) {
     `startup_timeout_sec = 60`,
     `tool_timeout_sec = ${timeoutS}`,
     "",
-    ...[...tools, "get_job"].flatMap((t) => [`[mcp_servers.${SERVER}.tools.${t}]`, `approval_mode = "approve"`, ""]),
+    ...[...tools, ...EXTRA_TOOLS, "get_job"].flatMap((t) => [`[mcp_servers.${SERVER}.tools.${t}]`, `approval_mode = "approve"`, ""]),
   ].join("\n");
 }
 
@@ -119,20 +121,25 @@ export function findBin(adapter, values = effective(null).values) {
 
 function plan(opts) {
   const bins = Object.fromEntries(AGENT_LIST.map((a) => [a.id, findBin(a)]));
-  const sides = opts.only ? [opts.only] : AGENT_LIST.map((a) => a.id);
+  const sides = opts.only ? [opts.only] : [...MASTERS];
   const maxS = Math.max(...AGENT_LIST.map((a) => effective(a.id).values.max_timeout_s));
   // Tools a master gets: the other installed agents.
   const toolsFor = (side) => AGENT_LIST.filter((a) => a.id !== side && bins[a.id]).map((a) => a.tool);
   return { bins, claudeBin: bins.claude, codexBin: bins.codex, geminiBin: bins.gemini, sides, maxS, toolsFor };
 }
 
-export function setup(opts = {}) {
+export async function setup(opts = {}) {
   const say = (s) => console.log(s);
   const { bins, claudeBin, codexBin, geminiBin, sides, maxS, toolsFor } = plan(opts);
   const dry = !!opts.dryRun;
   const record = existsSync(installFile()) ? JSON.parse(readFileSync(installFile(), "utf8")) : {};
-  for (const a of AGENT_LIST) if (!bins[a.id]) say(`! ${a.binName} not found: ${NAMES[a.id]} is skipped. Install it and sign in, then run setup again (or set ${a.envBin}).`);
-  if (Object.values(bins).filter(Boolean).length < 2) say("  At least two of the CLIs are needed: each one is the agent of the others.");
+  for (const a of AGENT_LIST) {
+    if (bins[a.id]) continue;
+    if (MASTERS.includes(a.id)) say(`! ${a.binName} not found: ${NAMES[a.id]} is skipped. Install it and sign in, then run setup again (or set ${a.envBin}).`);
+    else say(`- ${NAMES[a.id]}: ${a.binName} not found, skipped (optional; install it, then run setup again).`);
+  }
+  if (!MASTERS.some((m) => bins[m]) || Object.values(bins).filter(Boolean).length < 2)
+    say("  At least two of the CLIs are needed, one of them Claude Code, Codex or Antigravity: each one is the agent of the others.");
   say(`${dry ? "Dry run, nothing is changed. " : ""}Brighella ${VERSION}`);
   const copied = prepareInstall(dry);
   if (copied) say(`- files: copied to ${copied} (the npx cache is temporary)`);
@@ -142,6 +149,14 @@ export function setup(opts = {}) {
     for (const a of AGENT_LIST) if (bins[a.id]) setSetting(a.binSetting, bins[a.id]);
   }
   say(`- settings: ${join(configDir(), "config.json")} (change them later with \`brighella config\`)`);
+  if (!dry) {
+    const { wizard, applyProfile, summary } = await import("./wizard.mjs");
+    const found = AGENT_LIST.filter((a) => bins[a.id]).map((a) => a.id);
+    if (opts.profile) say(`- security: profile ${applyProfile(opts.profile)}\n${summary()}`);
+    else if (opts.yes) say(`- security: current settings kept\n${summary()}`);
+    else if (process.stdin.isTTY || opts.wizard) await wizard({ found });
+    else say(`- security: current settings kept (no terminal to ask; choose them with \`brighella config security\`)\n${summary()}`);
+  }
 
   const wantHook = opts.hook === undefined ? !!(record.hook ?? record.claude?.hook) : opts.hook;
   if (sides.includes("claude")) {

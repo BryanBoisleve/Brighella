@@ -1,22 +1,30 @@
 // Command line entry point.
-import { createInterface } from "node:readline";
+import { prompter } from "./prompt.mjs";
+import { MASTERS } from "./agents/index.mjs";
 import { VERSION, configFile } from "./paths.mjs";
-import { SCHEMA, AGENTS, effective, getSetting, setSetting, resetSetting, resetAll, parseKey, ConfigError } from "./config.mjs";
+import { SCHEMA, AGENTS, LABELS, effective, getSetting, setSetting, resetSetting, resetAll, parseKey, ConfigError } from "./config.mjs";
 
-const HELP = `Brighella ${VERSION}: Claude Code, Codex CLI and Antigravity (Gemini) as each other's agents, over MCP.
+const HELP = `Brighella ${VERSION}: Claude Code, Codex CLI and Antigravity (Gemini) as each other's agents over MCP, plus Mistral (Vibe CLI) as an agent.
 
 Usage: brighella <command>
 
   setup [--only claude|codex|gemini] [--hook|--no-hook] [--dry-run]
+        [--profile careful|balanced|open] [--yes] [--wizard]
                      Register Brighella in each installed CLI, with the tools of the other agents.
-  doctor             Check versions, registration, settings, locks.
-  usage [--days N] [--json]
-                     Calls, time, tokens and cost per agent, from the log (default: 30 days).
+                     Asks the security questions in a terminal; --profile sets them without questions,
+                     --yes keeps the current ones, --wizard asks even when input is piped.
+  doctor             Check versions, sign-in, registration, settings, locks.
+  usage [--days N] [--json]   (alias: stats)
+                     Calls, failures, timeouts, quota errors, durations, tokens and cost per agent, from the local log (default: 30 days).
+  watch [--port N] [--no-open]
+                     Local page with every job (all conversations), their last step, answers, usage and a stop button.
   uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
   config             Interactive settings menu.
-  config list [codex|claude|gemini]
-  config get <key>   Keys: <setting> (all agents) or codex.<setting>, claude.<setting>, gemini.<setting>.
+  config security [--profile careful|balanced|open]
+                     The security questions of setup, again.
+  config list [codex|claude|gemini|mistral]
+  config get <key>   Keys: <setting> (all agents) or codex.<setting>, claude.<setting>, gemini.<setting>, mistral.<setting>.
   config set <key> <value>
   config reset <key> | --all
   config path
@@ -25,7 +33,7 @@ Usage: brighella <command>
                      Run the MCP server (started by Claude Code or Codex, not by hand).
   hook               Claude Code PreToolUse hook (installed by setup --hook).
 
-"codex.*" settings apply when Codex is the agent being called, "claude.*" for Claude, "gemini.*" for Gemini.
+"codex.*" settings apply when Codex is the agent being called, "claude.*" for Claude, "gemini.*" for Gemini, "mistral.*" for Mistral.
 `;
 
 function flag(args, name) { return args.includes(name); }
@@ -35,7 +43,7 @@ function listSettings(agent) {
   const agents = agent ? [agent] : AGENTS;
   for (const a of agents) {
     const { values, sources, problems } = effective(a);
-    console.log(`[${a}] when ${{ codex: "Codex", claude: "Claude", gemini: "Gemini" }[a]} is the agent being called`);
+    console.log(`[${a}] when ${LABELS[a]} is the agent being called`);
     for (const [k, s] of Object.entries(SCHEMA)) {
       if (s.agents && !s.agents.includes(a)) continue;
       if (s.scope === "global" && a !== agents[0]) continue;
@@ -45,31 +53,13 @@ function listSettings(agent) {
   }
 }
 
-// Line queue: works with a keyboard and with piped input (rl.question drops early lines).
-function prompter() {
-  const rl = createInterface({ input: process.stdin, terminal: process.stdin.isTTY });
-  const lines = [], waiters = [];
-  let closed = false;
-  rl.on("line", (l) => (waiters.length ? waiters.shift()(l) : lines.push(l)));
-  rl.on("close", () => { closed = true; while (waiters.length) waiters.shift()(null); });
-  return {
-    question(q) {
-      process.stdout.write(q);
-      if (lines.length) return Promise.resolve(lines.shift());
-      if (closed) return Promise.resolve(null);
-      return new Promise((r) => waiters.push(r));
-    },
-    close: () => rl.close(),
-  };
-}
-
 async function interactive() {
   const rl = prompter();
   try {
     for (;;) {
-      const sec = ((await rl.question("\nSection to edit: [g]lobal (all agents), [c]odex, c[l]aude, ge[m]ini (the agent being called), [q]uit: ")) ?? "q").trim().toLowerCase();
+      const sec = ((await rl.question("\nSection to edit: [g]lobal (all agents), [c]odex, c[l]aude, ge[m]ini, mi[s]tral (the agent being called), [q]uit: ")) ?? "q").trim().toLowerCase();
       if (!sec || sec === "q") return;
-      const section = { g: "global", c: "codex", l: "claude", m: "gemini" }[sec];
+      const section = { g: "global", c: "codex", l: "claude", m: "gemini", s: "mistral" }[sec];
       if (!section) continue;
       const keys = Object.entries(SCHEMA).filter(([, s]) => (section === "global" || s.scope !== "global") && (section === "global" || !s.agents || s.agents.includes(section))).map(([k]) => k);
       for (;;) {
@@ -99,6 +89,13 @@ async function config(args) {
   switch (sub) {
     case undefined: return interactive();
     case "path": return console.log(configFile());
+    case "security": {
+      const { wizard, applyProfile, summary } = await import("./wizard.mjs");
+      const prof = opt(rest, "--profile");
+      if (prof) { console.log(`Profile ${applyProfile(prof)} applied:\n${summary()}`); return; }
+      await wizard({});
+      return;
+    }
     case "list": {
       if (rest[0] && !AGENTS.includes(rest[0])) throw new ConfigError(`use: config list [${AGENTS.join("|")}]`);
       return listSettings(rest[0]);
@@ -137,18 +134,27 @@ export async function main(argv) {
       case "setup": {
         const { setup } = await import("./setup.mjs");
         const only = opt(args, "--only");
-        if (only && !AGENTS.includes(only)) throw new ConfigError(`--only expects one of ${AGENTS.join(", ")}`);
-        return setup({ only, dryRun: flag(args, "--dry-run"), hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined });
+        if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
+        return await setup({ only, dryRun: flag(args, "--dry-run"), hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined,
+          profile: opt(args, "--profile"), yes: flag(args, "--yes"), wizard: flag(args, "--wizard") });
       }
       case "uninstall": {
         const { uninstall } = await import("./setup.mjs");
         const only = opt(args, "--only");
-        if (only && !AGENTS.includes(only)) throw new ConfigError(`--only expects one of ${AGENTS.join(", ")}`);
+        if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
         return uninstall({ only });
       }
       case "usage": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "doctor": { const { doctor } = await import("./doctor.mjs"); process.exitCode = await doctor(); return; }
       case "config": return await config(args);
+      case "stats": { const { usage } = await import("./usage.mjs"); return usage(args); }
+      case "watch": {
+        const { startWatch } = await import("./watch.mjs");
+        const port = Number(opt(args, "--port") || 0);
+        const w = await startWatch({ port, open: !flag(args, "--no-open") });
+        console.log(`Brighella watch: ${w.url}\nOpen it in your browser (the token in the URL is needed). Ctrl+C to stop.`);
+        return;
+      }
       case "--version": case "-v": return console.log(VERSION);
       case undefined: case "help": case "--help": case "-h": return console.log(HELP);
       default: console.error(`unknown command: ${cmd}\n`); console.log(HELP); process.exitCode = 2;

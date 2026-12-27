@@ -12,13 +12,27 @@ Antigravity ─ask_claude / ask_codex──▶ Brighella ─▶ claude -p  | cod
 
 Pour demander un second avis, confier une tâche annexe à l'autre agent, ou laisser chaque modèle faire ce qu'il fait le mieux, avec tes abonnements Claude, ChatGPT et Google existants. Pas de clé d'API, aucun coût en plus du quota de tes abonnements.
 
+**Nouveautés de la 0.4 :**
+
+- `ask_all` : la même question à plusieurs agents à la fois, réponses côte à côte.
+- `ask_swarm` : plusieurs tâches en parallèle, chacune avec son agent et son dossier ; les tâches qui écrivent dans le même dépôt ont chacune leur worktree.
+- `patch=true` : l'agent modifie une copie jetable et tu reçois un patch à appliquer.
+- `worktree=true` : l'agent travaille sur sa propre branche git.
+- `review_by` : le diff obtenu part à un autre agent pour relecture.
+- `fallback` : en cas de quota épuisé, la tâche passe à l'agent suivant.
+- Mistral (Vibe CLI) comme agent appelé facultatif, `ask_mistral`.
+- `brighella watch` : une page locale avec tous les jobs et un bouton stop.
+- `brighella usage` (alias `stats`) : en plus du temps, des tokens et du coût, le taux de réussite, les délais dépassés, les quotas, la médiane et le p90.
+- Des questions de sécurité à l'installation.
+
 ## Prérequis
 
 - Node.js 20 ou plus récent
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
-- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, et les autres CLI la proposent dès leur prochain démarrage. Relance `setup` seulement pour qu'elle puisse aussi être maître.
+- facultatif : [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), avec une `MISTRAL_API_KEY`, seulement comme agent appelé
+- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, puis relance `setup`.
 - macOS, Linux ou Windows (PowerShell ou cmd ; WSL2 marche aussi). Sous Windows, Claude Code demande Git pour Windows.
 
 Pourquoi Antigravity et pas Gemini CLI : Google remplace Gemini CLI par Antigravity (voir geminicli.com), et Gemini CLI n'accepte plus les comptes Google personnels gratuits ou Google One.
@@ -41,7 +55,24 @@ Une fois le paquet publié sur npm, `npx brighella setup` fera la même chose. L
 - Antigravity : un serveur MCP `brighella` dans `~/.gemini/config/mcp_config.json` qui publie `ask_claude` et `ask_codex` (délai de 660 s au lieu de 180), et la règle `mcp(brighella/*)` dans `~/.gemini/antigravity-cli/settings.json` ;
 - un fichier de réglages, `~/.config/brighella/config.json`.
 
-Redémarre ensuite les CLI. Seules les CLI trouvées sont configurées, chacune avec les outils des autres. Options : `--only claude|codex|gemini`, `--hook` / `--no-hook`, `--dry-run`.
+Dans un terminal, `setup` pose ensuite les **questions de sécurité**. D'abord un profil :
+
+- `careful` (prudent) : les agents ne font que lire, pas de web, mode patch pour les modifications, effort jusqu'à medium, 30 appels par heure et 200 par jour, Claude ne lit que dans le dossier.
+- `balanced` (équilibré) : les réglages par défaut.
+- `open` (libre) : effort jusqu'à xhigh, 5 tâches à la fois.
+
+Puis, si tu veux, chaque réglage : écriture, patch, worktree, recherche web, arrière-plan, chemins interdits en plus, `strict_read`, agents proposés, effort maximal, appels par heure et par jour, tâches en parallèle, relecteur et repli par défaut. Pour les reposer : `brighella config security`.
+
+Redémarre ensuite les CLI. Seules les CLI trouvées sont configurées, chacune avec les outils des autres. Options :
+
+- `--only claude|codex|gemini`
+- `--hook` / `--no-hook`
+- `--dry-run`
+- `--profile careful|balanced|open` : sans questions
+- `--yes` : garde les réglages actuels
+- `--wizard` : pose les questions même sans terminal
+
+Mistral est configuré si la CLI `vibe` est trouvée. Il n'est jamais maître, seulement un agent que les autres peuvent appeler, et il reste **désactivé** tant que tu ne l'actives pas.
 
 ## Utilisation
 
@@ -53,14 +84,31 @@ Il suffit de demander, dans l'un ou l'autre :
 
 Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `write` (écriture dans `cwd`, défaut false) ; `web_search` (défaut false) ; `session_id` pour reprendre une session ; `effort`, plafonné par `max_effort` ; `model` (Claude) ; `subagents` (Codex) ; `timeout_s` ; `background` pour obtenir un `job_id` tout de suite et lire le résultat avec `get_job`.
 
-`get_job(job_id, wait_s?, offset?, cancel?)` attend une tâche en arrière-plan, lit la suite d'une longue réponse, ou annule une tâche.
+Nouveaux paramètres :
 
-Deux outils de plus :
+- `patch` : l'agent modifie une copie jetable, ton dossier n'est jamais touché. Tu reçois le diff et un fichier patch (`git -C <dossier> apply <patch>`).
+- `worktree` : dépôts git seulement. L'agent travaille dans son propre worktree, sur la branche `brighella/<job>`, sans verrouiller ton dossier.
+- `review_by` : après une écriture qui a changé des fichiers, le diff est relu par cet agent, en lecture seule, et sa relecture est ajoutée à la réponse.
+- `fallback` : une liste d'agents. Si l'agent échoue sur un quota ou une limite et n'a rien changé, la même tâche part au suivant.
 
-- `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents à la fois, en parallèle et en lecture seule, une section par agent. Pour comparer leurs réponses ou chercher un consensus.
-- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, le diff d'un appel en écriture, et répond KEEP, FIX ou DISCARD avec les problèmes ligne par ligne. Par exemple : Codex écrit le code, Claude le relit avant que tu le gardes.
+Outils en plus, dans chaque serveur :
+
+- `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents en parallèle, en lecture seule, une section par agent.
+- `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan s'il y a plus de tâches que ça.
+- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, ce qu'un job en écriture, patch ou worktree a modifié, et répond KEEP, FIX ou DISCARD avec les problèmes en fichier:ligne. Par défaut, le relecteur n'est pas l'auteur. `review_by` fait la même chose automatiquement, juste après l'écriture.
+- `list_jobs` : les jobs en cours et récents de toutes les conversations.
+- `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
+
+Suivre et mesurer :
+
+```sh
+brighella watch   # page locale (127.0.0.1, jeton aléatoire) : jobs en cours, dernière étape, tâches, réponses, stats, bouton stop
+brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens et coût, par agent (--days N, --json ; alias : stats)
+```
 
 ## Ce que l'agent appelé peut faire
+
+- Mistral (Vibe) : **pas de bac à sable système**, les limites ne tiennent que par la CLI Vibe. En lecture seule, `write_file`, `edit` et `bash` sont désactivés ; avec `write=true`, l'écriture est autorisée sans shell, et `outside_workdir = "deny"` empêche de sortir du dossier. Le réseau reste ouvert et `deny_paths` n'est pas garanti : Brighella refuse un `cwd` situé dans un dossier interdit. Mistral est désactivé par défaut. À n'activer que pour du code que tu acceptes d'envoyer à Mistral : `brighella config set mistral.enabled true`.
 
 - Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.
 - Codex : profil de permissions (`:read-only` ou `:workspace`), commandes sans réseau, chemins sensibles (`deny_paths`) refusés par le bac à sable (Codex 0.180 ou plus récent). Les autres fichiers hors de `cwd` restent lisibles.
@@ -91,7 +139,7 @@ brighella config set claude.model sonnet      # Codex appelle Claude avec Sonnet
 brighella config reset codex.allow_write
 ```
 
-Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>` et `gemini.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [README anglais](README.md#settings).
+Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>`, `gemini.<clé>` et `mistral.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [README anglais](README.md#settings).
 
 ## Désinstallation
 

@@ -57,8 +57,42 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
       const first = await A.call(expose, { prompt: "x", cwd: s.work, write: true });
       const id = sid(first.text);
       const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.root, session_id: id }), B.call(expose, { prompt: "x", cwd: s.work, write: true })]);
-      assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50);
+      assert.ok(!r1.isError && !r2.isError, `${r1.text}\n${r2.text}`);
+      assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50, `${r1.ms} / ${r2.ms} (one call alone: ${base})`);
     });
     await t.test("no lock left", () => assert.deepEqual(locksLeft(), []));
   });
 }
+
+test("mutex: Windows delete-in-progress errors mean busy, elsewhere they are real errors", async () => {
+  const { mutexTaken } = await import("../src/lock.mjs");
+  for (const c of ["EEXIST", "EPERM", "EACCES", "EBUSY"]) assert.ok(mutexTaken(c, "win32"), c);
+  assert.ok(mutexTaken("EEXIST", "linux"));
+  assert.ok(!mutexTaken("EPERM", "linux") && !mutexTaken("ENOENT", "win32"));
+});
+
+test("four processes fighting for one folder: no error, never two at once", async () => {
+  const s = sandbox();
+  const script = join(s.root, "fight.mjs");
+  writeFileSync(script, `
+import { acquireWriteLock } from ${JSON.stringify(new URL("../src/lock.mjs", import.meta.url).href)};
+import { openSync, closeSync, unlinkSync } from "node:fs";
+const [dir, marker] = process.argv.slice(2);
+for (let i = 0; i < 25; i++) {
+  const release = await acquireWriteLock(dir, { deadline: Date.now() + 60000, ttl: 60000, pollMs: 2 });
+  closeSync(openSync(marker, "wx")); // fails if another process is inside
+  await new Promise((r) => setTimeout(r, 1));
+  unlinkSync(marker);
+  release();
+}
+`);
+  const { spawn } = await import("node:child_process");
+  const runs = await Promise.all(Array.from({ length: 4 }, () => new Promise((resolve) => {
+    const p = spawn(process.execPath, [script, s.work, join(s.root, "inside")], { env: s.env, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr.on("data", (d) => (err += d));
+    p.on("close", (code) => resolve({ code, err }));
+  })));
+  for (const r of runs) assert.equal(r.code, 0, r.err);
+  assert.deepEqual(readdirSync(join(s.state, "locks")).filter((f) => f.endsWith(".lock")), []);
+});

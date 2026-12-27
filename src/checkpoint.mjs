@@ -13,13 +13,15 @@ const GIT_ID = {
 const IGNORED = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache"]);
 const MAX_FILES = 50_000;
 
-function git(cwd, args, env) {
-  const r = spawnSync("git", args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+export const GIT_IDENTITY = GIT_ID;
+// raw=true: stdout as is (diffs: trailing spaces on the last line matter).
+export function git(cwd, args, env, { raw = false } = {}) {
+  const r = spawnSync("git", args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (r.error || r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || String(r.error)).trim()}`);
-  return r.stdout.trim();
+  return raw ? r.stdout : r.stdout.trim();
 }
 
-function gitTree(root) {
+export function gitTree(root) {
   const dir = mkdtempSync(join(tmpdir(), "brighella-idx-"));
   const env = { GIT_INDEX_FILE: join(dir, "index") };
   try {
@@ -121,10 +123,13 @@ export function formatChanges(c) {
 }
 
 // Unified diff between the snapshot and the folder now (new files included), for a review.
+// Raw output: trailing spaces on the last line matter.
 export function diffText(snap, maxChars = 200_000) {
   if (!snap || snap.kind !== "git") return null;
-  const { tree } = gitTree(snap.root);
-  const rel = (snap.prefix || "").replace(/\/$/, "") || ".";
-  const d = git(snap.root, ["diff", "--no-color", "--no-renames", snap.tree, tree, "--", rel]);
-  return d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d;
+  try {
+    const { tree } = gitTree(snap.root);
+    const rel = (snap.prefix || "").replace(/\/$/, "") || ".";
+    const d = git(snap.root, ["diff", "--no-color", "--no-renames", snap.tree, tree, "--", rel], {}, { raw: true });
+    return d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d;
+  } catch { return null; }
 }

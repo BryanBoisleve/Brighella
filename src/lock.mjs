@@ -29,17 +29,30 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
+// mkdir errors that mean "another process has it". On Windows a folder being deleted by another
+// process answers EPERM, EACCES or EBUSY for a moment instead of EEXIST.
+export function mutexTaken(code, platform = process.platform) {
+  return code === "EEXIST" || (platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code));
+}
+// Removal that waits out a short hold by another process (Windows) and never throws: a failed
+// cleanup must not turn a finished call into an error. Leftovers expire on their own.
+function remove(p) {
+  try { rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }); } catch { /* expires: see isStale and withMutex */ }
+}
+
 // Short critical section across processes: mkdir is atomic.
 async function withMutex(fn) {
   const m = join(lockDir(), ".mutex");
+  const t0 = Date.now();
   for (;;) {
     try { mkdirSync(m); break; } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+      // A real permission problem looks the same on Windows: give up after 15 s.
+      if (!mutexTaken(e.code) || (e.code !== "EEXIST" && Date.now() - t0 > 15_000)) throw e;
       try { if (Date.now() - statSync(m).mtimeMs > 10_000) rmSync(m, { recursive: true, force: true }); } catch { /* gone */ }
       await sleep(25);
     }
   }
-  try { return fn(); } finally { rmSync(m, { recursive: true, force: true }); }
+  try { return fn(); } finally { remove(m); }
 }
 
 const isStale = (l, now = Date.now()) => !pidAlive(l.pid) || now > l.ts + l.ttl;
@@ -55,7 +68,7 @@ export function activeLocks({ clean = false } = {}) {
     let l;
     try { l = { ...JSON.parse(readFileSync(file, "utf8")), file }; } catch { continue; }
     if (typeof l.ttl !== "number") l.ttl = 15 * 60_000;
-    if (isStale(l)) { if (clean) rmSync(file, { force: true }); continue; }
+    if (isStale(l)) { if (clean) remove(file); continue; }
     out.push(l);
   }
   return out;
@@ -78,7 +91,7 @@ export async function acquireWriteLock(dir, { deadline, ttl, pollMs = 2000, agen
     });
     if (ok) {
       held.add(file);
-      return () => { held.delete(file); rmSync(file, { force: true }); };
+      return () => { held.delete(file); remove(file); };
     }
     if (!announced && onWait) { announced = true; onWait(holder); }
     if (Date.now() + pollMs > deadline)
@@ -89,7 +102,7 @@ export async function acquireWriteLock(dir, { deadline, ttl, pollMs = 2000, agen
 }
 
 export function releaseAllLocks() {
-  for (const f of held) rmSync(f, { force: true });
+  for (const f of held) remove(f);
   held.clear();
 }
 
