@@ -14,12 +14,16 @@ At least two of them are needed. Any two work.
 
 ## 0. Platform
 
-- macOS and Linux: supported.
-- Windows: not supported natively yet. Use WSL2 and do every step inside the WSL2 shell, with the CLIs installed there. If the user is on native Windows, tell them and stop.
+macOS, Linux and Windows are supported. On Windows, use PowerShell (or cmd), or WSL2: with WSL2, install the CLIs inside WSL2 and do every step there.
+
+Windows notes:
+- Claude Code needs Git for Windows (it runs its shell commands with Git Bash).
+- In the commands below, `~` is `%USERPROFILE%` (PowerShell understands `~`), and the PowerShell equivalent of `command -v x` is `Get-Command x` or `where.exe x`.
+- npm installs the CLIs as `.cmd` shims (`codex.cmd`, `claude.cmd`); Brighella finds and starts them itself.
 
 ## 1. Check what is already there
 
-Run each line and note the result:
+Run each line and note the result (macOS, Linux, WSL2):
 
 ```sh
 node --version                      # needs v20 or newer
@@ -29,7 +33,15 @@ command -v agy || ls ~/.local/bin/agy                    # the agy installer put
 agy --version || ~/.local/bin/agy --version
 ```
 
-Then check that each installed CLI is signed in:
+On Windows (PowerShell):
+
+```powershell
+node --version
+Get-Command claude, codex, agy -ErrorAction SilentlyContinue | Select-Object Name, Source
+claude --version; codex --version; agy --version
+```
+
+Then check that each installed CLI is signed in (same commands on every system):
 
 ```sh
 claude auth status        # JSON with "loggedIn": true
@@ -55,7 +67,7 @@ Do not install a CLI without the user's yes.
 |---|---|---|
 | Claude Code | `npm install -g @anthropic-ai/claude-code` | https://docs.claude.com/en/docs/claude-code |
 | Codex CLI | `npm install -g @openai/codex` | https://github.com/openai/codex |
-| Antigravity CLI | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | https://antigravity.google/docs/cli/reference.md |
+| Antigravity CLI | macOS/Linux: `curl -fsSL https://antigravity.google/cli/install.sh \| bash`; Windows: follow the Windows instructions on the docs page | https://antigravity.google/docs/cli/reference.md |
 
 The Antigravity installer adds `~/.local/bin` to the shell profile; a shell that was already open may not see `agy` yet. Brighella also looks in `~/.local/bin` on its own.
 
@@ -90,12 +102,12 @@ npx -y github:BryanBoisleve/Brighella setup --hook
 What `setup` does, so you can explain it:
 
 - It finds the installed CLIs and configures only those. Each one gets the tools of the other installed agents. A missing CLI is skipped with a message, not an error.
-- It copies Brighella to `~/.local/share/brighella/<version>/` (the npx cache is temporary) and registers that copy:
+- It copies Brighella to `~/.local/share/brighella/<version>/` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary) and registers that copy:
   - Claude Code: MCP server `brighella` (user scope) and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json`;
   - Codex: `[mcp_servers.brighella]` in `~/.codex/config.toml`, tools pre-approved;
   - Antigravity: `brighella` in `~/.gemini/config/mcp_config.json` (tool timeout 660 s) and the rule `mcp(brighella/*)` in `~/.gemini/antigravity-cli/settings.json`.
 - It backs up every file it edits as `<file>.bak-brighella` and only touches its own entries.
-- It creates the settings file `~/.config/brighella/config.json`.
+- It creates the settings file `~/.config/brighella/config.json` (Windows: `%APPDATA%\brighella\config.json`).
 
 If the user cloned the repository instead, run `node bin/brighella.mjs setup` from the clone: the CLIs then start Brighella from that folder, and `git pull` updates it.
 
@@ -123,6 +135,7 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 |---|---|
 | `doctor`: `FAIL Node 20 or newer is required` | Upgrade Node.js. |
 | `doctor`: `FAIL at least two of codex, claude and agy are needed` | Install and sign in to a second CLI (steps 3 and 4), then `setup`. |
+| Windows: `codex`/`claude` not found although installed | The npm global folder (`npm prefix -g`) is not in PATH: add it, open a new terminal, run `setup` again. |
 | `agy not found` although it is installed | It is in `~/.local/bin`, outside PATH: open a new shell, or `brighella config set gemini_bin ~/.local/bin/agy`, then `setup`. |
 | `warn ... not signed in` | The user signs in (step 4). |
 | A tool is missing in a CLI after setup | The CLI was not restarted, or the other agent was not installed when `setup` ran: restart it, or run `setup` again. |

@@ -57,7 +57,11 @@ export function snapshot(cwd, job, retentionDays = 30) {
       const sha = git(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `brighella checkpoint ${job}`], GIT_ID);
       git(root, ["update-ref", `refs/brighella/${job}`, sha]);
       pruneRefs(root, retentionDays);
-      return { kind: "git", root, cwd, sha, tree };
+      // Path of cwd inside the repo, from git itself: on Windows the same folder can be spelled
+      // with a short (RUNNER~1) or long name, so path.relative() is not reliable.
+      let prefix = "";
+      try { prefix = git(cwd, ["rev-parse", "--show-prefix"]); } catch { /* repo root */ }
+      return { kind: "git", root, cwd, sha, tree, prefix };
     } catch (e) { return { kind: "none", reason: e.message }; }
   }
   const files = scan(cwd);
@@ -81,16 +85,19 @@ export function changes(snap) {
   if (!snap || snap.kind === "none") return null;
   if (snap.kind === "git") {
     const { tree } = gitTree(snap.root);
-    const rel = relative(snap.root, snap.cwd) || ".";
+    const prefix = (snap.prefix || "").replace(/\/$/, "");
+    const rel = prefix || ".";
     const status = git(snap.root, ["diff", "--name-status", "--no-renames", snap.tree, tree, "--", rel]);
     const stat = git(snap.root, ["diff", "--stat", snap.tree, tree, "--", rel]);
     const out = { added: [], modified: [], deleted: [], stat };
     for (const line of status.split("\n").filter(Boolean)) {
       const [code, ...rest] = line.split("\t");
-      const p = relative(snap.cwd, join(snap.root, rest.join("\t")));
+      const full = rest.join("\t"); // relative to the repo root, with "/"
+      const p = prefix && full.startsWith(`${prefix}/`) ? full.slice(prefix.length + 1) : full;
       (code[0] === "A" ? out.added : code[0] === "D" ? out.deleted : out.modified).push(p);
     }
-    out.undo = `git -C ${JSON.stringify(snap.root)} restore --source=${snap.sha} --worktree -- ${JSON.stringify(rel)}` +
+    const q = (s) => (process.platform === "win32" ? `"${s}"` : JSON.stringify(s));
+    out.undo = `git -C ${q(snap.root)} restore --source=${snap.sha} --worktree -- ${q(rel)}` +
       (out.added.length ? "  (then delete the added files)" : "");
     return out;
   }

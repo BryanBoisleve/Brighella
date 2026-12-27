@@ -19,7 +19,7 @@ Use it to get a second opinion, hand a side task to the other agent, or let each
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
 - at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later, sign in, and run `setup` again to connect it.
-- macOS or Linux. Windows: use WSL2 (native Windows is not supported yet).
+- macOS, Linux or Windows (PowerShell or cmd; WSL2 works too). On Windows, Claude Code needs Git for Windows.
 
 Why Antigravity and not Gemini CLI: Google is replacing Gemini CLI with Antigravity (see geminicli.com), and Gemini CLI no longer signs in personal Google accounts on the free tier or Google One.
 
@@ -141,9 +141,11 @@ If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeou
 
 | | |
 |---|---|
-| `~/.config/brighella/config.json` | settings (`$XDG_CONFIG_HOME`, or `BRIGHELLA_CONFIG_DIR`) |
-| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job outputs (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`) |
-| `~/.local/share/brighella/<version>/` | the copy started by the clients, when set up through npx (`$XDG_DATA_HOME`, or `BRIGHELLA_DATA_DIR`) |
+| `~/.config/brighella/config.json` | settings (`$XDG_CONFIG_HOME`, or `BRIGHELLA_CONFIG_DIR`); Windows: `%APPDATA%\brighella\config.json` |
+| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job outputs (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`); Windows: `%LOCALAPPDATA%\brighella\state` |
+| `~/.local/share/brighella/<version>/` | the copy started by the clients, when set up through npx (`$XDG_DATA_HOME`, or `BRIGHELLA_DATA_DIR`); Windows: `%LOCALAPPDATA%\brighella\versions\<version>` |
+
+The CLIs' own files are under your home folder on every system (`%USERPROFILE%` on Windows): `.claude\settings.json`, `.codex\config.toml`, `.gemini\...`.
 
 ## Uninstall
 
@@ -160,7 +162,7 @@ npm test            # protocol, locks, cancellation, checkpoints, jobs, settings
 npm run test:live   # real round trips in both directions (uses a little quota)
 ```
 
-CI runs `npm test` on Linux (Node 20 and 22). GitHub's hosted macOS runners are often unavailable, so macOS is tested locally before each release (`npm test` and `npm run test:live`).
+CI runs `npm test` on Linux and Windows (Node 20 and 22). GitHub's hosted macOS runners are often unavailable, so macOS is tested locally before each release (`npm test` and `npm run test:live`).
 
 Brighella reads the options each CLI offers (`--help`) and skips the ones it does not find, so a CLI update degrades gracefully instead of breaking calls. `brighella doctor` shows the versions it was tested with.
 

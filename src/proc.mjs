@@ -1,18 +1,82 @@
-// Runs an agent CLI in its own process group, line by line, with a time limit and a kill switch.
+// Finds and runs the agent CLIs: line by line, with a time limit and a kill switch that also stops
+// the agent's children. macOS, Linux and Windows.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, rmSync, readdirSync } from "node:fs";
-import { join, delimiter, isAbsolute } from "node:path";
-import { existsSync, statSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync, statSync } from "node:fs";
+import { join, delimiter as hostDelimiter, isAbsolute, extname, dirname, resolve as resolvePath } from "node:path";
 import { spawnedDir } from "./paths.mjs";
 
 const running = new Set();
+const isWin = (platform = process.platform) => platform === "win32";
+const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
 
-function killGroup(child, sig) {
+// ---------- finding an executable ----------
+
+// Candidate file names for `base`: on Windows the PATHEXT extensions (.exe, .cmd...) come first,
+// because npm also drops an extensionless shell script next to its .cmd shim.
+function candidates(base, platform, env) {
+  if (!isWin(platform) || extname(base)) return [base];
+  const exts = (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((e) => e.toLowerCase());
+  return exts.map((e) => base + e);
+}
+
+// Explicit path, else PATH lookup. `opts` lets tests simulate another platform.
+export function which(name, explicit, { platform = process.platform, env = process.env, exists = isFile } = {}) {
+  const pick = (base) => candidates(base, platform, env).find(exists);
+  if (explicit) return pick(explicit) || explicit;
+  if (isAbsolute(name) || /^[A-Za-z]:[\\/]/.test(name)) return pick(name) || null;
+  const sep = isWin(platform) ? ";" : hostDelimiter;
+  for (const dir of (env.PATH || env.Path || "").split(sep)) {
+    if (!dir) continue;
+    const found = pick(join(dir, name));
+    if (found) return found;
+  }
+  return null;
+}
+
+// ---------- launching it ----------
+
+// Node refuses to start .cmd/.bat files without a shell (since 20.12). npm shims are .cmd files
+// that only run `node <script>`: read the script path from the shim and start node directly,
+// so the prompt never goes through cmd.exe quoting. Other shims fall back to the shell.
+export function resolveLaunch(bin, args = [], { platform = process.platform, read = (p) => readFileSync(p, "utf8"), exists = isFile, node = process.execPath } = {}) {
+  const ext = extname(bin).toLowerCase();
+  if (!isWin(platform) || (ext !== ".cmd" && ext !== ".bat")) return { cmd: bin, args, shell: false };
+  let text = "";
+  try { text = read(bin); } catch { /* unreadable: shell fallback */ }
+  const tokens = [...text.matchAll(/"%~?dp0%?[\\/]?([^"%]+)"/gi)].map((m) => m[1]).filter((t) => !/(^|[\\/])node(\.exe)?$/i.test(t));
+  const rel = tokens.pop();
+  if (rel) {
+    const script = resolvePath(dirname(bin), rel.replace(/\\/g, "/"));
+    if (exists(script)) return { cmd: node, args: [script, ...args], shell: false };
+  }
+  return { cmd: `"${bin}"`, args: args.map(cmdQuote), shell: true };
+}
+
+// Quoting for cmd.exe (only used for shims Brighella cannot read).
+export function cmdQuote(a) {
+  return `"${String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replace(/[%^&|<>]/g, "^$&")}"`;
+}
+
+// spawnSync for short helper calls (--help, --version, auth status), Windows shims included.
+export function spawnSyncBin(bin, args, opts = {}) {
+  const l = resolveLaunch(bin, args);
+  return spawnSync(l.cmd, l.args, { windowsHide: true, ...opts, shell: l.shell });
+}
+
+// ---------- stopping it ----------
+
+function killTree(child, sig) {
+  if (isWin()) {
+    // No process groups on Windows: taskkill /T ends the whole tree.
+    try { spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }); } catch { /* gone */ }
+    return;
+  }
   try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch { /* gone */ } }
 }
 
 export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
-  const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  const l = resolveLaunch(cmd, args);
+  const child = spawn(l.cmd, l.args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: !isWin(), windowsHide: true, shell: l.shell });
   running.add(child);
   // Marker used to detect agent -> agent loops (see depth()).
   const marker = child.pid ? join(spawnedDir(), String(child.pid)) : null;
@@ -21,9 +85,11 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
   let stderr = "", buf = "", timedOut = false, cancelled = false, killTimer = null;
   const stop = (why) => {
     if (why === "timeout") timedOut = true; else cancelled = true;
-    killGroup(child, "SIGTERM");
-    killTimer = setTimeout(() => killGroup(child, "SIGKILL"), 5000);
-    killTimer.unref?.();
+    killTree(child, "SIGTERM");
+    if (!isWin()) {
+      killTimer = setTimeout(() => killTree(child, "SIGKILL"), 5000);
+      killTimer.unref?.();
+    }
   };
   const timer = timeoutMs ? setTimeout(() => stop("timeout"), Math.max(1, timeoutMs)) : null;
 
@@ -31,7 +97,7 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
     buf += d;
     let i;
     while ((i = buf.indexOf("\n")) > -1) {
-      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      const line = buf.slice(0, i).replace(/\r$/, ""); buf = buf.slice(i + 1);
       if (line.trim() && onLine) { try { onLine(line); } catch { /* a bad line must not kill the run */ } }
     }
     if (buf.length > 10_000_000) buf = "";
@@ -53,8 +119,10 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
 }
 
 export function killAll() {
-  for (const c of running) killGroup(c, "SIGTERM");
+  for (const c of running) killTree(c, "SIGTERM");
 }
+
+// ---------- loop guard ----------
 
 // How many Brighella-spawned agents sit above this process: env first, then the process tree
 // (some CLIs do not pass custom env vars to their MCP servers).
@@ -66,32 +134,36 @@ export function depth() {
   return Math.max(Number.isFinite(env) ? env : 0, treeDepth);
 }
 
+// pid -> parent pid for the whole machine, in one call.
+function parentTable() {
+  if (isWin()) {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
+    { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+    const map = new Map();
+    for (const line of (r.stdout || "").split(/\r?\n/)) {
+      const [p, pp] = line.trim().split(/\s+/).map(Number);
+      if (p) map.set(p, pp);
+    }
+    return (pid) => map.get(pid);
+  }
+  return (pid) => Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+}
+
 function walkTree() {
   let fromTree = 0;
   try {
     const markers = new Set(readdirSync(spawnedDir()));
-    if (markers.size && process.platform !== "win32") {
-      let pid = process.ppid;
-      for (let i = 0; i < 40 && pid > 1; i++) {
-        if (markers.has(String(pid))) fromTree++;
-        const r = spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
-        const next = Number(r.stdout.trim());
-        if (!next || next === pid) break;
-        pid = next;
-      }
+    if (!markers.size) return 0;
+    const parentOf = parentTable();
+    let pid = process.ppid;
+    for (let i = 0; i < 40 && pid > 1; i++) {
+      if (markers.has(String(pid))) fromTree++;
+      const next = parentOf(pid);
+      if (!next || next === pid) break;
+      pid = next;
     }
   } catch { /* no markers */ }
   return fromTree;
 }
 
-// Finds an executable: explicit path, else PATH lookup.
-export function which(name, explicit) {
-  if (explicit) return explicit;
-  if (isAbsolute(name)) return name;
-  for (const dir of (process.env.PATH || "").split(delimiter)) {
-    if (!dir) continue;
-    const p = join(dir, name);
-    try { if (existsSync(p) && statSync(p).isFile()) return p; } catch { /* skip */ }
-  }
-  return null;
-}

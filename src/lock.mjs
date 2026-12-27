@@ -9,9 +9,21 @@ import { lockDir } from "./paths.mjs";
 
 const held = new Set();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const withSep = (p) => (p.endsWith(sep) ? p : p + sep);
-export const overlaps = (a, b) => a === b || a.startsWith(withSep(b)) || b.startsWith(withSep(a));
-export const inside = (file, dir) => file === dir || file.startsWith(withSep(dir));
+// Windows paths ignore case and accept both separators.
+export function normPath(p, platform = process.platform) {
+  return platform === "win32" ? p.replace(/\//g, "\\").toLowerCase() : p;
+}
+const withSep = (p, s) => (p.endsWith(s) ? p : p + s);
+export function overlaps(a, b, platform = process.platform) {
+  const s = platform === "win32" ? "\\" : sep;
+  a = normPath(a, platform); b = normPath(b, platform);
+  return a === b || a.startsWith(withSep(b, s)) || b.startsWith(withSep(a, s));
+}
+export function inside(file, dir, platform = process.platform) {
+  const s = platform === "win32" ? "\\" : sep;
+  file = normPath(file, platform); dir = normPath(dir, platform);
+  return file === dir || file.startsWith(withSep(dir, s));
+}
 
 export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }

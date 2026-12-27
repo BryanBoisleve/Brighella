@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { effective, SCHEMA } from "./config.mjs";
-import { which } from "./proc.mjs";
+import { which, spawnSyncBin } from "./proc.mjs";
 import { activeLocks } from "./lock.mjs";
 import { PKG_DIR, VERSION, configFile, stateDir } from "./paths.mjs";
 import codex from "./agents/codex.mjs";
@@ -15,7 +15,7 @@ import { SERVER, findBin } from "./setup.mjs";
 export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6" };
 
 function version(bin) {
-  const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
+  const r = spawnSyncBin(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
   return r.status === 0 ? (r.stdout.match(/\d+\.\d+\.\d+/) || [r.stdout.trim()])[0] : null;
 }
 
@@ -59,7 +59,7 @@ export async function doctor() {
   if (found < 2) fail("at least two of codex, claude and agy are needed");
   const geminiBin = findBin(gemini, g);
   if (geminiBin) {
-    const r = spawnSync(geminiBin, ["login", "--status"], { encoding: "utf8", timeout: 30_000 });
+    const r = spawnSyncBin(geminiBin, ["login", "--status"], { encoding: "utf8", timeout: 30_000 });
     (r.status === 0 ? ok : warn)(`Antigravity: ${r.status === 0 ? (r.stdout.trim() || "signed in") : "not signed in (run `agy login`)"}`);
     const f = join(homedir(), ".gemini", "config", "mcp_config.json");
     let reg = false;
@@ -68,20 +68,20 @@ export async function doctor() {
   }
   const claudeBin = findBin(claude, g);
   if (claudeBin) {
-    const a = spawnSync(claudeBin, ["auth", "status"], { encoding: "utf8", timeout: 30_000 });
+    const a = spawnSyncBin(claudeBin, ["auth", "status"], { encoding: "utf8", timeout: 30_000 });
     let signed = false;
     try { signed = JSON.parse(a.stdout).loggedIn === true; } catch { signed = a.status === 0 && !/not logged in/i.test(a.stdout); }
     (signed ? ok : warn)(`Claude Code: ${signed ? "signed in" : "not signed in (run `claude` and sign in, or `claude auth login`)"}`);
   }
   const codexBinA = findBin(codex, g);
   if (codexBinA) {
-    const a = spawnSync(codexBinA, ["login", "status"], { encoding: "utf8", timeout: 30_000 });
+    const a = spawnSyncBin(codexBinA, ["login", "status"], { encoding: "utf8", timeout: 30_000 });
     const out = `${a.stdout || ""}${a.stderr || ""}`.trim();
     const signed = a.status === 0 && !/not logged in/i.test(out);
     (signed ? ok : warn)(`Codex: ${signed ? out.split("\n")[0] : "not signed in (run `codex login`)"}`);
   }
   if (claudeBin) {
-    const r = spawnSync(claudeBin, ["mcp", "get", SERVER], { encoding: "utf8", timeout: 30_000 });
+    const r = spawnSyncBin(claudeBin, ["mcp", "get", SERVER], { encoding: "utf8", timeout: 30_000 });
     (r.status === 0 ? ok : warn)(`Claude Code: MCP server "${SERVER}" ${r.status === 0 ? "registered" : "not registered (run `brighella setup`)"}`);
   }
   const toml = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");

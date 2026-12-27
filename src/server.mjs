@@ -85,7 +85,8 @@ export function serve(expose) {
 
   const shutdown = (code) => { cancelAll(); killAll(); releaseAllLocks(); setTimeout(() => process.exit(code), 200).unref(); };
   process.on("exit", () => { killAll(); releaseAllLocks(); });
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => shutdown(128));
+  const signals = process.platform === "win32" ? ["SIGINT", "SIGBREAK", "SIGHUP"] : ["SIGTERM", "SIGINT", "SIGHUP"];
+  for (const sig of signals) process.on(sig, () => shutdown(128));
 
   async function callTool(id, params) {
     const a = params.arguments || {};

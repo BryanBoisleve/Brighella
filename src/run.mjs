@@ -54,7 +54,7 @@ export function prepare(adapter, a) {
   if (typeof a.prompt !== "string" || !a.prompt.trim()) throw new UserError("prompt is required");
   if (!a.cwd || !isAbsolute(a.cwd) || !existsSync(a.cwd) || !statSync(a.cwd).isDirectory())
     throw new UserError("cwd must be an absolute path to an existing folder");
-  const cwd = realpathSync(a.cwd);
+  const cwd = realpathSync.native(a.cwd); // native: long names on Windows (no RUNNER~1)
 
   const write = !!a.write, webSearch = !!a.web_search, background = !!a.background;
   const deny = (what, key) => { throw new UserError(`${what} is disabled by your settings (${key}=false). Change it with \`brighella config set ${adapter.id}.${key} true\`.`); };
