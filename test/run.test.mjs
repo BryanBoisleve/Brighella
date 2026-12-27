@@ -117,6 +117,11 @@ test("progress notifications are relayed when the client asks", async () => {
   try {
     await srv.call("ask_codex", { prompt: "x", cwd: s.work }, { progressToken: "tok" });
     assert.ok(srv.progress.some((p) => p.progressToken === "tok" && /running: ls -la/.test(p.message)), JSON.stringify(srv.progress));
+    const g = server("ask_gemini", { ...s.env, FAKE_MS: "700" });
+    try {
+      await g.call("ask_gemini", { prompt: "x", cwd: s.work }, { progressToken: "t2" });
+      assert.ok(g.progress.some((p) => /^Gemini: gemini-done/.test(p.message)), JSON.stringify(g.progress));
+    } finally { g.kill(); }
   } finally { srv.kill(); }
 });
 

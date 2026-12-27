@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 
 const capsCache = new Map();
 
+// Last words of a text, on one line, for progress notifications.
+const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
+
 export default {
   id: "claude",
   label: "Claude",
@@ -86,7 +89,9 @@ export default {
       return null;
     }
     if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
+      const text = ev.message.content.filter((c) => c.type === "text" && c.text).map((c) => c.text).join(" ");
       const uses = ev.message.content.filter((c) => c.type === "tool_use");
+      if (!uses.length && text) return `Claude: ${snippet(text)}`;
       if (uses.length) {
         return uses.map((u) => {
           const i = u.input || {};

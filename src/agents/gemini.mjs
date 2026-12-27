@@ -17,6 +17,9 @@ import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
 
 const capsCache = new Map();
+
+// Last words of a text, on one line, for progress notifications.
+const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
 const IGNORED = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", "dist", "build"]);
 const SCAN_LIMIT = 20_000, MATCH_LIMIT = 500;
 
@@ -160,6 +163,7 @@ export default {
       st.texts ||= {};
       st.texts[body.step_index] = (st.texts[body.step_index] || "") + body.text_delta;
       st.lastStep = body.step_index;
+      if (st.texts[body.step_index].trim()) return `Gemini: ${snippet(st.texts[body.step_index])}`;
     }
     if (body.step_type === "tool" && body.state === "ACTIVE" && body.tool_name) {
       const p = body.tool_info?.parameters || {};

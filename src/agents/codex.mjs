@@ -5,6 +5,9 @@ import { readFileSync } from "node:fs";
 
 const capsCache = new Map();
 
+// Last words of a text, on one line, for progress notifications.
+const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
+
 // TOML inline value for -c overrides (JSON strings are valid TOML basic strings).
 const toml = (v) => (typeof v === "string" ? JSON.stringify(v)
   : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(", ")}}`);
@@ -110,8 +113,11 @@ export default {
     if (ev.usage) st.usage = ev.usage;
     if (ev.type === "error" || ev.type === "turn.failed") st.error = ev.message || ev.error?.message || st.error;
     const item = ev.item;
-    if (item && ev.type === "item.completed" && (item.type === "agent_message" || item.item_type === "assistant_message") && item.text)
+    if (item && ev.type === "item.completed" && (item.type === "agent_message" || item.item_type === "assistant_message") && item.text) {
       st.final = item.text;
+      return `Codex: ${snippet(item.text)}`;
+    }
+    if (item && ev.type === "item.completed" && item.type === "reasoning" && item.text) return `Codex is thinking: ${snippet(item.text)}`;
     if (item && ev.type === "item.started") {
       if (item.type === "command_execution" && item.command) return `running: ${String(item.command).slice(0, 120)}`;
       if (item.type === "web_search") return "searching the web";
