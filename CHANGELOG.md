@@ -25,6 +25,7 @@
   - `--profile` answers without questions, `--yes` keeps the current settings, `--wizard` asks with piped input.
   - `brighella config security` asks again.
 - New settings: `enabled`, `allow_patch`, `allow_worktree`, `max_calls_per_day`, `max_parallel`, `swarm_worktree`, `review_by`, `fallback`, `max_turns`, `mistral_bin`.
+- Windows: two write calls starting at the same moment could fail on the folder lock instead of waiting (`EPERM` while the other process removes its mutex folder); they now wait.
 - A `cwd` inside a denied path is refused for every agent.
 - The server sends usage instructions to MCP clients; the log records each call's status, whether it was a quota error, its mode and the number of files changed.
 
