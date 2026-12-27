@@ -5,6 +5,9 @@ import { readFileSync } from "node:fs";
 
 const capsCache = new Map();
 
+// Last words of a text, on one line, for progress notifications.
+const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
+
 // TOML inline value for -c overrides (JSON strings are valid TOML basic strings).
 const toml = (v) => (typeof v === "string" ? JSON.stringify(v)
   : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(", ")}}`);
@@ -12,8 +15,11 @@ const toml = (v) => (typeof v === "string" ? JSON.stringify(v)
 // Brighella's deny_paths -> Codex permission-profile filesystem entries.
 // "~/x/**" and "/x/**" become the folder itself (a denied folder covers its subtree);
 // relative patterns ("**/.env", "*.pem") apply under the project roots.
-export function codexFilesystem(denyPaths) {
+// strict (strict_read): deny the whole disk, then allow the system minimum and the project
+// (read, or write for write calls); deny_paths patterns sit in the same project table.
+export function codexFilesystem(denyPaths, { strict = false, write = false } = {}) {
   const fs = {}, project = {};
+  if (strict) { fs[":root"] = "deny"; fs[":minimal"] = "read"; project["."] = write ? "write" : "read"; }
   for (const raw of denyPaths || []) {
     const p = raw.trim();
     if (!p) continue;
@@ -24,11 +30,14 @@ export function codexFilesystem(denyPaths) {
   return fs;
 }
 const PROFILE = "brighella";
-const profileArgs = (write, denyPaths) => [
-  "-c", `default_permissions="${PROFILE}"`,
-  "-c", `permissions.${PROFILE}.extends="${write ? ":workspace" : ":read-only"}"`,
-  ...(denyPaths?.length ? ["-c", `permissions.${PROFILE}.filesystem=${toml(codexFilesystem(denyPaths))}`] : []),
-];
+const profileArgs = (write, denyPaths, strict = false) => {
+  const fs = codexFilesystem(denyPaths, { strict, write });
+  return [
+    "-c", `default_permissions="${PROFILE}"`,
+    "-c", `permissions.${PROFILE}.extends="${write ? ":workspace" : ":read-only"}"`,
+    ...(Object.keys(fs).length ? ["-c", `permissions.${PROFILE}.filesystem=${toml(fs)}`] : []),
+  ];
+};
 
 export default {
   id: "codex",
@@ -44,7 +53,7 @@ export default {
   description:
     "Hand a task or a question to Codex (OpenAI, uses your ChatGPT plan) and get its final answer. " +
     "Sandbox: read-only by default; write=true lets it edit files inside cwd only; its shell commands never get network; " +
-    "built-in web search only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied by the sandbox; other files outside cwd stay readable. " +
+    "built-in web search only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied by the sandbox; other files outside cwd stay readable unless strict_read is on. " +
     "Write calls lock the folder against other conversations and return the list of changed files. " +
     "Returns a session_id: pass it back to continue the same Codex session (it keeps its original sandbox). " +
     "background=true returns a job id at once: read the result with get_job.",
@@ -87,7 +96,7 @@ export default {
     // With profiles: reads of deny_paths are refused by the sandbox, network stays off, writes
     // only in cwd for write calls. Without (older Codex): the plain -s sandbox modes.
     const sandbox = caps.permissionProfiles
-      ? profileArgs(o.write, o.denyPaths)
+      ? profileArgs(o.write, o.denyPaths, o.strictRead)
       : ["-s", o.write ? "workspace-write" : "read-only", "-c", "sandbox_workspace_write.network_access=false"];
     if (o.sessionId) return ["exec", "resume", o.sessionId, ...(caps.permissionProfiles ? sandbox : []), ...common, o.prompt];
     return ["exec", "-C", o.cwd, ...sandbox,
@@ -104,8 +113,11 @@ export default {
     if (ev.usage) st.usage = ev.usage;
     if (ev.type === "error" || ev.type === "turn.failed") st.error = ev.message || ev.error?.message || st.error;
     const item = ev.item;
-    if (item && ev.type === "item.completed" && (item.type === "agent_message" || item.item_type === "assistant_message") && item.text)
+    if (item && ev.type === "item.completed" && (item.type === "agent_message" || item.item_type === "assistant_message") && item.text) {
       st.final = item.text;
+      return `Codex: ${snippet(item.text)}`;
+    }
+    if (item && ev.type === "item.completed" && item.type === "reasoning" && item.text) return `Codex is thinking: ${snippet(item.text)}`;
     if (item && ev.type === "item.started") {
       if (item.type === "command_execution" && item.command) return `running: ${String(item.command).slice(0, 120)}`;
       if (item.type === "web_search") return "searching the web";

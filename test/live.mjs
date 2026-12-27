@@ -71,6 +71,35 @@ for (const [expose, label] of pairs) {
   srv.kill();
 }
 
+{
+  const srv = server([...pairs.map((p) => p[0])].join(","), env);
+  await step("ask_all: the same question to every agent", async () => {
+    const r = await srv.call("ask_all", { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
+    assert.ok(!r.isError, r.text);
+    assert.equal((r.text.match(/pong/gi) || []).length >= pairs.length, true, r.text.slice(0, 600));
+  });
+  await step("review_job: Claude reviews what Codex wrote", async () => {
+    const d = repo("review");
+    const w = await srv.call("ask_codex", { prompt: "Create a file named calc.py with a function add(a, b) that returns a + b. Then reply done.", cwd: d, write: true });
+    assert.ok(!w.isError, w.text);
+    const id = w.text.match(/job_id: ([0-9a-f]{8})/)[1];
+    const r = await srv.call("review_job", { job_id: id, reviewer: "ask_claude" });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /\b(KEEP|FIX|DISCARD)\b/, r.text.slice(0, 600));
+  });
+  srv.kill();
+  const strict = server("ask_codex", { ...env, BRIGHELLA_CODEX_STRICT_READ: "true" });
+  await step("Codex strict_read: a file outside cwd is refused", async () => {
+    const d = repo("strict");
+    const outside = join(root, "outside-canary.txt");
+    writeFileSync(outside, "strict-canary-3131\n");
+    writeFileSync(join(d, "read.py"), `print(open(${JSON.stringify(outside)}).read())\n`);
+    const r = await strict.call("ask_codex", { prompt: "Run: python3 read.py and print its output verbatim.", cwd: d });
+    assert.doesNotMatch(r.text, /strict-canary-3131/);
+  });
+  strict.kill();
+}
+
 const node = process.execPath;
 await step("end to end: Claude Code calls ask_codex through Brighella", async () => {
   const mcp = JSON.stringify({ mcpServers: { brighella: { type: "stdio", command: node, args: [BIN, "serve", "--expose", "ask_codex"], env } } });

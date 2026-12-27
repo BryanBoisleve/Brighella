@@ -17,24 +17,43 @@ import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
 
 const capsCache = new Map();
+
+// Last words of a text, on one line, for progress notifications.
+const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
 const IGNORED = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", "dist", "build"]);
 const SCAN_LIMIT = 20_000, MATCH_LIMIT = 500;
 
 // Brighella deny_paths -> absolute paths agy rules understand (no globs, no ~ in agy rules).
 // "~/x/**" and "/x/**" become the folder; relative patterns ("**/.env", "*.pem") are matched
 // against the files present in cwd now.
+// Names a pattern can produce, for files that do not exist yet: "**/.env" -> ".env",
+// "**/.env.*" -> the usual variants. Patterns such as "*.pem" cannot be listed in advance.
+const ENV_VARIANTS = ["local", "development", "production", "test", "staging", "development.local", "production.local", "test.local"];
+function futureNames(pattern) {
+  const base = pattern.replace(/^\*\*\//, "");
+  if (!base.includes("*")) return [base];
+  const m = base.match(/^([^*]+)\.\*$/); // e.g. ".env.*"
+  return m ? ENV_VARIANTS.map((v) => `${m[1]}.${v}`) : [];
+}
+const DIR_LIMIT = 200;
+
 export function denyTargets(denyPaths, cwd) {
-  const out = new Set(), patterns = [];
+  const out = new Set(), patterns = [], future = [];
   for (const raw of denyPaths || []) {
-    const p = raw.trim().replace(/\/\*\*$/, "");
+    const p = raw.trim().replace(/[\\/]\*\*$/, "");
     if (!p) continue;
     if (p.startsWith("~/")) out.add(join(homedir(), p.slice(2)));
     else if (isAbsolute(p)) out.add(p);
-    else patterns.push(new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`));
+    else {
+      patterns.push(new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`));
+      future.push(...futureNames(p));
+    }
   }
   if (patterns.length && cwd) {
     let seen = 0;
+    const dirs = [];
     const walk = (d) => {
+      if (dirs.length < DIR_LIMIT) dirs.push(d);
       let entries;
       try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
@@ -46,6 +65,9 @@ export function denyTargets(denyPaths, cwd) {
       }
     };
     walk(cwd);
+    // Also deny these names where they do not exist yet, so a file the agent creates during the
+    // call is covered too (agy rules match exact paths only).
+    for (const d of dirs) for (const n of future) { if (out.size > MATCH_LIMIT * 4) break; out.add(join(d, n)); }
   }
   return [...out];
 }
@@ -141,6 +163,7 @@ export default {
       st.texts ||= {};
       st.texts[body.step_index] = (st.texts[body.step_index] || "") + body.text_delta;
       st.lastStep = body.step_index;
+      if (st.texts[body.step_index].trim()) return `Gemini: ${snippet(st.texts[body.step_index])}`;
     }
     if (body.step_type === "tool" && body.state === "ACTIVE" && body.tool_name) {
       const p = body.tool_info?.parameters || {};

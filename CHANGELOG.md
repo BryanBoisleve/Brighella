@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- `ask_all`: the same question to several agents at once, in parallel and read-only, one section per agent.
+- `review_job`: another agent reviews, read-only, the diff of a write call against its checkpoint, with a KEEP / FIX / DISCARD verdict.
+- `serve --self <agent>`: the server publishes every other agent installed when it starts; a CLI installed later shows up after a restart, without running setup again. `setup` registers this form.
+- Lock hook for Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`) masters too, installed by `setup --hook` (Codex: trust it once with `/hooks`).
+- `strict_read` for Codex, through its permission profile.
+- Gemini: `.env` names denied in advance in every folder of `cwd`, so files created during a call are covered.
+- `brighella usage`: calls, time, tokens and cost per agent, from the log.
+- Progress notifications include the answer text as it comes.
+- `docs/ADAPTERS.md`: how to add another agent CLI.
+- CI: a separate macOS workflow (manual and weekly) that never blocks PRs.
+
 ## 0.3.0
 
 - Native Windows support (PowerShell, cmd): CLIs found through `PATHEXT`, npm `.cmd` shims started with node directly (no shell, prompts never go through cmd.exe quoting), cancellation with `taskkill /T`, loop guard through PowerShell, settings in `%APPDATA%`, state in `%LOCALAPPDATA%`, case-insensitive folder locks, Windows-friendly hook command and PATH, Windows equivalents in the default `deny_paths`.

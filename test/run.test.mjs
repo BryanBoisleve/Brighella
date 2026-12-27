@@ -117,6 +117,11 @@ test("progress notifications are relayed when the client asks", async () => {
   try {
     await srv.call("ask_codex", { prompt: "x", cwd: s.work }, { progressToken: "tok" });
     assert.ok(srv.progress.some((p) => p.progressToken === "tok" && /running: ls -la/.test(p.message)), JSON.stringify(srv.progress));
+    const g = server("ask_gemini", { ...s.env, FAKE_MS: "700" });
+    try {
+      await g.call("ask_gemini", { prompt: "x", cwd: s.work }, { progressToken: "t2" });
+      assert.ok(g.progress.some((p) => /^Gemini: gemini-done/.test(p.message)), JSON.stringify(g.progress));
+    } finally { g.kill(); }
   } finally { srv.kill(); }
 });
 
@@ -161,6 +166,23 @@ test("Codex agent: permission profile denies sensitive paths", async () => {
     assert.match(fsArg, /":project_roots"=\{"\*\*\/\.env"="deny"/);
     await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
     assert.ok(cs(last()).includes('permissions.brighella.extends=":workspace"'));
+  } finally { srv.kill(); }
+});
+
+test("Codex agent: strict_read denies the disk and allows the project", async () => {
+  const s = sandbox();
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_codex", { ...s.env, FAKE_ARGS_FILE: argsFile, BRIGHELLA_CODEX_STRICT_READ: "true" });
+  const last = () => JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l.startsWith('["exec"') && !l.includes("--help")).pop());
+  try {
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    let fsArg = last().find((x) => x.startsWith("permissions.brighella.filesystem="));
+    assert.match(fsArg, /":root"="deny"/);
+    assert.match(fsArg, /":minimal"="read"/);
+    assert.match(fsArg, /":project_roots"=\{"\."="read", "\*\*\/\.env"="deny"/);
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    fsArg = last().find((x) => x.startsWith("permissions.brighella.filesystem="));
+    assert.match(fsArg, /":project_roots"=\{"\."="write"/);
   } finally { srv.kill(); }
 });
 
@@ -271,6 +293,17 @@ test("Gemini agent: session settings follow the call (read-only, write, web, den
     assert.equal(a[a.indexOf("--model") + 1], "gemini-x");
     assert.equal(a[a.indexOf("--effort") + 1], "low");
   } finally { srv.kill(); }
+});
+
+test("Gemini agent: .env names are denied even where the file does not exist yet", async () => {
+  const { denyTargets } = await import("../src/agents/gemini.mjs");
+  const s = sandbox();
+  mkdirSync(join(s.work, "api"), { recursive: true });
+  const t = denyTargets(["**/.env", "**/.env.*", "**/*.pem"], s.work);
+  for (const p of [join(s.work, ".env"), join(s.work, "api", ".env"), join(s.work, ".env.local"), join(s.work, "api", ".env.production")]) {
+    assert.ok(t.includes(p), `${p} is denied before it exists`);
+  }
+  assert.ok(!t.some((p) => p.endsWith(".pem")), "*.pem cannot be listed in advance");
 });
 
 test("Gemini agent: a run stopped by a permission prompt says why", async () => {

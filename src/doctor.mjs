@@ -105,7 +105,7 @@ export async function doctor() {
   }
   const cb = findBin(codex, g);
   if (cb) {
-    if (codex.capabilities(cb).permissionProfiles) ok("Codex: deny_paths enforced by a permission profile (other files outside cwd stay readable; strict_read is Claude only)");
+    if (codex.capabilities(cb).permissionProfiles) ok("Codex: deny_paths and strict_read enforced by a permission profile");
     else warn("Codex: this version has no permission profiles, so it can read any file, deny_paths included. Upgrade Codex (0.180+). See SECURITY.md.");
   }
 

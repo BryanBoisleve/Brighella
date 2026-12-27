@@ -18,7 +18,7 @@ Use it to get a second opinion, hand a side task to the other agent, or let each
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), signed in
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
-- at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later, sign in, and run `setup` again to connect it.
+- at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later and sign in: the other CLIs offer it at their next start (the server publishes the agents installed when it starts). Run `setup` again only to make the new CLI a master too.
 - macOS, Linux or Windows (PowerShell or cmd; WSL2 works too). On Windows, Claude Code needs Git for Windows.
 
 Why Antigravity and not Gemini CLI: Google is replacing Gemini CLI with Antigravity (see geminicli.com), and Gemini CLI no longer signs in personal Google accounts on the free tier or Google One.
@@ -71,6 +71,11 @@ Tool parameters (same in both directions):
 
 `get_job(job_id, wait_s?, offset?, cancel?)` waits for a background job, reads the rest of a long answer, or cancels a job.
 
+Two more tools, built on the agents above:
+
+- `ask_all(prompt, cwd, agents?)`: the same question to several agents at once, in parallel and read-only, one section per agent (each with its `session_id`). Useful to compare answers or look for a consensus. Offered when at least two agents are available.
+- `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, the diff of a write call against the checkpoint taken before it, and answers KEEP, FIX or DISCARD with the problems at file:line. Example: let Codex write the code, then `review_job` with Claude before you keep it.
+
 Each answer ends with a footer: files changed (for write calls), tokens or cost, `job_id`, `session_id`.
 
 ## What the called agent may do
@@ -82,7 +87,7 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 | Shell | sandboxed, no network | none | write calls only: terminal sandbox, no network |
 | `web_search=true` | built-in live web search | WebSearch, WebFetch | `read_url`, browser navigation |
 | `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules | refused by deny rules (files found in `cwd`, and absolute paths) |
-| Other reads outside `cwd` | yes | yes; inside `cwd` only with `strict_read` | yes |
+| Other reads outside `cwd` | yes; inside `cwd` only with `strict_read` | yes; inside `cwd` only with `strict_read` | read-only calls: yes; write calls: yes |
 | MCP servers | your Codex config | none (`--strict-mcp-config`) | none (`mcp(*)` denied) |
 
 Gemini detail: in headless mode, an action that would need a permission prompt ends the run with no answer. Brighella therefore turns everything it refuses into explicit deny rules, which the model sees and works around; a write outside `cwd` still ends the run (nothing is written), and the answer says so.
@@ -92,7 +97,7 @@ Anything that would need a permission prompt is refused automatically: nobody is
 ## Safety nets
 
 - **Folder lock.** A write call locks its folder (with its parents and subfolders) for every conversation on the machine. Another write call there waits (up to `lock_wait_s`, 5 min), then gets "Folder busy". Read-only calls are never blocked. Locks are freed when a call ends, fails, is cancelled, or when its process dies.
-- **Edit hook (optional, `setup --hook`).** Claude Code's own Edit and Write calls are blocked while an agent is writing in that folder for any conversation.
+- **Edit hook (optional, `setup --hook`).** The master's own edits are blocked while an agent is writing in that folder for any conversation: Claude Code (Edit, Write), Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`). Codex asks you to trust a new hook once: run `/hooks` in Codex after setup. Shell commands that write files are not covered by the hook.
 - **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command to undo. Outside git, the changed files are listed (no undo).
 - **Cancellation.** Stopping the call in your client kills the agent and its child processes, and frees the lock.
 - **No loops.** An agent called by Brighella cannot call back through Brighella (`max_depth`).
@@ -118,7 +123,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>` and `
 | `allow_write` | `true` | Allow `write=true`. |
 | `allow_web_search` | `true` | Allow `web_search=true`. |
 | `allow_background` | `true` | Allow `background=true`. |
-| `strict_read` | `false` | Claude only: reads limited to `cwd`. |
+| `strict_read` | `false` | Claude and Codex: reads limited to `cwd` (Codex keeps the system files it needs). |
 | `deny_paths` | keys, `.env`, `~/.ssh`... | Paths never read or edited, for every agent. |
 | `subagents` | `false` | Codex only: sub-agents by default. |
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
@@ -136,6 +141,15 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>` and `
 | `codex_bin`, `claude_bin`, `gemini_bin` | found in PATH (`agy`: also `~/.local/bin`) | Set by `setup`. |
 
 If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeouts follow.
+
+## Usage report
+
+```sh
+brighella usage              # calls, failures, time, tokens and cost per agent, last 30 days
+brighella usage --days 7 --json
+```
+
+It reads Brighella's own log (metadata only). Cost appears where the CLI reports it (Claude); subscription plans bill by quota.
 
 ## Files
 
@@ -162,7 +176,9 @@ npm test            # protocol, locks, cancellation, checkpoints, jobs, settings
 npm run test:live   # real round trips in both directions (uses a little quota)
 ```
 
-CI runs `npm test` on Linux and Windows (Node 20 and 22). GitHub's hosted macOS runners are often unavailable, so macOS is tested locally before each release (`npm test` and `npm run test:live`).
+CI runs `npm test` on Linux and Windows (Node 20 and 22) on every push. GitHub's hosted macOS runners are often unavailable, so macOS has its own workflow (`macos.yml`), run by hand (`gh workflow run macos.yml`) and every Monday, and is also tested locally before each release (`npm test` and `npm run test:live`).
+
+Want another agent CLI? See [`docs/ADAPTERS.md`](docs/ADAPTERS.md): the adapter interface, how to wire it in, and the safety checks it must pass.
 
 Brighella reads the options each CLI offers (`--help`) and skips the ones it does not find, so a CLI update degrades gracefully instead of breaking calls. `brighella doctor` shows the versions it was tested with.
 

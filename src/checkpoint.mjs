@@ -119,3 +119,12 @@ export function formatChanges(c) {
   return `Files changed: ${n}\n` + list("added", c.added) + list("modified", c.modified) + list("deleted", c.deleted) +
     (c.undo ? `Undo: ${c.undo}` : "No git repo: no automatic undo.");
 }
+
+// Unified diff between the snapshot and the folder now (new files included), for a review.
+export function diffText(snap, maxChars = 200_000) {
+  if (!snap || snap.kind !== "git") return null;
+  const { tree } = gitTree(snap.root);
+  const rel = (snap.prefix || "").replace(/\/$/, "") || ".";
+  const d = git(snap.root, ["diff", "--no-color", "--no-renames", snap.tree, tree, "--", rel]);
+  return d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d;
+}

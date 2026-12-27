@@ -18,7 +18,7 @@ Pour demander un second avis, confier une tâche annexe à l'autre agent, ou lai
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
-- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, puis relance `setup`.
+- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, et les autres CLI la proposent dès leur prochain démarrage. Relance `setup` seulement pour qu'elle puisse aussi être maître.
 - macOS, Linux ou Windows (PowerShell ou cmd ; WSL2 marche aussi). Sous Windows, Claude Code demande Git pour Windows.
 
 Pourquoi Antigravity et pas Gemini CLI : Google remplace Gemini CLI par Antigravity (voir geminicli.com), et Gemini CLI n'accepte plus les comptes Google personnels gratuits ou Google One.
@@ -54,6 +54,11 @@ Il suffit de demander, dans l'un ou l'autre :
 Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `write` (écriture dans `cwd`, défaut false) ; `web_search` (défaut false) ; `session_id` pour reprendre une session ; `effort`, plafonné par `max_effort` ; `model` (Claude) ; `subagents` (Codex) ; `timeout_s` ; `background` pour obtenir un `job_id` tout de suite et lire le résultat avec `get_job`.
 
 `get_job(job_id, wait_s?, offset?, cancel?)` attend une tâche en arrière-plan, lit la suite d'une longue réponse, ou annule une tâche.
+
+Deux outils de plus :
+
+- `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents à la fois, en parallèle et en lecture seule, une section par agent. Pour comparer leurs réponses ou chercher un consensus.
+- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, le diff d'un appel en écriture, et répond KEEP, FIX ou DISCARD avec les problèmes ligne par ligne. Par exemple : Codex écrit le code, Claude le relit avant que tu le gardes.
 
 ## Ce que l'agent appelé peut faire
 

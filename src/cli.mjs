@@ -10,6 +10,8 @@ Usage: brighella <command>
   setup [--only claude|codex|gemini] [--hook|--no-hook] [--dry-run]
                      Register Brighella in each installed CLI, with the tools of the other agents.
   doctor             Check versions, registration, settings, locks.
+  usage [--days N] [--json]
+                     Calls, time, tokens and cost per agent, from the log (default: 30 days).
   uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
   config             Interactive settings menu.
@@ -18,7 +20,8 @@ Usage: brighella <command>
   config set <key> <value>
   config reset <key> | --all
   config path
-  serve --expose <tools>  e.g. ask_codex,ask_gemini
+  serve --self claude|codex|gemini   (or --expose ask_codex,ask_gemini)
+                     Run the MCP server: --self publishes every other installed agent.
                      Run the MCP server (started by Claude Code or Codex, not by hand).
   hook               Claude Code PreToolUse hook (installed by setup --hook).
 
@@ -128,7 +131,7 @@ export async function main(argv) {
     switch (cmd) {
       case "serve": {
         const { serve } = await import("./server.mjs");
-        return serve(opt(args, "--expose"));
+        return serve({ self: opt(args, "--self"), expose: opt(args, "--expose") });
       }
       case "hook": { const { hook } = await import("./hook.mjs"); return hook(); }
       case "setup": {
@@ -143,6 +146,7 @@ export async function main(argv) {
         if (only && !AGENTS.includes(only)) throw new ConfigError(`--only expects one of ${AGENTS.join(", ")}`);
         return uninstall({ only });
       }
+      case "usage": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "doctor": { const { doctor } = await import("./doctor.mjs"); process.exitCode = await doctor(); return; }
       case "config": return await config(args);
       case "--version": case "-v": return console.log(VERSION);
