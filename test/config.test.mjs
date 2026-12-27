@@ -63,7 +63,7 @@ test("settings apply to the next call without restart, and allow_* caps the mast
 
 test("interactive menu works with piped input", () => {
   const s = sandbox();
-  const r = spawnSync(process.execPath, [BIN, "config"], { env: s.env, input: "l\n4\ntrue\n\nq\n", encoding: "utf8" });
+  const r = spawnSync(process.execPath, [BIN, "config"], { env: s.env, input: "l\n7\ntrue\n\nq\n", encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /set to true\./);
   assert.equal(cli(s.env, "config", "get", "claude.strict_read").stdout.trim(), "true");
@@ -78,8 +78,9 @@ test("brighella usage sums calls, tokens and cost per agent from the log", async
     await srv.call("ask_claude", { prompt: "x", cwd: s.work });
   } finally { srv.kill(); }
   const out = cli(s.env, "usage").stdout;
-  assert.match(out, /^codex\s+2\s+0\s+\d+ min\s+20\s+4\s+6\s+0\s+-$/m, out);
-  assert.match(out, /^claude\s+1\s+0\s+\d+ min\s+20\s+0\s+5\s+0\s+\$0\.00$/m, out);
+  // agent calls ok failed timeout cancel quota writes median p90 time input cached output thinking cost
+  assert.match(out, /^codex\s+2\s+100%\s+0\s+0\s+0\s+0\s+0\s+\S+ s\s+\S+ s\s+\d+ min\s+20\s+4\s+6\s+0\s+-$/m, out);
+  assert.match(out, /^claude\s+1\s+100%\s+0\s+0\s+0\s+0\s+0\s+\S+ s\s+\S+ s\s+\d+ min\s+20\s+0\s+5\s+0\s+\$0\.00$/m, out);
   const j = JSON.parse(cli(s.env, "usage", "--json", "--days", "1").stdout);
   assert.equal(j.agents.codex.calls, 2);
   assert.equal(j.agents.claude.cost, 0.0012);

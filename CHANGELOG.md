@@ -2,16 +2,31 @@
 
 ## 0.4.0
 
-- `ask_all`: the same question to several agents at once, in parallel and read-only, one section per agent.
+- `ask_all`: the same question to several agents in parallel, read-only. One section per agent; failures are shown per agent.
 - `review_job`: another agent reviews, read-only, the diff of a write call against its checkpoint, with a KEEP / FIX / DISCARD verdict.
 - `serve --self <agent>`: the server publishes every other agent installed when it starts; a CLI installed later shows up after a restart, without running setup again. `setup` registers this form.
 - Lock hook for Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`) masters too, installed by `setup --hook` (Codex: trust it once with `/hooks`).
 - `strict_read` for Codex, through its permission profile.
 - Gemini: `.env` names denied in advance in every folder of `cwd`, so files created during a call are covered.
-- `brighella usage`: calls, time, tokens and cost per agent, from the log.
 - Progress notifications include the answer text as it comes.
 - `docs/ADAPTERS.md`: how to add another agent CLI.
 - CI: a separate macOS workflow (manual and weekly) that never blocks PRs.
+- `ask_swarm`: up to 50 tasks, each with its agent, folder and prompt, at most `max_parallel` at once. It goes to the background when there are more tasks than that. Write tasks in the same git repo get their own worktree (`swarm_worktree`).
+- `patch=true`: the agent edits a throwaway copy and you get the diff and a patch file to `git apply`; your folder is never touched. In git the copy is a worktree; outside git, a copy without `node_modules` and without the files matching `deny_paths`.
+- `worktree=true`: the agent edits its own worktree, on branch `brighella/<job>`, with no folder lock. You get the commit, the patch, and the commands to take it or remove it. Worktrees are pruned after `retention_days`; their branches are kept.
+- `review_by`: like `review_job` but automatic: after a write, patch or worktree call that changed files, the diff goes to another agent for a read-only review, appended to the answer (also a setting).
+- `fallback`: on a quota, rate-limit or credit error, with nothing changed, the task moves to the next agent of the list, and the answer says so (also a setting).
+- Mistral (Mistral Vibe CLI) as a called agent: tool `ask_mistral`. It is off by default (`enabled`) because Vibe has no OS sandbox.
+  - Brighella runs it with its own `VIBE_HOME`: no MCP servers, telemetry off, `outside_workdir = "deny"`, no shell (bash, git_bash, powershell), no subagents, and no write tools for read-only calls.
+  - Sessions use `--session-id` / `--resume`; `max_turns` caps each run.
+- `list_jobs` (MCP) and `brighella watch`: a local page (127.0.0.1, random token, Host check) with running and recent jobs of every conversation. It shows their last step, swarm tasks, answers and stats, and has a stop button that works across processes (`<job>.cancel`). `get_job cancel=true` also stops a job of another conversation.
+- `brighella usage [--days N] [--json]` (alias `stats`): calls, success rate, failures, timeouts, quota errors, median, p90 and total time, tokens (cached and thinking too) and cost, per agent, from the log.
+- Security questions at install: `setup` asks for a profile (`careful`, `balanced`, `open`), then each setting if wanted.
+  - `--profile` answers without questions, `--yes` keeps the current settings, `--wizard` asks with piped input.
+  - `brighella config security` asks again.
+- New settings: `enabled`, `allow_patch`, `allow_worktree`, `max_calls_per_day`, `max_parallel`, `swarm_worktree`, `review_by`, `fallback`, `max_turns`, `mistral_bin`.
+- A `cwd` inside a denied path is refused for every agent.
+- The server sends usage instructions to MCP clients; the log records each call's status, whether it was a quota error, its mode and the number of files changed.
 
 ## 0.3.0
 

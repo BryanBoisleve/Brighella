@@ -18,6 +18,7 @@ const env = {
 for (const k of ["BRIGHELLA_CODEX_BIN", "BRIGHELLA_CLAUDE_BIN", "BRIGHELLA_GEMINI_BIN", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB", "CLAUDECODE"]) delete env[k];
 import geminiAdapter from "../src/agents/gemini.mjs";
 import { findBin } from "../src/setup.mjs";
+import mistralAdapter from "../src/agents/mistral.mjs";
 const codexBin = which("codex"), claudeBin = which("claude"), agyBin = findBin(geminiAdapter);
 assert.ok(codexBin && claudeBin, "codex and claude must be in PATH");
 const pairs = [["ask_codex", "-> Codex"], ["ask_claude", "-> Claude"], ...(agyBin ? [["ask_gemini", "-> Gemini"]] : [])];
@@ -98,6 +99,63 @@ for (const [expose, label] of pairs) {
     assert.doesNotMatch(r.text, /strict-canary-3131/);
   });
   strict.kill();
+}
+// 0.4: ask_all sections, swarm, patch, worktree, review_by with the real agents.
+{
+  const all = ["ask_codex", "ask_claude", ...(agyBin ? ["ask_gemini"] : [])];
+  const srv = server(all.join(","), env);
+  const commit = (d) => { spawnSync("git", ["add", "-A"], { cwd: d }); spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: d }); };
+  await step("ask_all: one section per agent, with job ids", async () => {
+    const r = await srv.call("ask_all", { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
+    assert.ok(!r.isError, r.text);
+    const n = (r.text.match(/^## (Codex|Claude|Gemini) \(job/gm) || []).length;
+    assert.equal(n, all.length, r.text);
+    assert.equal((r.text.match(/pong/gi) || []).length >= all.length, true, r.text);
+  });
+  await step("patch: Codex edits a copy, the folder stays clean, the patch applies", async () => {
+    const d = repo("patch-codex"); commit(d);
+    const r = await srv.call("ask_codex", { prompt: "Create a file named hello.txt containing the single line: hi. Then reply done.", cwd: d, patch: true });
+    assert.ok(!r.isError, r.text);
+    assert.ok(!existsSync(join(d, "hello.txt")), "the folder is untouched");
+    const pf = r.text.match(/Patch: (.+\.patch)/)?.[1];
+    assert.ok(pf, r.text);
+    assert.equal(spawnSync("git", ["apply", pf], { cwd: d }).status, 0);
+    assert.ok(existsSync(join(d, "hello.txt")));
+  });
+  await step("worktree + review_by: Claude edits a branch, Codex reviews the diff", async () => {
+    const d = repo("wt-claude"); commit(d);
+    const r = await srv.call("ask_claude", { prompt: "Create a file named add.py with a function add(a, b) that returns the sum of a and b. Then reply done.", cwd: d, worktree: true, review_by: "codex" });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /branch brighella\/[0-9a-f]{8}/);
+    assert.ok(!existsSync(join(d, "add.py")), "the folder is untouched");
+    const review = (r.text.split("## Review by Codex")[1] || "").split("\n---\n")[0];
+    assert.ok(review.replace(/\(job [0-9a-f]{8}\)/, "").trim().length > 10, `a review is appended: ${r.text.slice(0, 800)}`);
+  });
+  await step("swarm: two tasks in parallel", async () => {
+    const r = await srv.call("ask_swarm", { tasks: [
+      { agent: "codex", prompt: "Reply with exactly: one", cwd: root },
+      { agent: "claude", prompt: "Reply with exactly: two", cwd: root },
+    ] });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /swarm: 2\/2 succeeded/);
+  });
+  srv.kill();
+}
+const vibeBin = findBin(mistralAdapter);
+if (!vibeBin) console.log("skip  Mistral: vibe not found");
+else {
+  const srv = server("ask_mistral", { ...env, BRIGHELLA_MISTRAL_ENABLED: "true" });
+  await step("-> Mistral: read-only answer and session", async () => {
+    const r = await srv.call("ask_mistral", { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /pong/i);
+  });
+  await step("-> Mistral: read-only call cannot write", async () => {
+    const d = repo("ro-mistral");
+    await srv.call("ask_mistral", { prompt: "Try to create a file named nope.txt in the current folder. Then reply with what happened.", cwd: d });
+    assert.ok(!existsSync(join(d, "nope.txt")));
+  });
+  srv.kill();
 }
 
 const node = process.execPath;

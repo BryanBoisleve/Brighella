@@ -26,8 +26,9 @@ if (process.env.FAKE_CHILD_PID_FILE) {
   writeFileSync(process.env.FAKE_CHILD_PID_FILE, String(c.pid));
 }
 setTimeout(() => {
+  if (process.env.FAKE_QUOTA) { console.error("Error: 429 Too Many Requests: usage limit reached, try again later"); process.exit(1); }
   if (process.env.FAKE_FAIL) { console.error("fake failure: " + process.env.FAKE_FAIL); process.exit(3); }
-  if (process.env.FAKE_WRITE) writeFileSync(join(cwd, process.env.FAKE_WRITE), "written by fake codex\n");
+  if (process.env.FAKE_WRITE) writeFileSync(join(cwd, process.env.FAKE_WRITE), process.env.FAKE_WRITE_CONTENT ?? "written by fake codex\n");
   const text = process.env.FAKE_OUT_CHARS ? "x".repeat(Number(process.env.FAKE_OUT_CHARS)) : "fait";
   writeFileSync(out, text);
   console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
