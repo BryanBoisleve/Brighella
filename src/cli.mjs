@@ -18,7 +18,8 @@ Usage: brighella <command>
   config set <key> <value>
   config reset <key> | --all
   config path
-  serve --expose <tools>  e.g. ask_codex,ask_gemini
+  serve --self claude|codex|gemini   (or --expose ask_codex,ask_gemini)
+                     Run the MCP server: --self publishes every other installed agent.
                      Run the MCP server (started by Claude Code or Codex, not by hand).
   hook               Claude Code PreToolUse hook (installed by setup --hook).
 
@@ -128,7 +129,7 @@ export async function main(argv) {
     switch (cmd) {
       case "serve": {
         const { serve } = await import("./server.mjs");
-        return serve(opt(args, "--expose"));
+        return serve({ self: opt(args, "--self"), expose: opt(args, "--expose") });
       }
       case "hook": { const { hook } = await import("./hook.mjs"); return hook(); }
       case "setup": {

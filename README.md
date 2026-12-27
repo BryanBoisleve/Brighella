@@ -18,7 +18,7 @@ Use it to get a second opinion, hand a side task to the other agent, or let each
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), signed in
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
-- at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later, sign in, and run `setup` again to connect it.
+- at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later and sign in: the other CLIs offer it at their next start (the server publishes the agents installed when it starts). Run `setup` again only to make the new CLI a master too.
 - macOS, Linux or Windows (PowerShell or cmd; WSL2 works too). On Windows, Claude Code needs Git for Windows.
 
 Why Antigravity and not Gemini CLI: Google is replacing Gemini CLI with Antigravity (see geminicli.com), and Gemini CLI no longer signs in personal Google accounts on the free tier or Google One.

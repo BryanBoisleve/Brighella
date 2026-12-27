@@ -45,8 +45,9 @@ export function prepareInstall(dry) {
   runDir = dest;
   return dest;
 }
-export function launch(expose) {
-  return { command: nodeBin(), args: [join(runDir, "bin", "brighella.mjs"), "serve", "--expose", expose] };
+// `self`: the master's own agent id; the server publishes every other agent installed when it starts.
+export function launch(self) {
+  return { command: nodeBin(), args: [join(runDir, "bin", "brighella.mjs"), "serve", "--self", self] };
 }
 
 // Prefer the stable `node` from PATH (e.g. /opt/homebrew/bin/node) over a versioned path that
@@ -147,7 +148,7 @@ export function setup(opts = {}) {
     if (!claudeBin) say("- Claude Code: skipped (claude not found)");
     else if (!toolsFor("claude").length) say("- Claude Code: skipped (no other agent installed)");
     else {
-      const l = launch(toolsFor("claude").join(","));
+      const l = launch("claude");
       const json = JSON.stringify({ type: "stdio", command: l.command, args: l.args, env: {} });
       say(`- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
       const timeoutMs = String((maxS + 60) * 1000);
@@ -195,14 +196,14 @@ export function setup(opts = {}) {
     if (!codexBin) say("- Codex: skipped (codex not found)");
     else if (!tools.length) say("- Codex: skipped (no other agent installed)");
     else {
-      const l = launch(tools.join(","));
+      const l = launch("codex");
       say(`- Codex: MCP server "${SERVER}" exposing ${tools.join(", ")} in ${codexToml()} (tool_timeout_sec=${maxS + 60}, tools pre-approved)`);
       say(`- Codex: lock hook on apply_patch in ${codexHooks()}: ${wantHook ? "on (run /hooks once in Codex to trust it)" : "off"}`);
       if (!dry) {
         backup(codexToml());
         const before = existsSync(codexToml()) ? readFileSync(codexToml(), "utf8") : "";
         let text = removeCodexTables(before).replace(/\s*$/, "");
-        text = (text ? `${text}\n\n` : "") + codexTables({ command: l.command, args: l.args, env: childEnv, timeoutS: maxS + 60, tools });
+        text = (text ? `${text}\n\n` : "") + codexTables({ command: l.command, args: l.args, env: childEnv, timeoutS: maxS + 60, tools: AGENT_LIST.filter((a) => a.id !== "codex").map((a) => a.tool) });
         mkdirSync(dirname(codexToml()), { recursive: true });
         writeFileSync(codexToml(), text);
         record.codex = { ...(record.codex || {}), createdFile: record.codex?.createdFile ?? !before };
@@ -225,7 +226,7 @@ export function setup(opts = {}) {
     if (!geminiBin) say("- Antigravity (Gemini): skipped (agy not found)");
     else if (!tools.length) say("- Antigravity (Gemini): skipped (no other agent installed)");
     else {
-      const l = launch(tools.join(","));
+      const l = launch("gemini");
       say(`- Antigravity (Gemini): MCP server "${SERVER}" exposing ${tools.join(", ")} in ${agyMcpFile()} (timeoutSeconds=${maxS + 60})`);
       say(`- Antigravity (Gemini): permission rule ${AGY_RULE} in ${agySettings()} (Gemini may call them without a prompt)`);
       say(`- Antigravity (Gemini): lock hook on write_file and edit_file in ${agyHooks()}: ${wantHook ? "on" : "off"}`);
@@ -264,6 +265,7 @@ export function setup(opts = {}) {
     mkdirSync(configDir(), { recursive: true });
     writeFileSync(installFile(), JSON.stringify({ ...record, hook: wantHook, version: VERSION }, null, 2) + "\n");
     say("Done. Restart the CLIs you use (Claude Code, Codex, Antigravity), then run `brighella doctor`.");
+    say("Install another CLI later? Restart the others and they offer it. Run setup again only to make the new CLI a master too.");
   }
 }
 

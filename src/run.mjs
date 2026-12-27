@@ -13,6 +13,13 @@ import { log } from "./log.mjs";
 
 export class UserError extends Error {}
 
+// The agent's binary, or null when it is not installed (an explicit path must exist).
+export function agentBin(adapter, cfg = effective(adapter.id).values) {
+  const explicit = process.env[adapter.envBin] || cfg[adapter.binSetting];
+  const found = which(adapter.binName, explicit) || (adapter.fallbackBins?.() || []).find((p) => existsSync(p));
+  return found && existsSync(found) ? found : null;
+}
+
 const jobs = new Map(); // id -> job (this process only; finished results are also on disk)
 
 const metaFile = (id) => join(jobsDir(), `${id}.json`);
@@ -75,8 +82,7 @@ export function prepare(adapter, a) {
   if (!Number.isFinite(requested) || requested <= 0) throw new UserError("timeout_s must be a positive number");
   const timeoutMs = Math.min(requested, cap) * 1000;
 
-  const bin = which(adapter.binName, process.env[adapter.envBin] || cfg[adapter.binSetting])
-    || (adapter.fallbackBins?.() || []).find((p) => existsSync(p));
+  const bin = agentBin(adapter, cfg);
   if (!bin) throw new UserError(`${adapter.binName} not found in PATH. Install it or run \`brighella config set ${adapter.binSetting} /path/to/${adapter.binName}\`.`);
 
   checkRate(adapter.id, cfg.max_calls_per_hour);

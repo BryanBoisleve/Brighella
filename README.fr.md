@@ -18,7 +18,7 @@ Pour demander un second avis, confier une tâche annexe à l'autre agent, ou lai
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
-- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, puis relance `setup`.
+- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, et les autres CLI la proposent dès leur prochain démarrage. Relance `setup` seulement pour qu'elle puisse aussi être maître.
 - macOS, Linux ou Windows (PowerShell ou cmd ; WSL2 marche aussi). Sous Windows, Claude Code demande Git pour Windows.
 
 Pourquoi Antigravity et pas Gemini CLI : Google remplace Gemini CLI par Antigravity (voir geminicli.com), et Gemini CLI n'accepte plus les comptes Google personnels gratuits ou Google One.

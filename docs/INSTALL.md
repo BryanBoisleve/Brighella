@@ -125,7 +125,7 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 
 ## 7. After installation
 
-- A CLI installed later is not connected automatically: sign in to it, then run `setup` again. Run it again too after raising `max_timeout_s`.
+- A CLI installed later: sign in to it, and the other CLIs offer it at their next start (no setup needed for that). Run `setup` again to make the new CLI a master too, and after raising `max_timeout_s`.
 - Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` or `npx -y github:BryanBoisleve/Brighella config`.
 - Remove everything: `npx -y github:BryanBoisleve/Brighella uninstall` (restores the edited files; the settings file is kept).
 

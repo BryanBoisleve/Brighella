@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sandbox, server } from "./helpers.mjs";
+import { join } from "node:path";
 
 const init = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } };
 
@@ -50,4 +51,20 @@ test("one server can expose several agents", async () => {
     assert.match(b.text, /^gemini-done/);
     assert.ok((await srv.request("tools/call", { name: "ask_claude", arguments: {} }).promise).error, "a tool that is not exposed is refused");
   } finally { srv.kill(); }
+});
+
+test("serve --self publishes the other agents that are installed now", async () => {
+  const s = sandbox();
+  const { spawn } = await import("node:child_process");
+  const { BIN } = await import("./helpers.mjs");
+  const list = (env, self) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [BIN, "serve", "--self", self], { env, stdio: ["pipe", "pipe", "ignore"] });
+    let buf = "";
+    p.stdout.on("data", (d) => { buf += d; const l = buf.split("\n").find((x) => x.includes('"id":1')); if (l) { p.kill(); resolve(JSON.parse(l).result.tools.map((t) => t.name)); } });
+    p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
+  });
+  assert.deepEqual(await list(s.env, "claude"), ["ask_codex", "ask_gemini", "get_job"]);
+  assert.deepEqual(await list(s.env, "gemini"), ["ask_codex", "ask_claude", "get_job"]);
+  // Antigravity not installed: its tool is not offered.
+  assert.deepEqual(await list({ ...s.env, BRIGHELLA_GEMINI_BIN: join(s.root, "missing-agy") }, "claude"), ["ask_codex", "get_job"]);
 });

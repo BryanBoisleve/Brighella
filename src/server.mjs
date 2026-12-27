@@ -5,7 +5,7 @@ import { join } from "node:path";
 import codex from "./agents/codex.mjs";
 import claude from "./agents/claude.mjs";
 import gemini from "./agents/gemini.mjs";
-import { prepare, start, getJob, pruneJobs, cancelAll, UserError } from "./run.mjs";
+import { prepare, start, getJob, pruneJobs, cancelAll, UserError, agentBin } from "./run.mjs";
 import { effective } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
 import { killAll, depth } from "./proc.mjs";
@@ -66,14 +66,25 @@ function housekeeping() {
   } catch { /* nothing to clean */ }
 }
 
-// expose: one tool name or a comma-separated list, e.g. "ask_codex,ask_gemini".
-export function serve(expose) {
-  const names = String(expose || "").split(",").map((x) => x.trim()).filter(Boolean);
-  const adapters = names.map((n) => ADAPTERS[n]);
-  if (!names.length || adapters.some((a) => !a) || new Set(names).size !== names.length) {
-    process.stderr.write(`usage: brighella serve --expose <tools>, from ${Object.keys(ADAPTERS).join(", ")} (comma-separated)\n`);
+// Which tools to publish. `self` (the master CLI's own agent id): every other agent installed
+// right now, so a CLI installed later shows up at the master's next start without a new setup.
+// `expose`: a fixed comma-separated list, e.g. "ask_codex,ask_gemini".
+export function exposedTools({ self, expose }) {
+  if (self) {
+    if (!Object.values(ADAPTERS).some((a) => a.id === self)) return null;
+    return Object.values(ADAPTERS).filter((a) => a.id !== self && agentBin(a)).map((a) => a.tool);
+  }
+  return String(expose || "").split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+export function serve({ self, expose } = {}) {
+  const names = exposedTools({ self, expose });
+  if (names && self && !names.length) log("error", { event: "no-agent", self, message: "no other agent installed" });
+  if (!names || (!self && !names.length) || names.some((n) => !ADAPTERS[n]) || new Set(names).size !== names.length) {
+    process.stderr.write(`usage: brighella serve --self claude|codex|gemini, or --expose <tools> from ${Object.keys(ADAPTERS).join(", ")}\n`);
     process.exit(2);
   }
+  const adapters = names.map((n) => ADAPTERS[n]);
   const byTool = Object.fromEntries(adapters.map((a) => [a.tool, a]));
   const tools = toolList(adapters);
   housekeeping();
