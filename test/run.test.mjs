@@ -290,6 +290,17 @@ test("Gemini agent: session settings follow the call (read-only, write, web, den
   } finally { srv.kill(); }
 });
 
+test("Gemini agent: .env names are denied even where the file does not exist yet", async () => {
+  const { denyTargets } = await import("../src/agents/gemini.mjs");
+  const s = sandbox();
+  mkdirSync(join(s.work, "api"), { recursive: true });
+  const t = denyTargets(["**/.env", "**/.env.*", "**/*.pem"], s.work);
+  for (const p of [join(s.work, ".env"), join(s.work, "api", ".env"), join(s.work, ".env.local"), join(s.work, "api", ".env.production")]) {
+    assert.ok(t.includes(p), `${p} is denied before it exists`);
+  }
+  assert.ok(!t.some((p) => p.endsWith(".pem")), "*.pem cannot be listed in advance");
+});
+
 test("Gemini agent: a run stopped by a permission prompt says why", async () => {
   const s = sandbox();
   const srv = server("ask_gemini", { ...s.env, FAKE_ABORT: "1" });
