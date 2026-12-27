@@ -22,6 +22,10 @@ const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex")
 const installFile = () => join(configDir(), "install.json");
 const agyMcpFile = () => join(homedir(), ".gemini", "config", "mcp_config.json");
 const agySettings = () => join(homedir(), ".gemini", "antigravity-cli", "settings.json");
+const codexHooks = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "hooks.json");
+const agyHooks = () => join(homedir(), ".gemini", "config", "hooks.json");
+const AGY_HOOK = "brighella-lock";
+const isOurHook = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.includes("brighella") && x.command.endsWith(" hook"));
 const AGY_RULE = `mcp(${"brighella"}/*)`;
 
 // Where the MCP clients start Brighella from. Run through npx (from npm or from GitHub), the
@@ -138,6 +142,7 @@ export function setup(opts = {}) {
   }
   say(`- settings: ${join(configDir(), "config.json")} (change them later with \`brighella config\`)`);
 
+  const wantHook = opts.hook === undefined ? !!(record.hook ?? record.claude?.hook) : opts.hook;
   if (sides.includes("claude")) {
     if (!claudeBin) say("- Claude Code: skipped (claude not found)");
     else if (!toolsFor("claude").length) say("- Claude Code: skipped (no other agent installed)");
@@ -147,7 +152,6 @@ export function setup(opts = {}) {
       say(`- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
       const timeoutMs = String((maxS + 60) * 1000);
       say(`- Claude Code: env MCP_TOOL_TIMEOUT=${timeoutMs} in ${claudeSettings()}`);
-      const wantHook = opts.hook === undefined ? !!record.claude?.hook : opts.hook;
       say(`- Claude Code: lock hook on ${HOOK_MATCHER}: ${wantHook ? "on" : "off"}${opts.hook === undefined ? " (use --hook / --no-hook)" : ""}`);
       if (!dry) {
         run(claudeBin, ["mcp", "remove", "-s", "user", SERVER]);
@@ -193,6 +197,7 @@ export function setup(opts = {}) {
     else {
       const l = launch(tools.join(","));
       say(`- Codex: MCP server "${SERVER}" exposing ${tools.join(", ")} in ${codexToml()} (tool_timeout_sec=${maxS + 60}, tools pre-approved)`);
+      say(`- Codex: lock hook on apply_patch in ${codexHooks()}: ${wantHook ? "on (run /hooks once in Codex to trust it)" : "off"}`);
       if (!dry) {
         backup(codexToml());
         const before = existsSync(codexToml()) ? readFileSync(codexToml(), "utf8") : "";
@@ -201,6 +206,16 @@ export function setup(opts = {}) {
         mkdirSync(dirname(codexToml()), { recursive: true });
         writeFileSync(codexToml(), text);
         record.codex = { ...(record.codex || {}), createdFile: record.codex?.createdFile ?? !before };
+        if (record.codex.hooksPrev === undefined) record.codex.hooksPrev = existsSync(codexHooks()) ? readFileSync(codexHooks(), "utf8") : null;
+        backup(codexHooks());
+        if (wantHook || existsSync(codexHooks())) editJson(codexHooks(), (d) => {
+          d.hooks ||= {};
+          d.hooks.PreToolUse = (d.hooks.PreToolUse || []).filter((h) => !isOurHook(h));
+          if (wantHook) d.hooks.PreToolUse.push({ matcher: "^apply_patch$", hooks: [{ type: "command", command: hookCommand(), timeout: 30, statusMessage: "Brighella folder lock" }] });
+          if (!d.hooks.PreToolUse.length) delete d.hooks.PreToolUse;
+          if (!Object.keys(d.hooks).length) delete d.hooks;
+          return true;
+        });
       }
     }
   }
@@ -213,6 +228,7 @@ export function setup(opts = {}) {
       const l = launch(tools.join(","));
       say(`- Antigravity (Gemini): MCP server "${SERVER}" exposing ${tools.join(", ")} in ${agyMcpFile()} (timeoutSeconds=${maxS + 60})`);
       say(`- Antigravity (Gemini): permission rule ${AGY_RULE} in ${agySettings()} (Gemini may call them without a prompt)`);
+      say(`- Antigravity (Gemini): lock hook on write_file and edit_file in ${agyHooks()}: ${wantHook ? "on" : "off"}`);
       if (!dry) {
         const rec = record.gemini || {};
         for (const f of [agyMcpFile(), agySettings()]) backup(f);
@@ -229,6 +245,13 @@ export function setup(opts = {}) {
           if (!d.permissions.allow.includes(AGY_RULE)) d.permissions.allow.push(AGY_RULE);
           return true;
         });
+        if (rec.hooksPrev === undefined) rec.hooksPrev = existsSync(agyHooks()) ? readFileSync(agyHooks(), "utf8") : null;
+        backup(agyHooks());
+        if (wantHook || existsSync(agyHooks())) editJson(agyHooks(), (d) => {
+          delete d[AGY_HOOK];
+          if (wantHook) d[AGY_HOOK] = { PreToolUse: [{ matcher: "^(write_file|edit_file)$", hooks: [{ type: "command", command: hookCommand(), timeout: 10 }] }] };
+          return true;
+        });
         record.gemini = rec;
       }
     }
@@ -239,7 +262,7 @@ export function setup(opts = {}) {
   }
   if (!dry) {
     mkdirSync(configDir(), { recursive: true });
-    writeFileSync(installFile(), JSON.stringify({ ...record, version: VERSION }, null, 2) + "\n");
+    writeFileSync(installFile(), JSON.stringify({ ...record, hook: wantHook, version: VERSION }, null, 2) + "\n");
     say("Done. Restart the CLIs you use (Claude Code, Codex, Antigravity), then run `brighella doctor`.");
   }
 }
@@ -275,6 +298,10 @@ export function uninstall(opts = {}) {
     if (record.codex?.createdFile && !text.trim()) rmSync(codexToml());
     else writeFileSync(codexToml(), text.replace(/\s*$/, "\n"));
     say(`- Codex: server removed from ${codexToml()}`);
+    restoreJson(codexHooks(), record.codex?.hooksPrev ?? null, (d) => {
+      if (d.hooks?.PreToolUse) { d.hooks.PreToolUse = d.hooks.PreToolUse.filter((h) => !isOurHook(h)); if (!d.hooks.PreToolUse.length) delete d.hooks.PreToolUse; }
+      if (d.hooks && !Object.keys(d.hooks).length) delete d.hooks;
+    }, say);
     delete record.codex;
   }
   if (sides.includes("gemini") && record.gemini) {
@@ -300,7 +327,8 @@ export function uninstall(opts = {}) {
         if (!Object.keys(d.permissions).length) delete d.permissions;
       }
     });
-    say("- Antigravity (Gemini): server and permission rule removed");
+    restoreJson(agyHooks(), rec.hooksPrev ?? null, (d) => { delete d[AGY_HOOK]; }, say);
+    say("- Antigravity (Gemini): server, permission rule and lock hook removed");
     delete record.gemini;
   }
   if (!record.claude && !record.codex && !record.gemini) {
@@ -322,4 +350,19 @@ function sortKeys(v) {
   if (Array.isArray(v)) return v.map(sortKeys);
   if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])]));
   return v;
+}
+
+// Removes our entries from a JSON file; writes back the exact previous text when nothing else
+// changed, and deletes the file when Brighella created it and it is empty again.
+function restoreJson(file, prev, clean, say) {
+  if (!existsSync(file)) return;
+  let d;
+  try { d = JSON.parse(readFileSync(file, "utf8") || "{}"); } catch { return say(`! ${file} is not valid JSON: left as is`); }
+  clean(d);
+  const emptyBefore = prev === null || prev === undefined || !prev.trim();
+  if (emptyBefore && isEmptyDeep(d)) { if (prev === null || prev === undefined) rmSync(file); else writeFileSync(file, prev); return; }
+  let before = null;
+  try { before = prev && JSON.parse(prev); } catch { /* not JSON before */ }
+  if (before && JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(d))) { writeFileSync(file, prev); return; }
+  editJson(file, (x) => { clean(x); return true; });
 }

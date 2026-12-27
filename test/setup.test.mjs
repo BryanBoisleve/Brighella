@@ -58,6 +58,11 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   assert.match(toml, /tool_timeout_sec = 660/);
   assert.match(toml, /\[mcp_servers\.brighella\.tools\.ask_claude\]\napproval_mode = "approve"/);
   assert.ok(existsSync(`${h.settingsFile}.bak-brighella`) && existsSync(`${h.tomlFile}.bak-brighella`));
+  const codexHooks = JSON.parse(readFileSync(join(h.s.home, ".codex", "hooks.json"), "utf8"));
+  assert.equal(codexHooks.hooks.PreToolUse[0].matcher, "^apply_patch$");
+  assert.match(codexHooks.hooks.PreToolUse[0].hooks[0].command, / hook$/);
+  const agyHooks = JSON.parse(readFileSync(join(h.s.home, ".gemini", "config", "hooks.json"), "utf8"));
+  assert.equal(agyHooks["brighella-lock"].PreToolUse[0].matcher, "^(write_file|edit_file)$");
   assert.match(cli(h.env, "config", "get", "claude_bin").stdout, /fakes[\\/]+claude/);
 
   // setup twice is idempotent
@@ -71,6 +76,7 @@ test("setup registers both sides, uninstall restores the files exactly", () => {
   assert.equal(readFileSync(h.tomlFile, "utf8"), h.toml, "config.toml identical to before");
   assert.equal(readFileSync(h.agyMcp, "utf8"), "", "mcp_config.json back to its empty state");
   assert.equal(readFileSync(h.agySettings, "utf8"), h.agySettingsText, "Antigravity settings.json identical to before");
+  assert.ok(!existsSync(join(h.s.home, ".codex", "hooks.json")) && !existsSync(join(h.s.home, ".gemini", "config", "hooks.json")), "hook files created by setup are removed");
   assert.match(readFileSync(join(h.s.root, "args.jsonl"), "utf8"), /"mcp","remove","-s","user","brighella"/);
 });
 
@@ -120,6 +126,18 @@ test("hook blocks the master's edits in a folder an agent is writing in", async 
     assert.equal(runHook(join(h.s.root, "elsewhere.txt")).status, 0, "other folders are free");
     const lock = JSON.parse(readFileSync(join(h.s.state, "locks", readdirSync(join(h.s.state, "locks")).find((f) => f.endsWith(".lock"))), "utf8"));
     assert.equal(runHook(join(h.s.work, "a.txt"), { BRIGHELLA_JOB: lock.job }).status, 0, "the agent holding the lock may edit");
+    // Codex master: apply_patch payload, blocked with exit code 2.
+    const codexPayload = { tool_name: "apply_patch", cwd: h.s.work, tool_input: { command: "*** Begin Patch\n*** Update File: a.txt\n@@\n-x\n+y\n*** End Patch\n" } };
+    const c = spawnSync(process.execPath, [BIN, "hook"], { input: JSON.stringify(codexPayload), env: h.env, encoding: "utf8" });
+    assert.equal(c.status, 2, c.stderr);
+    assert.match(c.stderr, /cannot be edited now/);
+    // Antigravity master: toolCall payload, blocked with exit 0 and a deny decision.
+    const agyPayload = { cwd: h.s.work, toolCall: { name: "edit_file", args: { Path: join(h.s.work, "a.txt") } } };
+    const g = spawnSync(process.execPath, [BIN, "hook"], { input: JSON.stringify(agyPayload), env: h.env, encoding: "utf8" });
+    assert.equal(g.status, 0);
+    assert.equal(JSON.parse(g.stdout).decision, "deny");
+    const free = spawnSync(process.execPath, [BIN, "hook"], { input: JSON.stringify({ ...agyPayload, toolCall: { name: "edit_file", args: { Path: join(h.s.root, "x.txt") } } }), env: h.env, encoding: "utf8" });
+    assert.equal(free.stdout.trim(), "", "other folders: no decision, the edit goes through");
     await call;
     assert.equal(runHook(join(h.s.work, "a.txt")).status, 0, "lock released: allowed");
   } finally { srv.kill(); }

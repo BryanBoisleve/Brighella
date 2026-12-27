@@ -57,7 +57,7 @@ Tell the user which CLIs are installed and signed in. Then ask:
 
 1. If fewer than two are ready: which CLI(s) to add. Brighella needs at least two.
 2. If two are ready but the third is missing: whether to add the third one, or keep two. Two is fine; the missing agent's tools are simply not offered.
-3. Whether to turn on the edit lock hook for Claude Code (`--hook`, recommended): Claude Code's own edits are then blocked in a folder where an agent is writing for another conversation.
+3. Whether to turn on the edit lock hook (`--hook`, recommended): the master CLI's own edits (Claude Code, Codex, Antigravity) are then blocked in a folder where an agent is writing for another conversation. With Codex, the user must trust the hook once with `/hooks` inside Codex.
 
 Do not install a CLI without the user's yes.
 
@@ -113,7 +113,7 @@ If the user cloned the repository instead, run `node bin/brighella.mjs setup` fr
 
 ## 6. Restart and verify
 
-Ask the user to restart every CLI that is open (MCP servers load at startup). Then:
+Ask the user to restart every CLI that is open (MCP servers load at startup). If the hook was turned on and Codex is installed, ask them to run `/hooks` in Codex once and trust the Brighella hook. Then:
 
 ```sh
 npx -y github:BryanBoisleve/Brighella doctor

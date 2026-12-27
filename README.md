@@ -92,7 +92,7 @@ Anything that would need a permission prompt is refused automatically: nobody is
 ## Safety nets
 
 - **Folder lock.** A write call locks its folder (with its parents and subfolders) for every conversation on the machine. Another write call there waits (up to `lock_wait_s`, 5 min), then gets "Folder busy". Read-only calls are never blocked. Locks are freed when a call ends, fails, is cancelled, or when its process dies.
-- **Edit hook (optional, `setup --hook`).** Claude Code's own Edit and Write calls are blocked while an agent is writing in that folder for any conversation.
+- **Edit hook (optional, `setup --hook`).** The master's own edits are blocked while an agent is writing in that folder for any conversation: Claude Code (Edit, Write), Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`). Codex asks you to trust a new hook once: run `/hooks` in Codex after setup. Shell commands that write files are not covered by the hook.
 - **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command to undo. Outside git, the changed files are listed (no undo).
 - **Cancellation.** Stopping the call in your client kills the agent and its child processes, and frees the lock.
 - **No loops.** An agent called by Brighella cannot call back through Brighella (`max_depth`).
