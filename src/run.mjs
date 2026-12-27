@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync, existsSync, statSync, realpathSync, mkdirSync, writeFileSync, readFileSync,
   readdirSync, appendFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join, isAbsolute, sep } from "node:path";
+import { join, isAbsolute, sep, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { effective, EFFORTS, AGENTS } from "./config.mjs";
 import { jobsDir, callsFile } from "./paths.mjs";
@@ -90,8 +90,10 @@ function deniedFolder(cwd, denyPaths) {
   for (const raw of denyPaths || []) {
     const p = raw.trim().replace(/[\\/]\*\*$/, "");
     if (!(p.startsWith("~/") || isAbsolute(p))) continue;
-    const abs = expandHome(p);
-    if (cwd === abs || cwd.startsWith(abs + sep)) return raw;
+    // resolve() also turns "/" into "\\" on Windows; folders compare without case there.
+    const fold = (x) => (process.platform === "win32" ? x.toLowerCase() : x);
+    const abs = fold(resolve(expandHome(p))), c = fold(cwd);
+    if (c === abs || c.startsWith(abs.endsWith(sep) ? abs : abs + sep)) return raw;
   }
   return null;
 }
