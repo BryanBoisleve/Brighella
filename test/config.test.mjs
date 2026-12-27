@@ -63,7 +63,7 @@ test("settings apply to the next call without restart, and allow_* caps the mast
 
 test("interactive menu works with piped input", () => {
   const s = sandbox();
-  const r = spawnSync(process.execPath, [BIN, "config"], { env: s.env, input: "l\n4\ntrue\n\nq\n", encoding: "utf8" });
+  const r = spawnSync(process.execPath, [BIN, "config"], { env: s.env, input: "l\n7\ntrue\n\nq\n", encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /set to true\./);
   assert.equal(cli(s.env, "config", "get", "claude.strict_read").stdout.trim(), "true");

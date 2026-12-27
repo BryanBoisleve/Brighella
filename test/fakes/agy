@@ -26,6 +26,7 @@ if (process.env.FAKE_CHILD_PID_FILE) {
   writeFileSync(process.env.FAKE_CHILD_PID_FILE, String(ch.pid));
 }
 setTimeout(() => {
+  if (process.env.FAKE_QUOTA) { console.error("Error: 429 Too Many Requests: usage limit reached, try again later"); process.exit(1); }
   if (process.env.FAKE_FAIL) { console.error("fake failure: " + process.env.FAKE_FAIL); process.exit(3); }
   if (process.env.FAKE_ABORT) {
     console.error('jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.');

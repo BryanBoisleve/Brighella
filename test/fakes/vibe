@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+// Fake Mistral Vibe CLI for tests. Same FAKE_* env as the other fakes, plus FAKE_ENV_FILE
+// (writes VIBE_HOME and the config it got).
+import { writeFileSync, appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGS_FILE) appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(["vibe", ...args]) + "\n");
+if (args[0] === "--version") { console.log("vibe 2.3.0"); process.exit(0); }
+if (args[0] === "--help") {
+  console.log("usage: vibe [options]\n  -p, --prompt TEXT\n  --output {text,json,streaming}\n  --session-id UUID\n  --resume SESSION_ID\n  --max-turns N\n  --time-limit SECONDS\n" + (process.env.FAKE_NO_DISABLED ? "" : "  --disabled-tools TOOL\n") + "  --enabled-tools TOOL\n  --approval-policy NAME\n  --workdir PATH\n  --trust\n  --output-dir DIR\n  --model ALIAS\n  --thinking {off,low,medium,high,max}");
+  process.exit(0);
+}
+const get = (f) => { const i = args.indexOf(f); return i > -1 ? args[i + 1] : undefined; };
+if (!args.includes("-p")) process.exit(0);
+const cwd = get("--workdir") || process.cwd();
+const id = get("--resume") || get("--session-id") || randomUUID();
+if (process.env.FAKE_ENV_FILE) {
+  let conf = "";
+  try { conf = readFileSync(join(process.env.VIBE_HOME, "config.toml"), "utf8"); } catch { /* none */ }
+  writeFileSync(process.env.FAKE_ENV_FILE, JSON.stringify({ VIBE_HOME: process.env.VIBE_HOME, conf }));
+}
+const out = (o) => console.log(JSON.stringify(o));
+out({ role: "user", content: get("-p") });
+out({ role: "assistant", content: "", tool_calls: [{ id: "t1", function: { name: "read_file", arguments: JSON.stringify({ path: "README.md" }) } }] });
+if (process.env.FAKE_CHILD_PID_FILE) {
+  const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: "ignore" });
+  writeFileSync(process.env.FAKE_CHILD_PID_FILE, String(c.pid));
+}
+setTimeout(() => {
+  if (process.env.FAKE_QUOTA) { console.error("Error: 429 Too Many Requests: rate limit exceeded for this plan"); process.exit(2); }
+  if (process.env.FAKE_FAIL) { console.error("fake failure: " + process.env.FAKE_FAIL); process.exit(2); }
+  if (process.env.FAKE_WRITE) writeFileSync(join(cwd, process.env.FAKE_WRITE), "written by fake vibe\n");
+  const text = process.env.FAKE_OUT_CHARS ? "m".repeat(Number(process.env.FAKE_OUT_CHARS)) : "mistral-done";
+  out({ role: "assistant", content: text });
+  const dir = get("--output-dir");
+  if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "export.json"), JSON.stringify({ session_id: id, usage: { prompt_tokens: 30, completion_tokens: 7 }, outcome: "completed" })); }
+  process.exit(0);
+}, Number(process.env.FAKE_MS || 300));

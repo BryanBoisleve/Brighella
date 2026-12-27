@@ -7,6 +7,8 @@ Brighella runs locally. It sends nothing anywhere itself: it starts the official
 - When Claude calls Codex, the prompt Claude writes and every file Codex reads go to OpenAI.
 - When Codex calls Claude, the prompt Codex writes and every file Claude reads go to Anthropic.
 - When Gemini is called, the prompt and every file it reads go to Google.
+- When Mistral is called (off by default), the prompt and every file it reads go to Mistral.
+- `ask_panel` sends the same prompt to every agent in the panel, so to every one of those providers. `review_by` sends the diff of a change to the reviewer's provider.
 
 So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
 
@@ -17,12 +19,29 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 
 - **Gemini (Antigravity CLI)** is started with per-session settings (`--settings`, never saved; your own settings stay in force underneath). In headless mode an action that would need a permission prompt ends the run with no answer, so every refusal is an explicit deny rule (deny rules beat allow rules and apply in every mode). Read-only calls deny `write_file(*)` and `command(*)`; reads anywhere are allowed except `deny_paths`. agy rules have no globs and no `~`: home paths are expanded, and patterns such as `**/.env` are matched against the files present in `cwd` when the call starts (a file created later is not covered by the rule; in write calls the terminal sandbox still blocks `.env` and `~/.ssh` for shell commands). `mcp(*)` is denied, so the called agent cannot call back.
 
+- **Mistral (Vibe CLI)** has **no OS sandbox**. Its limits are enforced by the Vibe CLI itself, so they hold only as long as Vibe enforces them. That is why `mistral.enabled` is `false` by default and `setup` presents it as such. Brighella narrows it as far as Vibe allows:
+  - it starts Vibe with its own `VIBE_HOME` (state folder), so your MCP servers are not loaded and telemetry is off;
+  - `outside_workdir = "deny"` keeps the file tools inside `cwd`;
+  - `bash` is never allowed; read-only calls also disable `write_file` and `edit`, and the web tools are disabled unless `web_search=true`;
+  - the approval policy is `accept-edits`, under which anything that would need an approval is refused in programmatic mode.
+
+  Limits: the network is not blocked, and `deny_paths` inside `cwd` are not enforced by a sandbox (Vibe asks, and so refuses headless, before reading `.env` files). Brighella refuses a `cwd` inside a denied folder, for every agent. Your `~/.vibe/.env` (API key) is copied into Brighella's `VIBE_HOME`.
+
 ## What each agent can change
 
 - Read-only calls (the default): no file changes. Codex runs under its `:read-only`-based profile (`-s read-only` on older Codex). Claude only has Read, Grep and Glob.
 - `write=true`: Codex runs under its `:workspace`-based profile (`-s workspace-write` on older Codex), writes limited to `cwd`, network off. Claude gets Edit and Write with `acceptEdits`, which accepts edits inside `cwd` only. Claude gets no shell.
 - Gemini: read-only calls deny every write and command. `write=true` uses `accept-edits` (edits inside `cwd`), `allowNonWorkspaceAccess=false` (a write outside `cwd` needs a prompt, which ends the run before anything is written) and the terminal sandbox (`proceed-in-sandbox`: no network, workspace writes only); `unsandboxed(*)` is denied.
+- Mistral: read-only calls disable `write_file`, `edit` and `bash`. `write=true` allows file edits inside `cwd` (`outside_workdir = "deny"`), still without shell.
+- `patch=true` and `worktree=true`: the agent works in an isolated copy under the state folder, never in your folder, and gets no lock on it.
+  - In a git repo, the copy is a git worktree checked out at a commit of your folder's current state. Uncommitted and untracked files are included; ignored files such as `node_modules` or `.env` are not.
+  - Outside git (patch only), the copy is a plain copy of the folder, without `node_modules` and the like, and without the files whose names match `deny_paths` (`.env`, `*.pem`, `*.key`...).
+  - A patch copy is deleted after the call. A worktree is kept for you (its branch `brighella/<job>` stays) and removed after `retention_days`.
+  - Nothing is applied to your folder unless you apply the patch or take the commit yourself.
+- `review_by`: the reviewer is always called read-only.
+- `fallback`: a task moves to another agent only when the first one changed nothing.
 - Brighella never uses `--dangerously-bypass-approvals-and-sandbox`, `bypassPermissions` or `--dangerously-skip-permissions`.
+- `setup` asks the security questions (profile `careful`, `balanced` or `open`, then each setting if you want) and writes your answers to the settings file. Without a terminal it keeps your current settings and says so.
 - `setup` pre-approves Brighella's tools in Codex (`codex exec` has no human to approve them) and adds `mcp(brighella/*)` to Antigravity's allow rules. They run with the limits above.
 
 ## Windows
@@ -32,6 +51,7 @@ Brighella's own protections (deny rules, permission profiles, folder lock, check
 ## Other protections
 
 - Loop guard: an agent started by Brighella cannot call back through Brighella (`max_depth`, checked through an environment variable and the process tree).
+- `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). The page shows job titles (the first 120 characters of each prompt) and answers, which are stored in the state folder anyway.
 - The log holds metadata only (time, duration, exit code, options, token usage), never prompts or answers. Full answers are stored in the state folder for `get_job` and deleted after `retention_days`.
 - `setup` backs up `~/.claude/settings.json` and `~/.codex/config.toml` before editing them, and only touches its own entries.
 

@@ -1,7 +1,7 @@
 // User settings. Read again on every call, so a change applies without restarting anything.
 //
 // File: <config dir>/config.json
-//   { "global": { ... }, "codex": { ... }, "claude": { ... }, "gemini": { ... } }
+//   { "global": { ... }, "codex": { ... }, "claude": { ... }, "gemini": { ... }, "mistral": { ... } }
 // A section applies when that agent is the one being called: "codex" when Claude or Gemini
 // calls Codex, "claude" when Codex or Gemini calls Claude, "gemini" when Claude or Codex calls Gemini.
 //
@@ -12,7 +12,9 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "
 import { dirname } from "node:path";
 import { configFile } from "./paths.mjs";
 
-export const AGENTS = ["codex", "claude", "gemini"];
+export const AGENTS = ["codex", "claude", "gemini", "mistral"];
+export const LABELS = { codex: "Codex", claude: "Claude", gemini: "Gemini", mistral: "Mistral" };
+const emptyFile = () => Object.fromEntries([["global", {}], ...AGENTS.map((a) => [a, {}])]);
 export const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 
 export const DEFAULT_DENY = [
@@ -22,10 +24,14 @@ export const DEFAULT_DENY = [
 ];
 
 // scope "global": only in the "global" section. agents: the setting only matters for those agents.
+// byAgent: a different default for some agents.
 export const SCHEMA = {
+  enabled:            { type: "bool", default: true, byAgent: { mistral: false }, desc: "Offer this agent's tool (Mistral: off by default, its CLI has no OS sandbox)." },
   allow_write:        { type: "bool", default: true, desc: "Allow calls with write=true (agent may edit files in cwd)." },
   allow_web_search:   { type: "bool", default: true, desc: "Allow calls with web_search=true." },
   allow_background:   { type: "bool", default: true, desc: "Allow calls with background=true." },
+  allow_patch:        { type: "bool", default: true, desc: "Allow calls with patch=true (the agent edits a throwaway copy, you get a diff)." },
+  allow_worktree:     { type: "bool", default: true, desc: "Allow calls with worktree=true (the agent edits its own git worktree and branch)." },
   strict_read:        { type: "bool", default: false, agents: ["claude"], desc: "Claude may only read inside cwd. Not available for Codex (see SECURITY.md)." },
   deny_paths:         { type: "list", default: DEFAULT_DENY, desc: "Paths the agent may never read or edit (Codex: needs Codex 0.180+ permission profiles)." },
   subagents:          { type: "bool", default: false, agents: ["codex"], desc: "Let Codex start its own sub-agents (uses more quota)." },
@@ -33,6 +39,12 @@ export const SCHEMA = {
   max_effort:         { type: "enum", values: EFFORTS, default: "medium", desc: "Highest effort a call may ask for." },
   model:              { type: "string", nullable: true, default: null, desc: "Model to use (null: the CLI's default)." },
   max_calls_per_hour: { type: "int", nullable: true, min: 1, default: null, desc: "Cap on calls per hour, all conversations together (null: no cap)." },
+  max_calls_per_day:  { type: "int", nullable: true, min: 1, default: null, desc: "Cap on calls per 24 hours, all conversations together (null: no cap)." },
+  max_parallel:       { type: "int", min: 1, default: 3, scope: "global", desc: "Most agent calls an ask_panel or ask_swarm runs at the same time." },
+  swarm_worktree:     { type: "bool", default: true, scope: "global", desc: "ask_swarm: write tasks in a git repo get their own worktree, so they never wait for each other." },
+  review_by:          { type: "enum", values: AGENTS, nullable: true, default: null, desc: "Agent that reviews the diff after every write call (null: no review unless review_by is passed)." },
+  fallback:           { type: "list", default: [], desc: "Agents to try, in order, when this one fails for quota or rate limit and changed nothing." },
+  max_turns:          { type: "int", min: 1, default: 40, agents: ["mistral"], desc: "Most turns of a Mistral run (vibe --max-turns)." },
   max_budget_usd:     { type: "number", nullable: true, min: 0, default: null, agents: ["claude"], desc: "Spending cap per Claude call, in USD (API billing only)." },
   timeout_s:          { type: "int", min: 10, default: 600, desc: "Default time limit of a call, lock wait included." },
   max_timeout_s:      { type: "int", min: 10, default: 600, desc: "Highest timeout_s for a foreground call. Keep it under the client's MCP timeout." },
@@ -48,6 +60,7 @@ export const SCHEMA = {
   codex_bin:          { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the codex binary (null: found in PATH)." },
   claude_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the claude binary (null: found in PATH)." },
   gemini_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the agy binary, Google Antigravity CLI (null: found in PATH or ~/.local/bin)." },
+  mistral_bin:        { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the vibe binary, Mistral Vibe CLI (null: found in PATH or ~/.local/bin)." },
 };
 
 export class ConfigError extends Error {}
@@ -89,7 +102,8 @@ export function validate(key, v) {
     case "int": if (!Number.isInteger(v)) bad("an integer"); if (s.min !== undefined && v < s.min) bad(`a value >= ${s.min}`); break;
     case "number": if (typeof v !== "number" || !Number.isFinite(v)) bad("a number"); if (s.min !== undefined && v < s.min) bad(`a value >= ${s.min}`); break;
     case "enum": if (!s.values.includes(v)) bad(`one of ${s.values.join(", ")}`); break;
-    case "list": if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) bad("a list of strings"); break;
+    case "list": if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) bad("a list of strings");
+      if (key === "fallback" && !v.every((x) => AGENTS.includes(x))) bad(`a list of agents among ${AGENTS.join(", ")}`); break;
     case "string": if (typeof v !== "string" || !v) bad("a non-empty string"); break;
   }
   return v;
@@ -106,13 +120,13 @@ export function parseKey(full) {
 
 export function readFile() {
   const f = configFile();
-  if (!existsSync(f)) return { global: {}, codex: {}, claude: {}, gemini: {} };
+  if (!existsSync(f)) return emptyFile();
   let raw;
   try { raw = JSON.parse(readFileSync(f, "utf8")); } catch (e) {
     throw new ConfigError(`${f} is not valid JSON (${e.message}). Fix it or run \`brighella config reset --all\`.`);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError(`${f} must contain a JSON object`);
-  return { global: raw.global || {}, codex: raw.codex || {}, claude: raw.claude || {}, gemini: raw.gemini || {} };
+  return Object.fromEntries(Object.keys(emptyFile()).map((k) => [k, raw[k] || {}]));
 }
 
 function writeFile(data) {
@@ -128,10 +142,10 @@ function writeFile(data) {
 export function effective(agent, { strict = false } = {}) {
   let file;
   const problems = [];
-  try { file = readFile(); } catch (e) { if (strict) throw e; problems.push(e.message); file = { global: {}, codex: {}, claude: {}, gemini: {} }; }
+  try { file = readFile(); } catch (e) { if (strict) throw e; problems.push(e.message); file = emptyFile(); }
   const values = {}, sources = {};
   for (const [key, s] of Object.entries(SCHEMA)) {
-    values[key] = s.default; sources[key] = "default";
+    values[key] = s.byAgent && agent in s.byAgent ? s.byAgent[agent] : s.default; sources[key] = "default";
     const layers = [["file:global", file.global[key]], [`file:${agent}`, s.scope === "global" ? undefined : file[agent]?.[key]]];
     for (const [src, v] of layers) {
       if (v === undefined) continue;
@@ -169,6 +183,6 @@ export function resetSetting(full) {
   writeFile(file);
 }
 
-export function resetAll() { writeFile({ global: {}, codex: {}, claude: {}, gemini: {} }); }
+export function resetAll() { writeFile(emptyFile()); }
 
 export function ensureFile() { if (!existsSync(configFile())) resetAll(); }

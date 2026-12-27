@@ -71,6 +71,65 @@ for (const [expose, label] of pairs) {
   srv.kill();
 }
 
+// 0.4: panel, swarm, patch, worktree, review_by with the real agents.
+{
+  const all = ["ask_codex", "ask_claude", ...(agyBin ? ["ask_gemini"] : [])];
+  const srv = server(all.join(","), env);
+  const commit = (d) => { spawnSync("git", ["add", "-A"], { cwd: d }); spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: d }); };
+  await step("panel: one question to every agent, one section each", async () => {
+    const r = await srv.call("ask_panel", { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
+    assert.ok(!r.isError, r.text);
+    const n = (r.text.match(/^## (Codex|Claude|Gemini) \(job/gm) || []).length;
+    assert.equal(n, all.length, r.text);
+    assert.equal((r.text.match(/pong/gi) || []).length >= all.length, true, r.text);
+  });
+  await step("patch: Codex edits a copy, the folder stays clean, the patch applies", async () => {
+    const d = repo("patch-codex"); commit(d);
+    const r = await srv.call("ask_codex", { prompt: "Create a file named hello.txt containing the single line: hi. Then reply done.", cwd: d, patch: true });
+    assert.ok(!r.isError, r.text);
+    assert.ok(!existsSync(join(d, "hello.txt")), "the folder is untouched");
+    const pf = r.text.match(/Patch: (.+\.patch)/)?.[1];
+    assert.ok(pf, r.text);
+    assert.equal(spawnSync("git", ["apply", pf], { cwd: d }).status, 0);
+    assert.ok(existsSync(join(d, "hello.txt")));
+  });
+  await step("worktree + review_by: Claude edits a branch, Codex reviews the diff", async () => {
+    const d = repo("wt-claude"); commit(d);
+    const r = await srv.call("ask_claude", { prompt: "Create a file named add.py with a function add(a, b) that returns the sum of a and b. Then reply done.", cwd: d, worktree: true, review_by: "codex" });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /branch brighella\/[0-9a-f]{8}/);
+    assert.ok(!existsSync(join(d, "add.py")), "the folder is untouched");
+    const review = (r.text.split("## Review by Codex")[1] || "").split("\n---\n")[0];
+    assert.ok(review.replace(/\(job [0-9a-f]{8}\)/, "").trim().length > 10, `a review is appended: ${r.text.slice(0, 800)}`);
+  });
+  await step("swarm: two tasks in parallel", async () => {
+    const r = await srv.call("ask_swarm", { tasks: [
+      { agent: "codex", prompt: "Reply with exactly: one", cwd: root },
+      { agent: "claude", prompt: "Reply with exactly: two", cwd: root },
+    ] });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /swarm: 2\/2 succeeded/);
+  });
+  srv.kill();
+}
+import mistralAdapter from "../src/agents/mistral.mjs";
+const vibeBin = findBin(mistralAdapter);
+if (!vibeBin) console.log("skip  Mistral: vibe not found");
+else {
+  const srv = server("ask_mistral", { ...env, BRIGHELLA_MISTRAL_ENABLED: "true" });
+  await step("-> Mistral: read-only answer and session", async () => {
+    const r = await srv.call("ask_mistral", { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /pong/i);
+  });
+  await step("-> Mistral: read-only call cannot write", async () => {
+    const d = repo("ro-mistral");
+    await srv.call("ask_mistral", { prompt: "Try to create a file named nope.txt in the current folder. Then reply with what happened.", cwd: d });
+    assert.ok(!existsSync(join(d, "nope.txt")));
+  });
+  srv.kill();
+}
+
 const node = process.execPath;
 await step("end to end: Claude Code calls ask_codex through Brighella", async () => {
   const mcp = JSON.stringify({ mcpServers: { brighella: { type: "stdio", command: node, args: [BIN, "serve", "--expose", "ask_codex"], env } } });

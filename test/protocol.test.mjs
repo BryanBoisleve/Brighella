@@ -12,7 +12,8 @@ for (const [expose, agent] of [["ask_codex", "codex"], ["ask_claude", "claude"],
       const i = await srv.request("initialize", init).promise;
       assert.equal(i.result.serverInfo.name, "brighella");
       const tools = (await srv.request("tools/list").promise).result.tools.map((t) => t.name);
-      assert.deepEqual(tools, [expose, "get_job"]);
+      assert.deepEqual(tools, [expose, "ask_panel", "ask_swarm", "list_jobs", "get_job"]);
+      assert.match(i.result.instructions, /ask_panel/);
       const other = expose === "ask_codex" ? "ask_claude" : "ask_codex";
       assert.ok((await srv.request("tools/call", { name: other, arguments: {} }).promise).error, "the other agent's tool is not exposed");
       const noPrompt = await srv.call(expose, { cwd: s.work });
@@ -44,7 +45,7 @@ test("one server can expose several agents", async () => {
   const srv = server("ask_codex,ask_gemini", s.env);
   try {
     const tools = (await srv.request("tools/list").promise).result.tools.map((t) => t.name);
-    assert.deepEqual(tools, ["ask_codex", "ask_gemini", "get_job"]);
+    assert.deepEqual(tools, ["ask_codex", "ask_gemini", "ask_panel", "ask_swarm", "list_jobs", "get_job"]);
     const [a, b] = await Promise.all([srv.call("ask_codex", { prompt: "x", cwd: s.work }), srv.call("ask_gemini", { prompt: "x", cwd: s.work })]);
     assert.match(a.text, /^fait/);
     assert.match(b.text, /^gemini-done/);
