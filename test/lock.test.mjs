@@ -57,7 +57,8 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
       const first = await A.call(expose, { prompt: "x", cwd: s.work, write: true });
       const id = sid(first.text);
       const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.root, session_id: id }), B.call(expose, { prompt: "x", cwd: s.work, write: true })]);
-      assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50);
+      assert.ok(!r1.isError && !r2.isError, `${r1.text}\n${r2.text}`);
+      assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50, `${r1.ms} / ${r2.ms} (one call alone: ${base})`);
     });
     await t.test("no lock left", () => assert.deepEqual(locksLeft(), []));
   });
