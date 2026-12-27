@@ -2,7 +2,7 @@
 
 **Claude Code, Codex CLI et Google Antigravity (Gemini), chacun agent des autres, par MCP.** N'importe lequel peut être le maître et appeler les autres : Claude Code reçoit `ask_codex` et `ask_gemini`, Codex reçoit `ask_claude` et `ask_gemini`, Antigravity reçoit `ask_claude` et `ask_codex`. L'agent appelé travaille vraiment (il lit les fichiers, les modifie si on l'autorise, garde sa session), dans un bac à sable, avec les mêmes règles de sécurité dans tous les sens. Deux des trois CLI suffisent.
 
-[English version](README.md)
+[English version](README.md) · **Installation par un agent IA : donne-lui [docs/INSTALL.md](docs/INSTALL.md).**
 
 ```
 Claude Code ─ask_codex / ask_gemini─▶ Brighella ─▶ codex exec | agy --print
@@ -18,10 +18,10 @@ Pour demander un second avis, confier une tâche annexe à l'autre agent, ou lai
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
-- au moins deux des trois
+- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, puis relance `setup`.
+- macOS ou Linux. Windows : passer par WSL2 (Windows natif n'est pas encore pris en charge).
 
 Pourquoi Antigravity et pas Gemini CLI : Google remplace Gemini CLI par Antigravity (voir geminicli.com), et Gemini CLI n'accepte plus les comptes Google personnels gratuits ou Google One.
-- macOS ou Linux (Windows non testé)
 
 Brighella n'a aucune dépendance.
 

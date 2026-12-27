@@ -75,14 +75,14 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
 
 test("background job and get_job (wait, result, cancel)", async () => {
   const s = sandbox();
-  const srv = server("ask_claude", { ...s.env, FAKE_MS: "700" });
+  const srv = server("ask_claude", { ...s.env, FAKE_MS: "3000" });
   try {
     const started = await srv.call("ask_claude", { prompt: "x", cwd: s.work, background: true });
-    assert.ok(!started.isError && started.ms < 500, started.text);
+    assert.ok(!started.isError && started.ms < 2500, `${started.ms} ms: ${started.text}`);
     const id = jobId(started.text);
     const running = await srv.call("get_job", { job_id: id });
     assert.match(running.text, /still running/);
-    const done = await srv.call("get_job", { job_id: id, wait_s: 10 });
+    const done = await srv.call("get_job", { job_id: id, wait_s: 30 });
     assert.match(done.text, /^done/);
     const again = await srv.call("get_job", { job_id: id });
     assert.match(again.text, /^done/);

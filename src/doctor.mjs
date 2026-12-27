@@ -68,6 +68,19 @@ export async function doctor() {
   }
   const claudeBin = findBin(claude, g);
   if (claudeBin) {
+    const a = spawnSync(claudeBin, ["auth", "status"], { encoding: "utf8", timeout: 30_000 });
+    let signed = false;
+    try { signed = JSON.parse(a.stdout).loggedIn === true; } catch { signed = a.status === 0 && !/not logged in/i.test(a.stdout); }
+    (signed ? ok : warn)(`Claude Code: ${signed ? "signed in" : "not signed in (run `claude` and sign in, or `claude auth login`)"}`);
+  }
+  const codexBinA = findBin(codex, g);
+  if (codexBinA) {
+    const a = spawnSync(codexBinA, ["login", "status"], { encoding: "utf8", timeout: 30_000 });
+    const out = `${a.stdout || ""}${a.stderr || ""}`.trim();
+    const signed = a.status === 0 && !/not logged in/i.test(out);
+    (signed ? ok : warn)(`Codex: ${signed ? out.split("\n")[0] : "not signed in (run `codex login`)"}`);
+  }
+  if (claudeBin) {
     const r = spawnSync(claudeBin, ["mcp", "get", SERVER], { encoding: "utf8", timeout: 30_000 });
     (r.status === 0 ? ok : warn)(`Claude Code: MCP server "${SERVER}" ${r.status === 0 ? "registered" : "not registered (run `brighella setup`)"}`);
   }

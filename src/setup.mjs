@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, delimiter } from "node:path";
 import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which } from "./proc.mjs";
@@ -124,7 +124,7 @@ export function setup(opts = {}) {
   const { bins, claudeBin, codexBin, geminiBin, sides, maxS, toolsFor } = plan(opts);
   const dry = !!opts.dryRun;
   const record = existsSync(installFile()) ? JSON.parse(readFileSync(installFile(), "utf8")) : {};
-  for (const a of AGENT_LIST) if (!bins[a.id]) say(`! ${a.binName} not found: ${NAMES[a.id]} is skipped (install it, or set ${a.envBin}).`);
+  for (const a of AGENT_LIST) if (!bins[a.id]) say(`! ${a.binName} not found: ${NAMES[a.id]} is skipped. Install it and sign in, then run setup again (or set ${a.envBin}).`);
   if (Object.values(bins).filter(Boolean).length < 2) say("  At least two of the CLIs are needed: each one is the agent of the others.");
   say(`${dry ? "Dry run, nothing is changed. " : ""}Brighella ${VERSION}`);
   const copied = prepareInstall(dry);
@@ -178,7 +178,7 @@ export function setup(opts = {}) {
   }
 
   // Codex and Antigravity start MCP servers with a reduced environment: give the paths we need.
-  const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), "/usr/local/bin", "/usr/bin", "/bin"])].join(":");
+  const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), "/usr/local/bin", "/usr/bin", "/bin"])].join(delimiter);
 
   if (sides.includes("codex")) {
     const tools = toolsFor("codex");
