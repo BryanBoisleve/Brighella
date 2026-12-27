@@ -77,7 +77,9 @@ test("ask_all asks several agents in parallel, read-only, one section each", asy
     assert.ok(!r.isError, r.text);
     assert.match(r.text, /## Codex\n\nfait[\s\S]*## Claude\n\ndone[\s\S]*## Gemini\n\ngemini-done/);
     assert.equal((r.text.match(/\[session_id: /g) || []).length, 3);
-    assert.ok(r.ms < 2 * 2000, `in parallel (${r.ms} ms; one after the other would take over 6000)`);
+    // Measured on a second call: the first one also probes each CLI's options once.
+    const again = await srv.call("ask_all", { prompt: "x", cwd: s.work });
+    assert.ok(again.ms < 2 * 2000, `in parallel (${again.ms} ms; one after the other would take over 6000)`);
     const some = await srv.call("ask_all", { prompt: "x", cwd: s.work, agents: ["ask_gemini"] });
     assert.doesNotMatch(some.text, /## Codex/);
     const w = await srv.call("ask_all", { prompt: "x", cwd: s.work, write: true });
