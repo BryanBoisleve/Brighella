@@ -104,7 +104,8 @@ test("patch=true: the folder is untouched, a patch file applies the change", asy
     assert.match(readFileSync(patchFile, "utf8"), /\+written by fake codex/);
     const apply = git(s.work, "apply", patchFile);
     assert.equal(apply.status, 0, apply.stderr);
-    assert.equal(readFileSync(join(s.work, "new.txt"), "utf8"), "written by fake codex\n");
+    // git may write CRLF on Windows (core.autocrlf): compare the content, not the line endings.
+    assert.equal(readFileSync(join(s.work, "new.txt"), "utf8").replace(/\r\n/g, "\n"), "written by fake codex\n");
     assert.doesNotMatch(git(s.work, "worktree", "list").stdout, /worktrees/, "the throwaway worktree is removed");
   } finally { srv.kill(); }
 });
@@ -446,7 +447,7 @@ test("a patch keeps trailing spaces on its last line", async () => {
     const r = await srv.call("ask_codex", { prompt: "x", cwd: s.work, patch: true });
     const pf = r.text.match(/Patch: (.+\.patch)/)[1];
     assert.equal(git(s.work, "apply", pf).status, 0);
-    assert.equal(readFileSync(join(s.work, "sp.txt"), "utf8"), "line   \nlast   ");
+    assert.equal(readFileSync(join(s.work, "sp.txt"), "utf8").replace(/\r\n/g, "\n"), "line   \nlast   ");
   } finally { srv.kill(); }
 });
 
