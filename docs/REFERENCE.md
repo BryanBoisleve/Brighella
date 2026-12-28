@@ -113,7 +113,7 @@ Tool parameters (same in both directions):
 | `images` | Up to 5 images (png, jpg, gif, webp), as absolute paths. `deny_paths` applies. |
 | `short` | The answer comes back as a summary; `get_job` gives the whole of it. |
 | `preview` | Sends nothing: shows the agent, model, effort, rights and size, and warns when the prompt looks like it holds a key. |
-| `wait_on_quota` | With `background`: if the quota is used up, wait for it to come back and go on, `quota_wait_max_h` at most. The job stops waiting if its CLI is closed; replay it from `brighella watch`. |
+| `wait_on_quota` | With `background`: if the quota is used up, wait for it to come back and go on, `quota_wait_max_h` at most. Your `fallback` setting is then not used; agents named in the call with `fallback` still go first. The job stops waiting if its CLI is closed; replay it from `brighella watch`. |
 
 More tools, in every server:
 
@@ -164,14 +164,14 @@ brighella bench run fix-dates --agents codex,gemini --level deep
 brighella bench                           # tasks and results. Also: show, remove, results --json
 ```
 
-- `add` takes the request of an earlier job and the code it started from (its commit is kept until `remove`). **Keep as a test** on the watch page does the same, without a test command.
-- With `--test`, the command decides: exit code 0 passes. It runs on the starting code first: when it already passes there, or cannot run, the task is left out and no call is made. `--protect` puts files back as they were before the test, so that no agent passes by changing them. A test command needs `bench_commands=true` and your approval in the terminal: read [SECURITY.md](../SECURITY.md#the-bench-and-its-test-commands) first.
+- `add` takes the request of an earlier job and the code it started from (its commit is kept until `remove`). For a read-only job, whose code is not recorded, that is the folder as it is now: name another start with `--commit`. **Keep as a test** on the watch page does the same, without a test command.
+- With `--test`, the command decides: exit code 0 passes. It runs on the starting code first: when it already passes there, cannot run or hits its time limit, the task is left out and no call is made. `--protect` puts files back as they were before the test, so that no agent passes by changing them. A test command needs `bench_commands=true` and your approval in the terminal: read [SECURITY.md](../SECURITY.md#the-bench-and-its-test-commands) first.
 - Without `--test`, another agent checks each `--expect` point. A point it could not check is not a pass.
 - An agent that runs out of time or changes nothing fails the task. One that is out of quota is not counted.
 - One result counts per agent and task, the last one. Changing a task drops its old results. A run makes at most `bench_max_calls` calls (30), checks included.
 - No agent can start the bench: it is only in the terminal and on the watch page.
 
-`ask_auto` leaves out the agents that are off, that lead, that cannot do the task, or that are known to be out of quota. It then compares the others on the bench tasks of this `kind`, or on the whole bench, or on reviews and `expect` points of the last 90 days. It uses the first of these where an agent has at least 3 results, compares agents on the tasks they have in common, and prefers the faster one when they are equal. Without enough results it keeps the usual order and says so. The next agents take over on a quota error. No model is called to choose, and `preview` shows the choice. A handful of results is a hint, not a proof: the counts are always given.
+`ask_auto` leaves out the agents that are off, that lead, that cannot do the task, or that are known to be out of quota. It then compares the others on the bench tasks of this `kind`, or on the whole bench, or on reviews and `expect` points of the last 90 days. It uses the first of these where two agents have at least 3 results each (for the bench: on the same tasks), and prefers the faster one when they are equal. An agent with fewer results ranks in the middle: after a good one, before one that mostly fails. Without enough results it keeps the usual order and says so. The next agents take over on a quota error. No model is called to choose, and `preview` shows the choice. A handful of results is a hint, not a proof: the counts are always given.
 
 ### Relays that wait
 
@@ -181,7 +181,7 @@ With `approve_plan=true`, or `pause: true` on a step (which stops *before* the n
 - `brighella resume <job_id> "keep it small"`, with `--plan file` to replace the last step by your version;
 - the watch page, where the plan can be edited.
 
-A relay that was cut (terminal closed, computer switched off, quota used up, failed step) goes on the same way, from its last finished step. What the interrupted step had written is taken out of the worktree and kept under `refs/brighella/<job>-interrupted`. It cannot go on when its worktree is gone or was changed since, or while it is still running.
+A relay that was cut (terminal closed, computer switched off, quota used up, failed step) goes on the same way, from its last finished step. What a step had written when it was cut is taken out of the worktree and kept under `refs/brighella/<job>-interrupted`. It cannot go on when its worktree is gone or was changed since, or while it is still running. With `keep_prompts=false`, only a relay that waits for you or that was cut can go on, not one whose step failed.
 
 ### Project memory
 

@@ -101,6 +101,7 @@ test("relay: refused when its worktree changed or is gone; nothing kept with kee
   const p = lab({ BRIGHELLA_KEEP_PROMPTS: "false" });
   const r = await p.ask({ steps: STEPS }, { CLAUDE_DO: "fail" });
   assert.ok(!/resume=/.test(r.text));
+  assert.ok(!readdirSync(join(p.env.BRIGHELLA_STATE_DIR, "jobs")).some((f) => f.endsWith(".relay.json")));
   const w = jobId((await p.ask({ steps: STEPS, approve_plan: true })).text);
   assert.ok(existsSync(p.state(w)), "needed while the user is asked");
   assert.match(cli(p.env, "resume", w, "go").stdout, /relay: 3\/3 steps/);
@@ -117,4 +118,68 @@ test("relay: agent=auto in a step, and resume from the command line with an edit
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /edited by the user\)\nMY OWN PLAN/);
   assert.match(s.calls()[1].prompt, /edited_by="the user">\nMY OWN PLAN/);
+});
+
+// What a crash leaves, made by hand: the state as it was written, the job still "running" in a dead process.
+const cut = (s, id, change = {}) => {
+  const f = join(s.env.BRIGHELLA_STATE_DIR, "jobs", `${id}.json`);
+  writeFileSync(f, JSON.stringify({ ...s.meta(id), status: "running", pid: 999999 }));
+  writeFileSync(s.state(id), JSON.stringify({ ...JSON.parse(readFileSync(s.state(id), "utf8")), ...change }));
+};
+
+test("relay: cut between the state and the commit, or while the result is put together", async () => {
+  const s = lab();
+  const steps = [STEPS[0], { ...STEPS[1], pause: true }, STEPS[2]]; // stops with the code written
+  // The state names the commit of step 2, the branch has not moved yet, the files are there.
+  let id = jobId((await s.ask({ steps })).text);
+  let st = JSON.parse(readFileSync(s.state(id), "utf8"));
+  assert.notEqual(st.prev, st.head);
+  git(s.wt(id), "reset", "-q", "--soft", st.prev);
+  cut(s, id);
+  let r = await s.ask({ resume: id });
+  assert.match(r.text, /added \(1\): b\.txt[\s\S]*3\/3 steps/);
+  assert.equal(s.calls().filter((c) => c.prompt.includes("Code it")).length, 1, "the code is not written twice");
+
+  // The end: the steps already made into one commit on the base, or only taken apart.
+  for (const commit of [true, false]) {
+    id = jobId((await s.ask({ steps })).text);
+    st = JSON.parse(readFileSync(s.state(id), "utf8"));
+    git(s.wt(id), "reset", "-q", "--soft", st.iso.base);
+    const final = git(s.wt(id), "write-tree");
+    if (commit) git(s.wt(id), "commit", "-qm", "all");
+    cut(s, id, { final });
+    r = await s.ask({ resume: id });
+    assert.match(r.text, /added \(1\): b\.txt[\s\S]*3\/3 steps/, r.text);
+    assert.equal(readFileSync(join(s.wt(id), "b.txt"), "utf8"), "done\n");
+  }
+});
+
+test("relay: after a failure, the user's edits, branch and earlier leftovers are kept", async () => {
+  const s = lab();
+  const id = (await s.ask({ steps: STEPS }, { CLAUDE_DO: "fail" })).text.match(/resume="([0-9a-f]{8})"/)[1];
+  writeFileSync(join(s.wt(id), "mine.txt"), "mine");
+  for (const preview of [true, false]) assert.match((await s.ask({ resume: id, preview })).text, /has changed since it stopped/);
+  assert.equal(readFileSync(join(s.wt(id), "mine.txt"), "utf8"), "mine");
+  rmSync(join(s.wt(id), "mine.txt"));
+  git(s.wt(id), "switch", "-qc", "my-work");
+  assert.match((await s.ask({ resume: id })).text, /is on branch my-work/);
+  git(s.wt(id), "switch", "-q", `brighella/${id}`);
+  // Interrupted twice: the first leftover stays reachable from the second.
+  assert.ok((await s.ask({ resume: id }, { CLAUDE_DO: "fail" })).isError);
+  const first = git(s.work, "rev-parse", `refs/brighella/${id}-interrupted`);
+  assert.ok(!(await s.ask({ resume: id })).isError);
+  git(s.work, "merge-base", "--is-ancestor", first, `refs/brighella/${id}-interrupted`);
+});
+
+test("relay: an agent that outlived its server is seen without any lock; background off is said first", async () => {
+  const s = lab();
+  const id = (await s.ask({ steps: STEPS }, { CLAUDE_DO: "fail" })).text.match(/resume="([0-9a-f]{8})"/)[1];
+  const child = s.meta(id).children.at(-1), f = join(s.env.BRIGHELLA_STATE_DIR, "jobs", `${child}.json`), was = readFileSync(f, "utf8");
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(was), status: "running", agentPid: process.pid, started: Date.now() }));
+  assert.match((await s.ask({ resume: id })).text, /is still working in its worktree/);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(was), status: "running", agentPid: process.pid, started: Date.now() - 2 * 86_400_000 }));
+  s.env.BRIGHELLA_ALLOW_BACKGROUND = "false";
+  assert.match((await s.ask({ resume: id, background: true })).text, /allow_background is off/);
+  assert.equal(s.meta(id).status, "failed", "not reopened");
+  assert.match(cli(s.env, "resume", id).stdout, /relay: 3\/3 steps/);
 });

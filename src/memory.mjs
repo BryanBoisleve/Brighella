@@ -99,11 +99,12 @@ export function suggest(cwd, { line, agent, job }) {
   });
 }
 export function decide(cwd, id, accept) {
-  const one = waitingFor(cwd).find((x) => x.id === id);
-  if (!one) throw new UserError(`No suggestion ${id} is waiting.`);
-  if (accept) addMemory(cwd, one.text); // first: a memory that is full keeps the suggestion waiting
-  changeWaiting(cwd, (l) => { l.splice(l.findIndex((x) => x.id === id), 1); });
-  return one.text;
+  return changeWaiting(cwd, (l) => {
+    const i = l.findIndex((x) => x.id === id);
+    if (i < 0) throw new UserError(`No suggestion ${id} is waiting.`);
+    if (accept) addMemory(cwd, l[i].text); // first: a memory that is full keeps the suggestion waiting
+    return l.splice(i, 1)[0].text;
+  });
 }
 
 // ---------- the command ----------

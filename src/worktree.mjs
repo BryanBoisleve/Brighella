@@ -190,6 +190,7 @@ export function pruneWorktrees(retentionDays) {
       const m = JSON.parse(readFileSync(join(worktreesDir(), f), "utf8"));
       // A patch copy whose call was interrupted is of no use after a day.
       if (!m.keep) { if (m.created < Date.now() - 86_400_000) discard(m); continue; }
+      if (existsSync(join(jobsDir(), `${m.job}.relay.json`))) continue; // a relay that can still go on; its state expires by itself
       if (Math.max(m.created, lastUse(m.wt)) >= min) continue;
       if (existsSync(m.wt) && git(m.wt, ["status", "--porcelain"])) continue; // uncommitted work: never deleted
       discard(m);

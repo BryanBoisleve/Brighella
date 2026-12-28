@@ -65,6 +65,7 @@ test("memory: a suggestion is not used before the user accepts it", async () => 
   const id = s.mem().stdout.match(/^ {2}([0-9a-f]{8}) {2}Ports/m)[1];
   assert.equal(s.mem().stdout.match(/Ports start/g).length, 1, "the same one is not kept twice");
   assert.match(s.mem("accept", id).stdout, /1 {2}- Ports start at 4000/);
+  assert.match(s.mem("accept", id).stderr, /No suggestion/);
   await s.ask("ask_codex", {});
   assert.match(s.prompts().at(-1), /Ports start at 4000/);
   await s.ask("ask_codex", {}, { ...on, ANSWER: `ok\nMEMORY: the key is ${KEY}` });

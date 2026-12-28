@@ -52,7 +52,7 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
     // The others, best first, take over on a quota error.
     const { order, why } = choose(live, a);
     const { kind, ...rest } = a;
-    const args = { fallback: order.slice(1).map((x) => x.id), ...rest };
+    const args = { ...(a.wait_on_quota ? {} : { fallback: order.slice(1).map((x) => x.id) }), ...rest };
     if (a.preview) return { text: `${why}\n\n${previewText([{ label: order[0].label, adapter: order[0], args }])}` };
     const p = Object.assign(prepare(order[0], args), { chosen: why });
     return keep(start(p, { onProgress: p.background ? undefined : onProgress }), p.background, order[0].label, "", `. ${why}`);

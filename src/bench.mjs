@@ -6,7 +6,7 @@
 // agent. The command runs on this machine outside any agent's sandbox: only with
 // bench_commands=true, only the exact command the user approved, never one an agent proposed.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { configDir, stateDir, privateState } from "./paths.mjs";
 import { git, gitTree, GIT_IDENTITY } from "./checkpoint.mjs";
@@ -14,11 +14,11 @@ import { isolate, discard, diffOf, gitRoot } from "./worktree.mjs";
 import { readRequest } from "./events.mjs";
 import { readJob } from "./apply.mjs";
 import { parseExpect } from "./expect.mjs";
-import { prepare, start, checkResult, bareAnswer, outFileOf, newJobId, PLAIN, UserError } from "./run.mjs";
+import { prepare, start, checkResult, outFileOf, newJobId, PLAIN, UserError } from "./run.mjs";
 import { openGroup, closeGroup } from "./group.mjs";
 import { effective, AGENTS, LABELS } from "./config.mjs";
 import { BY_TOOL } from "./agents/index.mjs";
-import { depth, runProcess } from "./proc.mjs";
+import { depth, runProcess, which } from "./proc.mjs";
 import { tokens } from "./stats.mjs";
 
 export const KINDS = ["fix", "feature", "review", "test", "docs", "question"];
@@ -30,8 +30,8 @@ const refOf = (name) => `refs/brighella-bench/${name}`;
 const sha = (x) => createHash("sha256").update(JSON.stringify(x)).digest("hex").slice(0, 16);
 
 // Results of a task that was changed since do not count any more.
-export const taskHash = (t) => sha([t.cwd, t.commit, t.mode, t.prompt, t.role || null, t.expect || null, t.test || null, t.protect || []]);
-const commandHash = (t) => sha([t.cwd, t.test, t.test_timeout_s || null]);
+export const taskHash = (t) => sha([t.cwd, t.commit, t.mode, t.prompt, t.role || null, t.expect || null, t.test || null, t.protect || [], t.test_timeout_s || null, t.id || null]);
+const commandHash = (t) => sha([t.cwd, t.test, t.test_timeout_s || null, t.id || null]);
 
 function checkTask(t, where) {
   const bad = (why) => { throw new UserError(`${where}: ${why}`); };
@@ -100,10 +100,10 @@ export function addTask({ job, name, kind, expect, test, protect, prompt, cwd, c
   } else {
     const { tree, head } = gitTree(root);
     commit = git(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `brighella bench ${name}`], GIT_IDENTITY);
-    notes.push("It starts from the folder as it is now, uncommitted changes included.");
+    notes.push(`${job ? "What a read-only job read is not recorded: this task" : "It"} starts from the folder as it is now, uncommitted changes included.${job ? " Another start: --commit." : ""}`);
   }
   const task = checkTask(JSON.parse(JSON.stringify({
-    cwd, commit, mode, kind: kind || guessKind(role, mode), prompt, role,
+    id: randomUUID(), cwd, commit, mode, kind: kind || guessKind(role, mode), prompt, role,
     expect: expect?.length ? parseExpect(expect) : undefined, test: test || undefined, protect: protect?.length ? protect : undefined,
   })), name);
   if (test && !protect?.length) notes.push("No protected file: an agent could change the tests to pass them. Name them with --protect (test folder, package.json...).");
@@ -118,6 +118,7 @@ export function removeTask(name) {
   let cwd = null;
   try { cwd = JSON.parse(readFileSync(taskFile(name), "utf8")).cwd; } catch { /* broken file: only removed */ }
   rmSync(taskFile(name));
+  if (approvals()[name]) changeApprovals((l) => { delete l[name]; });
   try { git(cwd, ["update-ref", "-d", refOf(name)]); } catch { /* the repository is gone */ }
 }
 
@@ -125,11 +126,14 @@ export function removeTask(name) {
 
 const approvals = () => { try { return JSON.parse(readFileSync(stateFile("approved.json"), "utf8")); } catch { return {}; } };
 export const isApproved = (t) => approvals()[t.name] === commandHash(t);
-export function approve(t) {
+export const approve = (t) => changeApprovals((l) => { l[t.name] = commandHash(t); });
+function changeApprovals(change) {
   privateState();
   mkdirSync(dirname(stateFile("x")), { recursive: true });
   const f = stateFile("approved.json"), tmp = `${f}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ ...approvals(), [t.name]: commandHash(t) }), { mode: 0o600 });
+  const l = approvals();
+  change(l);
+  writeFileSync(tmp, JSON.stringify(l), { mode: 0o600 });
   renameSync(tmp, f);
 }
 
@@ -145,6 +149,13 @@ export function blocked(t) {
 // Variables that look like keys do not reach a test command.
 const SECRET_VAR = /key|token|secret|passw|credential|auth|cookie|session/i;
 export const testEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_VAR.test(k) && k !== "CLAUDECODE"));
+
+// cmd.exe answers 1 for a command it does not know, as a test that fails does.
+const CMD_WORDS = new Set("assoc break call cd chdir cls color copy date del dir echo endlocal erase exit for ftype goto if md mkdir mklink move path pause popd prompt pushd rd rem ren rename rmdir set setlocal shift start time title type ver verify vol".split(" "));
+export function unknownOnWindows(command, cwd, platform = process.platform) {
+  const word = command.trim().match(/^[\w.-]+(?=\s|$)/)?.[0];
+  return platform === "win32" && !!word && !CMD_WORDS.has(word.toLowerCase()) && !which(word) && !which(join(cwd, word));
+}
 
 async function runTest(t, iso, { onProc } = {}) {
   // The protected files as they were, whatever the agent did to them. Staged first, so that the
@@ -163,7 +174,7 @@ async function runTest(t, iso, { onProc } = {}) {
   onProc?.(proc);
   const r = await proc.done;
   const tail = [...out, ...r.stderr.trim().split("\n").slice(-20)].filter(Boolean).slice(-20).join("\n");
-  return { pass: r.code === 0 && !r.timedOut && !r.cancelled, missing: [126, 127, 9009].includes(r.code), timedOut: r.timedOut, cancelled: r.cancelled, tail };
+  return { pass: r.code === 0 && !r.timedOut && !r.cancelled, broken: r.code === -1, missing: [-1, 126, 127, 9009].includes(r.code) || (r.code !== 0 && unknownOnWindows(t.test, iso.agentCwd)), timedOut: r.timedOut, cancelled: r.cancelled, tail };
 }
 
 // ---------- running ----------
@@ -177,17 +188,17 @@ function checkerFor(author, wanted) {
 export function planBench(adapters, { names, agents, level } = {}) {
   const all = names?.length ? { tasks: names.map(readTask), problems: [] } : listTasks();
   if (!all.tasks.length) throw new UserError(`No bench task yet${all.problems.length ? `:\n${all.problems.join("\n")}` : ". Keep one of your jobs: `brighella bench add <job>`, or the button of the watch page."}`);
-  const who = agents?.length ? agents.map((id) => adapters.find((x) => x.id === id) || (() => { throw new UserError(`agent "${id}" is not available here (available: ${adapters.map((x) => x.id).join(", ") || "none"})`); })()) : adapters;
+  const who = agents?.length ? [...new Set(agents)].map((id) => adapters.find((x) => x.id === id) || (() => { throw new UserError(`agent "${id}" is not available here (available: ${adapters.map((x) => x.id).join(", ") || "none"})`); })()) : adapters;
   if (!who.length) throw new UserError("no agent is available");
   const tasks = [], skipped = all.problems.map((why) => ({ name: "?", why }));
   for (const t of all.tasks) { const why = blocked(t); if (why) skipped.push({ name: t.name, why }); else tasks.push(t); }
   const calls = tasks.length * who.length, checks = tasks.filter((t) => !t.test).length * who.length;
   const cap = effective(null).values.bench_max_calls;
-  return { tasks, skipped, agents: [...new Set(who)], level: level || "standard", calls, checks, cap, over: calls + checks > cap };
+  return { tasks, skipped, agents: who, level: level || "standard", calls, checks, cap, over: calls + checks > cap };
 }
 
 export function runBench(adapters, opts = {}, { onProgress } = {}) {
-  const plan = planBench(adapters, opts);
+  const plan = opts.plan || planBench(adapters, opts); // the plan the user said yes to, when there is one
   if (depth() > 0) throw new UserError("Refused: an agent cannot start a bench.");
   if (!plan.tasks.length) throw new UserError(`Nothing to run:\n${plan.skipped.map((s) => `- ${s.name}: ${s.why}`).join("\n")}`);
   if (plan.over) throw new UserError(`This run needs up to ${plan.calls + plan.checks} calls, above bench_max_calls (${plan.cap}). Name fewer tasks or agents, or raise the setting.`);
@@ -218,6 +229,7 @@ export function runBench(adapters, opts = {}, { onProgress } = {}) {
       const r = await test(t, iso);
       if (r.cancelled) return false;
       if (r.missing) { notes.push(`${t.name}: not run, its test command does not start:\n${r.tail}`); return false; }
+      if (r.timedOut) { notes.push(`${t.name}: not run, its test hits its time limit on the starting code already. Set "test_timeout_s" in its file.`); return false; }
       if (r.pass) { notes.push(`${t.name}: not run, its test already passes on the starting code, so it proves nothing.`); return false; }
       return true;
     } catch (e) { notes.push(`${t.name}: not run, ${e.message}`); return false; }
@@ -231,22 +243,24 @@ export function runBench(adapters, opts = {}, { onProgress } = {}) {
       iso = copyOf(t, effective(ad.id).values.deny_paths);
       const args = { ...PLAIN, prompt: t.prompt, role: t.role, cwd: iso.agentCwd, level: plan.level, write: t.mode === "patch", background: true };
       const p = prepare(ad, args, { inWorktree: true });
+      p.cfg = { ...p.cfg, checkpoint: false }; // a throwaway copy: nothing to undo, no reference left in the repository
       job = start(p, { group: group.id, onProgress: (m) => onProgress?.(`${t.name}, ${ad.label}: ${m}`) });
       group.add(job);
       const t0 = Date.now();
-      try { await job.done; } finally { group.remove(job); res.ms = Date.now() - t0; }
+      try { await job.done; } finally { res.ms = Date.now() - t0; }
       Object.assign(res, { job: job.id, model: job.model, effort: job.effort, tokens: job.tokens });
       const diff = t.mode === "patch" ? diffOf(iso) : null;
       if (t.mode === "patch" && !diff) return Object.assign(res, { pass: false, by: "no change", why: "it changed no file" });
       if (t.test) {
         const r = await test(t, iso);
         if (r.cancelled) return Object.assign(res, { why: "cancelled" });
+        if (r.broken) return Object.assign(res, { why: `the test could not start: ${r.tail}`.slice(0, 300) });
         return Object.assign(res, { pass: r.pass, by: "test", why: r.pass ? "" : r.timedOut ? "the test hit its time limit" : r.tail.split("\n").slice(-3).join(" / ").slice(0, 300) });
       }
       const checker = checkerFor(ad.id, checkers);
       if (!checker) return Object.assign(res, { why: "no other agent to check it" });
       const { checks } = await checkResult({ ...p, expect: parseExpect(t.expect), reviewBy: checker }, job, {
-        answer: bareAnswer(readFileSync(outFileOf(job.id), "utf8")), diff, ch: null, cwd: iso.agentCwd, leftMs: 600_000,
+        answer: readFileSync(outFileOf(job.id), "utf8"), diff, ch: null, cwd: iso.agentCwd, leftMs: 600_000,
       });
       const met = checks.filter((c) => c.verdict === "PASS").length, unknown = checks.some((c) => c.verdict === "NOT CHECKED");
       const failed = checks.filter((c) => c.verdict === "FAIL");
@@ -256,7 +270,7 @@ export function runBench(adapters, opts = {}, { onProgress } = {}) {
       Object.assign(res, { job: job?.id, model: job?.model, effort: job?.effort });
       // Too slow is a failure of the agent. A quota, a sign-in or a refused call says nothing about its work.
       return Object.assign(res, { pass: e.timedOut ? false : null, by: e.timedOut ? "time limit" : null, why: String(e.message).split("\n")[0].slice(0, 300) });
-    } finally { if (iso) discard(iso); }
+    } finally { if (job) group.remove(job); if (iso) discard(iso); } // only now: cancelling also stops its checker
   };
 
   return closeGroup(group, (async () => {
@@ -271,6 +285,7 @@ export function runBench(adapters, opts = {}, { onProgress } = {}) {
         for (const t of ready) {
           if (group.cancelRequested) return;
           const r = await one(t, ad);
+          if (group.cancelRequested) Object.assign(r, { pass: null, by: null, why: "cancelled" });
           results.push(r);
           if (r.pass !== null) saveResult({ ...run, ...r });
           group.note(`${results.length}/${total}: ${ad.label} on ${t.name}, ${r.pass === null ? "not counted" : r.pass ? "passed" : "failed"}`);

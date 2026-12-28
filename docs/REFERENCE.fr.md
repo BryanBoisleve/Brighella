@@ -97,7 +97,7 @@ Autres paramètres :
 - `images` : jusqu'à 5 images (png, jpg, gif, webp), en chemins absolus.
 - `short` : la réponse revient en résumé, et `get_job` donne le tout.
 - `preview` : n'envoie rien, montre l'agent, le modèle, l'effort, les droits et la taille, et avertit si la demande semble contenir une clé.
-- `wait_on_quota` : avec `background`, si le quota est épuisé, le job attend son retour puis repart, `quota_wait_max_h` au plus. Il s'arrête si sa CLI est fermée ; tu peux alors le rejouer depuis `brighella watch`.
+- `wait_on_quota` : avec `background`, si le quota est épuisé, le job attend son retour puis repart, `quota_wait_max_h` au plus. Ton réglage `fallback` ne sert alors pas ; les agents nommés dans l'appel avec `fallback` passent toujours d'abord. Il s'arrête si sa CLI est fermée ; tu peux alors le rejouer depuis `brighella watch`.
 
 Outils en plus, dans chaque serveur :
 
@@ -147,14 +147,14 @@ brighella bench run fix-dates --agents codex,gemini --level deep
 brighella bench                           # tâches et résultats. Aussi : show, remove, results --json
 ```
 
-- `add` reprend la demande d'un ancien job et le code dont il est parti (ce commit est gardé jusqu'à `remove`). Le bouton **Keep as a test** de la page fait pareil, sans commande de test.
-- Avec `--test`, c'est la commande qui décide : code de sortie 0, c'est réussi. Elle tourne d'abord sur le code de départ : si elle y passe déjà, ou ne peut pas tourner, la tâche est laissée de côté sans aucun appel. `--protect` remet des fichiers comme avant juste avant le test, pour qu'aucun agent ne réussisse en les modifiant. Il faut `bench_commands=true` et ton accord dans le terminal : lis d'abord [SECURITY.md](../SECURITY.md#the-bench-and-its-test-commands).
+- `add` reprend la demande d'un ancien job et le code dont il est parti (ce commit est gardé jusqu'à `remove`). Pour un job en lecture seule, dont le code n'est pas enregistré, c'est le dossier tel qu'il est maintenant : `--commit` donne un autre départ. Le bouton **Keep as a test** de la page fait pareil, sans commande de test.
+- Avec `--test`, c'est la commande qui décide : code de sortie 0, c'est réussi. Elle tourne d'abord sur le code de départ : si elle y passe déjà, ne peut pas tourner ou dépasse son temps, la tâche est laissée de côté sans aucun appel. `--protect` remet des fichiers comme avant juste avant le test, pour qu'aucun agent ne réussisse en les modifiant. Il faut `bench_commands=true` et ton accord dans le terminal : lis d'abord [SECURITY.md](../SECURITY.md#the-bench-and-its-test-commands).
 - Sans `--test`, un autre agent vérifie chaque point `--expect`. Un point non vérifié n'est pas réussi.
 - Un agent qui dépasse le temps ou ne change rien échoue. Un agent sans quota n'est pas compté.
 - Un seul résultat compte par agent et par tâche, le dernier. Modifier une tâche écarte ses anciens résultats. Un lancement fait au plus `bench_max_calls` appels (30), vérifications comprises.
 - Aucun agent ne peut lancer le banc : il n'existe que dans le terminal et sur la page.
 
-`ask_auto` écarte les agents éteints, celui qui dirige, ceux qui ne peuvent pas faire la tâche et ceux dont le quota est connu comme épuisé. Il compare ensuite les autres sur les tâches du banc de ce `kind`, sinon sur tout le banc, sinon sur les relectures et les points d'`expect` des 90 derniers jours. Il prend le premier de ces niveaux où un agent a au moins 3 résultats, compare sur les tâches communes et préfère le plus rapide à égalité. Sans assez de résultats, il garde l'ordre habituel et le dit. Les suivants prennent le relais en cas de quota épuisé. Aucun modèle n'est appelé pour choisir, et `preview` montre le choix. Quelques résultats donnent un indice, pas une preuve : les nombres sont toujours affichés.
+`ask_auto` écarte les agents éteints, celui qui dirige, ceux qui ne peuvent pas faire la tâche et ceux dont le quota est connu comme épuisé. Il compare ensuite les autres sur les tâches du banc de ce `kind`, sinon sur tout le banc, sinon sur les relectures et les points d'`expect` des 90 derniers jours. Il prend le premier de ces niveaux où deux agents ont au moins 3 résultats chacun (pour le banc : sur les mêmes tâches) et préfère le plus rapide à égalité. Un agent qui en a moins se place au milieu : après un bon, avant un qui échoue souvent. Sans assez de résultats, il garde l'ordre habituel et le dit. Les suivants prennent le relais en cas de quota épuisé. Aucun modèle n'est appelé pour choisir, et `preview` montre le choix. Quelques résultats donnent un indice, pas une preuve : les nombres sont toujours affichés.
 
 ### Relais qui attendent
 
@@ -164,7 +164,7 @@ Avec `approve_plan=true`, ou `pause: true` sur une étape (arrêt *avant* la sui
 - `brighella resume <job_id> "reste simple"`, avec `--plan fichier` pour remplacer la dernière étape par ta version ;
 - sur la page, où le plan peut être modifié.
 
-Un relais coupé (terminal fermé, ordinateur éteint, quota épuisé, étape en échec) reprend de la même façon, à la dernière étape finie. Ce que l'étape coupée avait écrit est retiré du worktree et gardé sous `refs/brighella/<job>-interrupted`. La reprise est refusée si le worktree a disparu ou a changé depuis, ou si le relais tourne encore.
+Un relais coupé (terminal fermé, ordinateur éteint, quota épuisé, étape en échec) reprend de la même façon, à la dernière étape finie. Ce que l'étape coupée avait écrit est retiré du worktree et gardé sous `refs/brighella/<job>-interrupted`. La reprise est refusée si le worktree a disparu ou a changé depuis, ou si le relais tourne encore. Avec `keep_prompts=false`, seul un relais qui t'attend ou qui a été coupé peut continuer, pas celui dont une étape a échoué.
 
 ### Mémoire de projet
 

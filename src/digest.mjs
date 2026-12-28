@@ -2,7 +2,6 @@
 // called. Every remark says how many calls it rests on, and none is made on fewer than 5.
 import { computeStats } from "./stats.mjs";
 import { listJobs } from "./run.mjs";
-import { LABELS } from "./config.mjs";
 import { UserError } from "./errors.mjs";
 
 const ENOUGH = 5;
@@ -36,7 +35,7 @@ export function formatDigest(d) {
   if (!d.calls) return `No calls in the last ${d.days} days.${d.waiting.length ? `\nWaiting for you: ${d.waiting.map((w) => w.id).join(", ")}` : ""}`;
   const why = (a) => [a.timeout && `${a.timeout} out of time`, a.quota && `${a.quota} quota`, a.failed && `${a.failed} failed otherwise`].filter(Boolean).join(", ");
   return [`Last ${d.days} days: ${d.calls} calls, ${d.ok} ended well (${d.callsBefore} calls in the ${d.days} days before).`, "",
-    ...d.agents.map((a) => `${LABELS[a.agent].padEnd(8)} ${a.ok} of ${a.done} ended well${why(a) ? ` (${why(a)})` : ""}${a.keep + a.fix ? `; reviews: ${a.keep} KEEP, ${a.fix} to fix` : ""}${a.checked ? `; all criteria met in ${a.allMet} of ${a.checked}` : ""}`), "",
+    ...d.agents.map((a) => `${a.label.padEnd(8)} ${a.ok} of ${a.done} ended well${why(a) ? ` (${why(a)})` : ""}${a.keep + a.fix ? `; reviews: ${a.keep} KEEP, ${a.fix} to fix` : ""}${a.checked ? `; all criteria met in ${a.allMet} of ${a.checked}` : ""}`), "",
     ...(d.tips.length ? ["Worth a look:", ...d.tips.map((t) => `- ${t}`)] : [d.agents.some((a) => a.done >= ENOUGH) ? "Nothing stands out." : `Too few calls to conclude anything (${ENOUGH} for one agent at least).`]),
     ...(d.waiting.length ? ["", "Waiting for you:", ...d.waiting.map((w) => `- relay ${w.id}: ${w.title} (brighella resume ${w.id})`)] : [])].join("\n");
 }

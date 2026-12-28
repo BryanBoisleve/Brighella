@@ -16,7 +16,7 @@ function events(days, end = Date.now()) {
       let e;
       try { e = JSON.parse(line); } catch { continue; }
       const t = Date.parse(e.ts);
-      if (t >= min && t <= end) out.push(e);
+      if (t > min && t <= end) out.push(e);
     }
   }
   return out;

@@ -28,6 +28,8 @@ const step = async (name, f) => {
   catch (e) { console.log(`FAIL  ${name}: ${e.message}`); process.exitCode = 1; }
 };
 const run = (args, input = "") => { const r = spawnSync(process.execPath, [BIN, ...args], { cwd, env, encoding: "utf8", input, timeout: 1_800_000 }); assert.equal(r.status, 0, r.stdout + r.stderr); return show(r.stdout); };
+// In real use this yes is given in a terminal.
+const approve = () => assert.equal(spawnSync(process.execPath, ["--input-type=module", "-e", `const b = await import(${JSON.stringify(new URL("../src/bench.mjs", import.meta.url).href)}); for (const t of b.listTasks().tasks) if (t.test) b.approve(t);`], { env }).status, 0);
 let srv = server(`ask_${A},ask_${B}`, env);
 const ask = async (tool, args) => { const r = await srv.call(tool, { cwd, ...args }); show(r.text); assert.ok(!r.isError, r.text); return r.text; };
 
@@ -36,7 +38,8 @@ await step("bench: three tasks on two agents", async () => {
   run(["bench", "add", "--name", "fix-mean", "--kind", "fix", "--patch", "--prompt", "Fix the loop bound bug in mean.mjs.", "--test", "node check.mjs", "--protect", "check.mjs"]);
   run(["bench", "add", "--name", "find-bug", "--kind", "question", "--prompt", "Why does mean([1, 2, 3]) return NaN? At most 40 words.", "--expect", "says that the loop goes one step past the end of the list"]);
   run(["bench", "add", "--name", "empty-list", "--kind", "question", "--prompt", "With the loop bound fixed, what would mean([]) return in mean.mjs, and why? At most 40 words.", "--expect", "says NaN", "--expect", "says it is 0 divided by 0"]);
-  run(["bench", "run", "--agents", `${A},${B}`, "--level", "quick"], "y\ny\n");
+  approve();
+  run(["bench", "run", "--agents", `${A},${B}`, "--level", "quick"], "y\n");
   const { results } = JSON.parse(run(["bench", "results", "--json"]));
   assert.equal(results.length, 6);
   assert.ok(results.filter((r) => r.task === "fix-mean").every((r) => r.pass), "the simple fix passes the test command");

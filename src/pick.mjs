@@ -97,9 +97,10 @@ export function choose(adapters, a) {
   else if (!found) reason = `not enough results yet to compare the agents (at least ${MIN_RESULTS} for two of them), so the usual order. \`brighella bench\` gives some`;
   else {
     const [what, s] = found;
-    const val = (ad) => (s[ad.id] ? rate(s[ad.id]) : -1);
-    order = [...left].sort((x, y) => val(y) - val(x) || (s[x.id]?.ms ?? 0) - (s[y.id]?.ms ?? 0) || 0);
-    reason = `${what}: ${order.filter((x) => s[x.id]).map((x) => `${x.label} ${shown(s[x.id])}`).join(", ")}${order.length > 1 && s[order[1].id] && val(order[0]) === val(order[1]) ? "; a tie, the faster one" : ""}${order.some((x) => !s[x.id]) ? `; too few results for ${order.filter((x) => !s[x.id]).map((x) => x.label).join(", ")}` : ""}`;
+    // Without enough results: in the middle, before an agent that mostly fails and after a good one.
+    const val = (ad) => rate(s[ad.id] || { pass: 0, n: 0 });
+    order = [...left].sort((x, y) => val(y) - val(x) || (s[x.id]?.ms ?? Infinity) - (s[y.id]?.ms ?? Infinity) || 0);
+    reason = `${what}: ${order.filter((x) => s[x.id]).map((x) => `${x.label} ${shown(s[x.id])}`).join(", ")}${order.length > 1 && s[order[0].id] && s[order[1].id] && val(order[0]) === val(order[1]) ? "; a tie, the faster one" : ""}${order.some((x) => !s[x.id]) ? `; too few results for ${order.filter((x) => !s[x.id]).map((x) => x.label).join(", ")}` : ""}`;
   }
   return { order, why: `Chosen: ${LABELS[order[0].id]} (${reason}).${out.length ? ` Left out: ${out.join("; ")}.` : ""}` };
 }

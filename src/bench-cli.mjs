@@ -3,6 +3,7 @@ import { prompter } from "./prompt.mjs";
 import { UserError, cancelAll } from "./run.mjs";
 import { installedAgents } from "./dispatch.mjs";
 import { effective } from "./config.mjs";
+import { depth } from "./proc.mjs";
 import { addTask, approve, benchDir, benchSummary, blocked, formatSummary, isApproved, latestResults, listTasks, planBench, readTask, removeTask, runBench, KINDS } from "./bench.mjs";
 
 const USE = `use:
@@ -54,7 +55,9 @@ export async function bench(args) {
   if (sub !== "run") throw new UserError(USE);
 
   const o = parseArgs(rest, { one: ["agents", "level"], flags: ["yes"] });
+  if (depth() > 0) throw new UserError("Refused: an agent cannot start a bench.");
   const opts = { names: o._, agents: o.agents?.split(",").map((x) => x.trim()).filter(Boolean), level: o.level };
+  let plan;
   const rl = prompter();
   const yes = async (q) => /^(y|yes|o|oui)$/i.test(((await rl.question(q)) ?? "").trim());
   const adapters = installedAgents();
@@ -62,16 +65,18 @@ export async function bench(args) {
     planBench(adapters, opts); // names and agents are right, before any question
     if (effective(null).values.bench_commands) for (const t of o._.length ? o._.map(readTask) : listTasks().tasks) {
       if (!t.test || isApproved(t)) continue;
+      // A yes that lasts must come from a person, not from a pipe.
+      if (!process.stdin.isTTY) { console.log(`The test command of ${t.name} is not approved yet: run this in a terminal to read and approve it.`); continue; }
       console.log(`\nThe test of ${t.name} runs this command on your machine, on code an agent wrote, outside its sandbox:\n\n  ${t.test}\n\nin a throwaway copy of ${t.cwd}${t.protect ? `, with ${t.protect.join(", ")} put back first` : ""}.`);
       if (await yes("Allow this command, now and for the next runs? [y/N] ")) approve(t);
     }
-    const plan = planBench(adapters, opts);
+    plan = planBench(adapters, opts);
     for (const s of plan.skipped) console.log(`Not run: ${s.name}, ${s.why}`);
     if (!plan.tasks.length) throw new UserError("nothing to run");
     console.log(`\n${plan.tasks.length} task(s): ${plan.tasks.map((t) => t.name).join(", ")}\nAgents: ${plan.agents.map((x) => x.label).join(", ")}, level ${plan.level}\nCalls on your quota: ${plan.calls}${plan.checks ? `, and up to ${plan.checks} checks by another agent` : ""} (bench_max_calls: ${plan.cap})`);
     if (!plan.over && !o.yes && !(await yes("Start? [y/N] "))) return console.log("Nothing was started.");
   } finally { rl.close(); }
-  const group = runBench(adapters, opts, { onProgress: (m) => console.error(`  ${m}`) });
+  const group = runBench(adapters, { ...opts, plan }, { onProgress: (m) => console.error(`  ${m}`) });
   process.on("SIGINT", cancelAll);
   console.log(await group.done);
   console.log(`\n${formatSummary()}`);

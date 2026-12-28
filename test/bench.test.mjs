@@ -3,10 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { BIN, cli, jobId, sandbox, server, special } from "./helpers.mjs";
+import { spawn, spawnSync } from "node:child_process";
+import { BIN, cli, jobId, sandbox, server, sleep, special } from "./helpers.mjs";
 import { onCommonTasks } from "../src/pick.mjs";
-import { testEnv } from "../src/bench.mjs";
+import { pageDays } from "../src/watch.mjs";
+import { testEnv, unknownOnWindows } from "../src/bench.mjs";
 
 // Codex and Claude that write what FILES_<AGENT> says ({ path: text }), and answer PASS to a check.
 const body = (name) => `
@@ -17,6 +18,7 @@ else {
   if (process.env.FAIL_${name.toUpperCase()}) { console.error(process.env.FAIL_${name.toUpperCase()}); process.exit(1); }
   const check = prompt.includes("You check the work");
   if (!check) for (const [f, t] of Object.entries(JSON.parse(process.env.FILES_${name.toUpperCase()} || "{}"))) t === null ? fs.rmSync(f) : fs.writeFileSync(f, t);
+  if (check && process.env.CHECK_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.CHECK_MS));
   const text = check ? (process.env.VERDICT || "C1: PASS - fine") : "done";
   ${name === "codex"
     ? `fs.writeFileSync(a[a.indexOf("-o") + 1], text); console.log(JSON.stringify({ type: "thread.started", thread_id: "00000000-0000-4000-8000-000000000001" })); console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 5, output_tokens: 2 } }));`
@@ -37,7 +39,9 @@ function lab() {
   writeFileSync(join(s.work, "test", "add.mjs"), 'import { add } from "../add.mjs"; if (add(1, 2) !== 3) { console.log("wrong sum"); process.exit(1); }\n');
   git(s.work, "init", "-q"); git(s.work, "add", "-A"); git(s.work, "commit", "-qm", "x");
   s.n = () => readFileSync(s.calls, "utf8").split("\n").filter(Boolean).length;
-  s.bench = (input, ...a) => spawnSync(process.execPath, [BIN, "bench", ...a], { env: s.env, cwd: s.work, encoding: "utf8", input });
+  // The approval needs a terminal. The first "y" of a run stands for it here.
+  s.approve = () => assert.equal(spawnSync(process.execPath, ["--input-type=module", "-e", `const b = await import(${JSON.stringify(new URL("../src/bench.mjs", import.meta.url).href)}); for (const t of b.listTasks().tasks) if (t.test) b.approve(t);`], { env: s.env }).status, 0);
+  s.bench = (input, ...a) => a[0] === "run" && input.startsWith("y\n") && s.approve() || spawnSync(process.execPath, [BIN, "bench", ...a], { env: s.env, cwd: s.work, encoding: "utf8", input });
   s.add = (...a) => { const r = s.bench("", "add", "--prompt", "Fix add", "--patch", ...a); assert.equal(r.status, 0, r.stderr); return r; };
   s.results = () => JSON.parse(cli(s.env, "bench", "results", "--json").stdout).results;
   return s;
@@ -142,6 +146,69 @@ test("bench add: from a job, with the code it started from; the cap and bad task
   assert.equal(git(s.work, "for-each-ref", "refs/brighella-bench"), "");
 });
 
+test("bench: a yes comes from a terminal only, never from an agent, and goes away with the task", () => {
+  const s = lab();
+  const add = () => s.add("--name", "sum", "--test", TEST, "--commit", "HEAD");
+  add();
+  const piped = spawnSync(process.execPath, [BIN, "bench", "run", "--yes"], { env: s.env, cwd: s.work, encoding: "utf8", input: "y\ny\n" });
+  assert.match(piped.stdout, /run this in a terminal/);
+  assert.match(spawnSync(process.execPath, [BIN, "bench", "run", "--yes"], { env: { ...s.env, BRIGHELLA_DEPTH: "1" }, cwd: s.work, encoding: "utf8", input: "y\n" }).stderr, /an agent cannot start a bench/);
+  assert.ok(!existsSync(join(s.state, "bench", "approved.json")));
+  assert.equal(s.bench("y\n", "run", "--yes", "--agents", "codex,codex").status, 0);
+  assert.equal(s.n(), 1, "an agent named twice is called once");
+  assert.equal(git(s.work, "for-each-ref", "refs/brighella/"), "", "no checkpoint is left behind");
+  assert.equal(s.results().length, 1);
+  assert.equal(s.bench("", "remove", "sum").status, 0);
+  add();
+  assert.deepEqual(s.results(), []);
+  assert.match(cli(s.env, "bench", "run", "--yes").stdout, /not approved yet/);
+});
+
+test("bench: a test too slow on the starting code costs no call; its time limit is part of the task", () => {
+  const s = lab();
+  s.add("--name", "slow", "--test", "node -e \"setTimeout(() => {}, 60000)\"");
+  const f = join(s.config, "bench", "slow.json"), set = (x) => writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), ...x }));
+  set({ test_timeout_s: 1 });
+  const r = s.bench("y\n", "run", "--yes");
+  assert.match(r.stdout + r.stderr, /time limit on the starting code/);
+  assert.equal(s.n(), 0);
+  set({ test: TEST, test_timeout_s: 60 });
+  s.bench("y\n", "run", "--yes", "--agents", "codex");
+  assert.equal(s.results().length, 1);
+  set({ test_timeout_s: 90 });
+  assert.equal(s.results().length, 0);
+});
+
+test("bench: an unknown command is recognised on Windows, where it only answers 1", () => {
+  assert.equal(unknownOnWindows("no-such-program-here --x", process.cwd(), "win32"), true);
+  assert.equal(unknownOnWindows("echo hello", process.cwd(), "win32"), false);
+  assert.equal(unknownOnWindows('"C:\\a b\\x.exe" y', process.cwd(), "win32"), false);
+  assert.equal(unknownOnWindows("no-such-program-here", process.cwd(), "linux"), false);
+});
+
+test("bench: stopped during a check, it stops the checker and keeps no result", async () => {
+  const s = lab();
+  s.add("--name", "sum", "--expect", "add works");
+  Object.assign(s.env, { CHECK_MS: "60000" });
+  const p = spawn(process.execPath, [BIN, "bench", "run", "--yes", "--agents", "codex"], { env: s.env, stdio: "ignore" });
+  const ended = new Promise((r) => p.on("close", r));
+  const jobs = () => readdirSync(join(s.state, "jobs")).filter((f) => /^\w{8}\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(s.state, "jobs", f), "utf8")));
+  for (let i = 0; i < 200 && !(existsSync(s.calls) && readFileSync(s.calls, "utf8").includes("check")); i++) await sleep(50);
+  const t0 = Date.now();
+  const srv = server("ask_codex,ask_claude", s.env);
+  await srv.call("get_job", { job_id: jobs().find((j) => j.kind === "bench").id, cancel: true });
+  srv.kill();
+  await ended;
+  assert.ok(Date.now() - t0 < 30_000);
+  assert.deepEqual(s.results(), []);
+});
+
+test("the page's periods are whole days, or whole months", () => {
+  const now = new Date(2026, 11, 28, 15, 30), from = (n) => new Date(now - pageDays(n, now) * 86_400_000);
+  assert.deepEqual([7, 30, 365].map((n) => from(n).toDateString()), [new Date(2026, 11, 22), new Date(2026, 10, 29), new Date(2026, 0, 1)].map((d) => d.toDateString()));
+  assert.ok(Math.abs(from(7) - new Date(2026, 11, 22)) < 1000);
+});
+
 test("the environment of a test command holds no key", () => {
   assert.deepEqual(testEnv({ PATH: "p", OPENAI_API_KEY: "x", GH_TOKEN: "x", DB_PASSWORD: "x", LANG: "fr" }), { PATH: "p", LANG: "fr" });
 });
@@ -165,6 +232,11 @@ test("ask_auto: usual order without results, the best one with them, no agent kn
   for (const n of ["a", "b", "c"]) s.add("--name", n, "--test", TEST);
   assert.equal(s.bench("y\ny\ny\ny\n", "run").status, 0);
   assert.match((await ask("ask_auto", {})).text, /Chosen: Claude \(your fix bench tasks: Claude 3\/3, Codex 0\/3\)/);
+  { // Gemini has no result: it takes over from the best one before Codex, which always fails.
+    const srv = server("ask_codex,ask_claude,ask_gemini", { ...s.env, BRIGHELLA_GEMINI_BIN: sandbox().env.BRIGHELLA_GEMINI_BIN }, { FAIL_CLAUDE: "429 usage limit" });
+    try { assert.match((await srv.call("ask_auto", { cwd: s.work, prompt: "x", level: "quick", kind: "fix" })).text, /this answer is from Gemini[\s\S]*too few results for Gemini\)\. Claude hit its quota: Gemini took over/); } finally { srv.kill(); }
+  }
+  await ask("ask_claude", {}); // its quota is back
   assert.match((await ask("ask_auto", { kind: "docs" })).text, /Chosen: Claude \(your bench tasks:/);
   const before = s.n();
   assert.match((await ask("ask_auto", { preview: true })).text, /Chosen: Claude[\s\S]*nothing was sent/);

@@ -45,11 +45,11 @@ export const cancelFileOf = (id) => join(jobsDir(), `${id}.cancel`);
 export function saveMeta(job) {
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen } = job;
+    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid } = job;
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, pid: process.pid, footer: job.footer }), { mode: 0o600 });
+      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid, pid: process.pid, footer: job.footer }), { mode: 0o600 });
     renameSync(t, f);
   } catch { /* best effort */ }
 }
@@ -194,7 +194,7 @@ export function prepare(adapter, a, { inWorktree = false } = {}) {
   if (waitOnQuota && !background) throw new UserError("wait_on_quota=true needs background=true: the quota may take hours to come back");
   const reviewBy = write || expect ? (a.review_by ?? cfg.review_by) || null : null;
   if (reviewBy && !AGENTS.includes(reviewBy)) throw new UserError(`review_by must be one of ${AGENTS.join(", ")}`);
-  const fallback = (a.fallback ?? cfg.fallback);
+  const fallback = a.fallback ?? (a.wait_on_quota ? [] : cfg.fallback); // waiting was asked for: nobody else takes over, unless named
   if (!Array.isArray(fallback) || !fallback.every((x) => AGENTS.includes(x))) throw new UserError(`fallback must be a list of agents among ${AGENTS.join(", ")}`);
 
   const bin = agentBin(adapter, cfg);
@@ -299,7 +299,8 @@ async function waitForQuota(p, job, e, onProgress, since, n) {
     if (job.cancelRequested) throw new Error("Cancelled while waiting for the quota.");
     await new Promise((r) => setTimeout(r, Math.min(1000, until - Date.now())));
   }
-  checkRate(p.adapter.id, p.cfg.max_calls_per_hour, p.cfg.max_calls_per_day);
+  try { checkRate(p.adapter.id, p.cfg.max_calls_per_hour, p.cfg.max_calls_per_day); }
+  catch (le) { e.message = `${e.message}\n[brighella] Waited for the quota, then stopped: ${le.message}`; return null; }
   return `[brighella] Waited ${Math.max(1, Math.round(ms / 60_000))} min for the ${p.adapter.label} quota.`;
 }
 
@@ -337,6 +338,7 @@ async function withFallback(p, job, onProgress, setProc) {
       }
       notes.push(`[brighella] ${cur.adapter.label} hit a quota or rate limit (${why}); this answer is from ${next.label}.`);
       log("info", { event: "fallback", job: job.id, from: cur.adapter.id, to: next.id });
+      if (job.chosen) job.chosen += ` ${cur.adapter.label} hit its quota: ${next.label} took over.`;
       cur = np;
       job.agent = next.id;
       saveMeta(job);
@@ -568,6 +570,8 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   });
   setProc(proc);
   onPid(proc.pid);
+  job.agentPid = proc.pid; // it can outlive this process
+  saveMeta(job);
   const r = await proc.done;
   r.ms = Date.now() - t0;
   adapter.afterRun?.(st, r);

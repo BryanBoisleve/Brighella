@@ -190,7 +190,7 @@ export async function main(argv) {
         const { launch, installedAgents } = await import("./dispatch.mjs");
         const { cancelAll } = await import("./run.mjs");
         const { readFileSync } = await import("node:fs");
-        const r = launch(installedAgents(), "ask_team", { mode: "relay", resume: id, note: words.join(" "), plan: o.plan && readFileSync(o.plan, "utf8"), background: true }, { onProgress: (m) => console.error(`  ${m}`) });
+        const r = launch(installedAgents(), "ask_team", { mode: "relay", resume: id, note: words.join(" "), plan: o.plan && readFileSync(o.plan, "utf8"), background: AGENTS.every((x) => effective(x).values.allow_background) }, { onProgress: (m) => console.error(`  ${m}`) });
         process.on("SIGINT", cancelAll);
         console.log(await r.job.done);
         return;

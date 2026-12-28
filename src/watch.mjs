@@ -28,6 +28,13 @@ function openBrowser(url) {
   try { spawn(cmd, args, { stdio: "ignore", detached: true }).unref(); } catch { /* print only */ }
 }
 
+// The page counts whole days, and whole months above 90 days, the current one included: the bars of
+// its charts then add up to its totals.
+export function pageDays(n, now = new Date()) {
+  const from = n > 90 ? new Date(now.getFullYear(), now.getMonth() - Math.round(n / 30.4) + 1, 1) : new Date(now.getFullYear(), now.getMonth(), now.getDate() - n + 1);
+  return (now - from) / 86_400_000;
+}
+
 // The JSON body of a button's request.
 async function readBody(req) {
   let text = "";
@@ -100,7 +107,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
         const days = Math.min(Math.max(Number(u.searchParams.get("days")) || 7, 1), 365);
         return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), kinds: KINDS,
           jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }), resumable: j.kind === "relay" && canResume(j) && existsSync(join(jobsDir(), `${j.id}.relay.json`)) })),
-          stats: cached(`stats ${days}`, 5_000, () => computeStats(days)), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects() });
+          stats: cached(`stats ${days}`, 5_000, () => computeStats(pageDays(days))), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects() });
       }
       if (get && u.pathname === "/api/answer") {
         let text = "";

@@ -40,7 +40,8 @@ export function stepTime(group, timeoutS, agentId) {
   return Math.min(timeoutS ?? effective(agentId).values.timeout_s, left);
 }
 
-export function closeGroup(group, result) {
+// after: called once everything about the job is on disk.
+export function closeGroup(group, result, { after } = {}) {
   group.done = result.then(({ ok, body, footer, error, waiting }) => {
     const foot = `${footer}${group.cancelRequested ? ", cancelled" : ""}\njob_id: ${group.id}`;
     group.chars = body.length;
@@ -52,7 +53,7 @@ export function closeGroup(group, result) {
     group.status = waiting ? "waiting" : "done"; // waiting: for the user, see relay.mjs
     return text;
   }).catch((e) => { if (group.status === "running") { group.status = "failed"; group.error = e.message; } throw e; })
-    .finally(() => { group.ended = Date.now(); saveMeta(group); recordEvent(group.id, group.status); forgetEvents(group.id); finished(group); });
+    .finally(() => { group.ended = Date.now(); saveMeta(group); recordEvent(group.id, group.status); forgetEvents(group.id); finished(group); after?.(); });
   group.done.catch(() => {});
   return group;
 }
@@ -152,8 +153,8 @@ export function swarm(exposed, a, { onProgress } = {}) {
 
   const items = tasks.map((t, i) => {
     if (!t || typeof t !== "object") throw new UserError(`tasks[${i}] must be an object`);
-    const { ad, why } = pickAgent(exposed, t.agent, `tasks[${i}]`, t);
-    const auto = t.worktree === undefined && g.swarm_worktree && roots[i] && count[roots[i]] > 1;
+    const auto = !!(t.worktree === undefined && g.swarm_worktree && roots[i] && count[roots[i]] > 1);
+    const { ad, why } = pickAgent(exposed, t.agent, `tasks[${i}]`, { ...t, worktree: auto || t.worktree });
     return {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
       adapter: ad, why,

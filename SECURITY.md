@@ -65,7 +65,7 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 - `review_by` and the automatic review: the reviewer is always called read-only.
 - `fallback`: a task moves to another agent only when the first one changed nothing, files ignored by git included (`node_modules` and the like are not looked at).
 - Brighella runs git itself, outside the agents' sandbox, for checkpoints, patches and worktrees. Hooks, `core.fsmonitor`, signing, external diff tools and the filters of the repository's own configuration are turned off. Filters of your global git configuration (git-lfs) still run.
-- A relay that waits for you, or that was cut, keeps its state (the request, the results of its steps) in the state folder until it ends, `keep_prompts=false` included, and at most `retention_days`. `approve_plan` stops the relay, but the agent that leads is the one that passes on your answer: it is told to wait for you, and nothing proves that it did. Only `brighella resume` and the watch page come from you directly.
+- A relay that waits for you, or that was cut, keeps its state (the request, the results of its steps) in the state folder until it ends, and at most `retention_days`, `keep_prompts=false` included. With `keep_prompts=false`, a relay whose step failed counts as ended: it cannot go on. `approve_plan` stops the relay, but the agent that leads is the one that passes on your answer: it is told to wait for you, and nothing proves that it did. Only `brighella resume` and the watch page come from you directly.
 - If your settings cannot be read, calls are refused instead of using the defaults.
 - Brighella never uses `--dangerously-bypass-approvals-and-sandbox`, `bypassPermissions` or `--dangerously-skip-permissions`.
 - `setup` asks the security questions (profile `careful`, `balanced` or `open`, then each setting if you want) and writes your answers to the settings file. Without a terminal it keeps your current settings and says so.
@@ -76,11 +76,11 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 `brighella bench` can judge an agent's work by running a command you wrote, such as `npm test`. **That command runs code an agent wrote, on your machine, outside the agent's sandbox**, with your rights and your network. So:
 
 - It is off by default (`bench_commands`). No MCP tool can start the bench, add a task or change this setting, and the watch page cannot add or approve a command.
-- You approve each command in the terminal, where it is shown. If the command, its folder or its time limit changes, it does not run until you approve it again.
+- You approve each command in a terminal, where it is shown: a piped answer is refused. If the command, its folder or its time limit changes, it does not run until you approve it again.
 - It runs in a throwaway copy of the project, with a time limit, and without the environment variables whose name looks like a key, token or password. The files you `--protect` are put back as they were first, so an agent cannot pass by editing the tests.
 - The copy is not a sandbox: the code can still read your files and reach the network. Use it on projects and tasks where you would run the agent's code yourself.
 
-An agent with write access to your settings folder could change all of this. Brighella gives none: agents write inside `cwd` only. Do not use your settings folder as `cwd`.
+An agent with write access to your settings folder could change all of this. Brighella gives none: agents write inside `cwd` only. Do not use your settings folder as `cwd`. The agent that leads is different: it has the rights you gave it in its own CLI, and Brighella cannot limit them. If it may run any command, it can also run `brighella`.
 
 ## Project memory
 
