@@ -60,6 +60,7 @@ Seules les CLI trouvées sont configurées, chacune avec les outils des autres. 
 
 - `--only claude|codex|gemini`
 - `--hook` / `--no-hook`
+- `--commands` / `--no-commands` : les commandes `/brighella:` de Claude Code (activées par défaut)
 - `--dry-run`
 - `--profile careful|balanced|open` : sans questions
 - `--yes` : garde les réglages actuels
@@ -88,9 +89,16 @@ Outils en plus, dans chaque serveur :
 
 - `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents en parallèle, en lecture seule, une section par agent.
 - `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan s'il y a plus de tâches que ça.
+- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)` : plusieurs agents ensemble sur une même question, sans jamais modifier ton dossier.
+  - `mode="race"` (course) : tous partent en même temps, la première bonne réponse gagne, les autres sont arrêtés. Avec `patch=true`, c'est le premier diff qui gagne. Les agents arrêtés ont quand même consommé un peu de quota.
+  - `mode="debate"` (débat) : 2 à 4 agents répondent, puis chacun lit les autres et dit ce qu'il garde ou change. `rounds` vaut 2 (défaut) ou 3. Cela coûte agents x tours appels.
 - `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, ce qu'un job en écriture, patch ou worktree a modifié, et répond KEEP, FIX ou DISCARD avec les problèmes en fichier:ligne. Par défaut, le relecteur n'est pas l'auteur. `review_by` fait la même chose automatiquement, juste après l'écriture.
 - `list_jobs` : les jobs en cours et récents de toutes les conversations.
 - `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
+
+Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
+
+Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split` et `/brighella:jobs`.
 
 Suivre et mesurer :
 

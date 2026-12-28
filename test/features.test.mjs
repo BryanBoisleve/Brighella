@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, symlinkSync, utimesSync, rmSync, chmodSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, server, cli, fake, sleep, jobId } from "./helpers.mjs";
+import { sandbox, server, cli, fake, sleep, jobId, special } from "./helpers.mjs";
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 const git = (cwd, ...a) => spawnSync("git", a, { cwd, encoding: "utf8", env: gitEnv });
@@ -410,7 +410,7 @@ test("setup without a terminal keeps the settings and says how to choose them", 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /security: current settings kept \(no terminal to ask; choose them with `brighella config security`\)/);
   const toml = readFileSync(join(s.home, ".codex", "config.toml"), "utf8");
-  for (const t of ["ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"]) assert.match(toml, new RegExp(`tools\\.${t}\\]\\napproval_mode = "approve"`));
+  for (const t of ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs", "get_job"]) assert.match(toml, new RegExp(`tools\\.${t}\\]\\napproval_mode = "approve"`));
 });
 
 test("old worktrees are pruned at server start", async () => {
@@ -528,18 +528,6 @@ test("Mistral is refused when its CLI cannot disable tools", async () => {
 });
 
 // ---- Defects found by the v0.4.3 review, each with the way it showed ----
-
-// A CLI made for one test, in place of a fake. `body` is the script, `a` its arguments.
-function special(s, name, body) {
-  const js = join(s.root, `${name}-special.mjs`);
-  writeFileSync(js, `import { spawnSync } from "node:child_process"; import * as fs from "node:fs"; const a = process.argv.slice(2);
-const real = () => { const r = spawnSync(process.execPath, [${JSON.stringify(join(import.meta.dirname, "fakes", name))}, ...a], { stdio: "inherit" }); process.exit(r.status ?? 1); };
-${body}`);
-  if (process.platform === "win32") { const p = join(s.root, `${name}-special.cmd`); writeFileSync(p, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`); return p; }
-  const p = join(s.root, `${name}-special`);
-  writeFileSync(p, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`); chmodSync(p, 0o755);
-  return p;
-}
 
 test("a quota message given as an answer is an error, and the fallback answers", async () => {
   const s = sandbox();

@@ -189,7 +189,7 @@ export async function doctor() {
 
   for (const expose of AGENT_LIST.map((a) => a.tool)) {
     const tools = await selfTest(expose);
-    const good = tools && ["ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"].every((t) => tools.includes(t));
+    const good = tools && ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs", "get_job"].every((t) => tools.includes(t));
     (good ? ok : fail)(`self-test serve --expose ${expose}: ${tools ? tools.join(", ") : "no answer"}`);
   }
 

@@ -62,6 +62,7 @@ Only the CLIs found are set up, each with the tools of the others. Options:
 
 - `--only claude|codex|gemini`
 - `--hook` / `--no-hook`
+- `--commands` / `--no-commands`: the `/brighella:` commands of Claude Code (on by default)
 - `--dry-run`
 - `--profile careful|balanced|open`: no questions
 - `--yes`: keep the current settings
@@ -85,6 +86,7 @@ Tool parameters (same in both directions):
 |---|---|
 | `prompt`, `cwd` | Required. Instructions, and the absolute path of the working folder. |
 | `write` | Let the agent edit files inside `cwd` (default false: read-only). |
+| `role` | A brief put before the prompt: see [Roles](#roles). |
 | `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
 | `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). Read-only again unless `write=true`; a Codex session started with `write=true` needs it again. A write session continues in its own folder. |
 | `effort` | Reasoning effort, capped by your `max_effort` setting. |
@@ -101,9 +103,30 @@ More tools, in every server:
 
 - `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the others.
 - `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when there are more tasks than that.
+- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder.
+  - `mode="race"`: all start at once (at most `max_parallel`), the first good answer wins, the others are stopped. With `patch=true`, the first diff wins. The stopped agents still used some quota.
+  - `mode="debate"`: 2 to 4 agents answer, then each reads the others' answers and says what it keeps or changes. `rounds` is 2 (default) or 3. It costs agents x rounds calls.
 - `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, what an earlier write, patch or worktree job changed, and answers KEEP, FIX or DISCARD with the problems at file:line. By default the reviewer is not the author. `review_by` does the same automatically, right after the write.
 - `list_jobs`: running and recent jobs of every conversation.
 - `get_job(job_id, wait_s?, offset?, cancel?)`: waits for a background job (single, ask_all or swarm), reads the rest of a long answer, or cancels a job, even one started by another conversation.
+
+### Roles
+
+`role` works on `ask_<agent>`, `ask_all`, `ask_team` and swarm tasks. Built in: `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. To add yours, or replace one, write the brief in `~/.config/brighella/roles/<name>.md` (Windows: `%APPDATA%\brighella\roles`). `brighella roles` lists them, `brighella roles <name>` shows one. A role never changes what an agent may read or write.
+
+### Commands in Claude Code
+
+`setup` adds them in `~/.claude/commands/brighella/`; `--no-commands` leaves them out, `uninstall` removes them.
+
+| Command | What it does |
+|---|---|
+| `/brighella:ask <question>` | Asks every agent, then checks and compares the answers. |
+| `/brighella:review [focus]` | Has the others review your uncommitted changes. |
+| `/brighella:debate <question>` | Debate between the agents. |
+| `/brighella:race <question>` | The first good answer wins. |
+| `/brighella:patch [agent] <task>` | A change as a diff, applied only after your yes. |
+| `/brighella:split <tasks>` | Splits the work between the agents. |
+| `/brighella:jobs` | What is running, finished or failed. |
 
 Watch and measure:
 
@@ -194,7 +217,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
 | `model` | CLI default | Default model. |
 | `max_calls_per_hour`, `max_calls_per_day` | none | Cap per agent, all conversations together. |
-| `max_parallel` | `3` | Most agent calls an `ask_all` or `ask_swarm` runs at once. |
+| `max_parallel` | `3` | Most agent calls an `ask_all`, `ask_swarm` or `ask_team` runs at once. |
 | `swarm_worktree` | `true` | Swarm write tasks in the same repo get their own worktree. |
 | `review_by` | none | Agent that reviews every write call's diff. |
 | `fallback` | `[]` | Agents to try on quota or rate-limit errors. |

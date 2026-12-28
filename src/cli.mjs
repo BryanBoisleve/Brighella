@@ -1,4 +1,5 @@
 // Command line entry point.
+import { join } from "node:path";
 import { prompter } from "./prompt.mjs";
 import { MASTERS } from "./agents/index.mjs";
 import { VERSION, configFile } from "./paths.mjs";
@@ -18,6 +19,7 @@ Usage: brighella <command>
                      Calls, failures, timeouts, quota errors, durations, tokens and cost per agent, from the local log (default: 30 days).
   watch [--port N] [--no-open]
                      Local page with every job (all conversations), their last step, answers, usage and a stop button.
+  roles [name]       The briefs usable as role=<name>, yours included.
   uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
   config             Interactive settings menu.
@@ -142,7 +144,7 @@ export async function main(argv) {
         const { setup } = await import("./setup.mjs");
         const only = opt(args, "--only");
         if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
-        return await setup({ only, dryRun: flag(args, "--dry-run"), hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined,
+        return await setup({ only, dryRun: flag(args, "--dry-run"), commands: flag(args, "--commands") ? true : flag(args, "--no-commands") ? false : undefined, hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined,
           profile: opt(args, "--profile"), yes: flag(args, "--yes"), wizard: flag(args, "--wizard") });
       }
       case "uninstall": {
@@ -150,6 +152,13 @@ export async function main(argv) {
         const only = opt(args, "--only");
         if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
         return uninstall({ only });
+      }
+      case "roles": {
+        const { listRoles, roleText } = await import("./roles.mjs");
+        const { dir, own, builtIn } = listRoles();
+        if (args[0]) { const t = roleText(args[0]); if (!t) throw new ConfigError(`unknown role ${args[0]}`); return console.log(t); }
+        console.log(`Built-in: ${builtIn.join(", ")}\nYours: ${own.join(", ") || "none"} (text files, ${join(dir, "<name>.md")})\nSee one with \`brighella roles <name>\`.`);
+        return;
       }
       case "usage": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "doctor": { const { doctor } = await import("./doctor.mjs"); process.exitCode = await doctor(); return; }

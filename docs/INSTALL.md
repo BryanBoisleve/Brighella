@@ -13,7 +13,7 @@ Brighella connects these CLIs so that they can call each other over MCP:
 | Grok Build CLI (optional, not on Windows) | `grok` | none: it is only ever called | `ask_grok` (off by default) |
 | GitHub Copilot CLI (optional) | `copilot` | none: it is only ever called | `ask_copilot` (off by default) |
 
-Each connected CLI also gets `ask_all`, `ask_swarm`, `review_job`, `list_jobs` and `get_job`. At least two CLIs are needed, one of them Claude Code, Codex or Antigravity.
+Each connected CLI also gets `ask_all`, `ask_swarm`, `ask_team`, `review_job`, `list_jobs` and `get_job`. At least two CLIs are needed, one of them Claude Code, Codex or Antigravity.
 
 ## 0. Platform
 
@@ -137,7 +137,7 @@ What `setup` does, so you can explain it:
 
 - It finds the installed CLIs and configures only those. Each one gets the tools of the other installed agents. A missing CLI is skipped with a message, not an error.
 - It copies Brighella to `~/.local/share/brighella/<version>/` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary) and registers that copy:
-  - Claude Code: MCP server `brighella` (user scope) and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json`;
+  - Claude Code: MCP server `brighella` (user scope) and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json`, and the `/brighella:` commands in `~/.claude/commands/brighella/` (`--no-commands` leaves them out);
   - Codex: `[mcp_servers.brighella]` in `~/.codex/config.toml`, tools pre-approved;
   - Antigravity: `brighella` in `~/.gemini/config/mcp_config.json` (tool timeout 660 s) and the rule `mcp(brighella/*)` in `~/.gemini/antigravity-cli/settings.json`;
   - with `--hook`: the edit lock in `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.gemini/config/hooks.json`.

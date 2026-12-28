@@ -9,7 +9,7 @@ Brighella runs locally. It sends nothing anywhere itself: it starts the official
 - When Gemini is called, the prompt and every file it reads go to Google.
 - When Mistral is called (off by default), the prompt and every file it reads go to Mistral.
 - When Grok is called (off by default), they go to xAI. When Copilot is called (off by default), they go to GitHub and the provider of the model it picks.
-- `ask_all` sends the same prompt to every agent it asks, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider.
+- `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider.
 
 So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
 
@@ -57,6 +57,7 @@ So a file one of them would not have sent can reach the other provider. Keep tha
   - A patch copy is deleted after the call. A worktree is kept for you (its branch `brighella/<job>` stays) and removed after `retention_days`.
   - Nothing is applied to your folder unless you apply the patch or take the commit yourself.
 - A session is continued read-only unless `write=true`, and only in its own folder when it was a write session. Codex and Grok keep the rights a session was created with: Brighella refuses to continue one of their write sessions, or one it does not know, without `write=true`.
+- `ask_team` never edits your folder: read-only calls, or patch copies for a race. In a debate, the answers of an agent are given to the others as material to judge, but a model can still be influenced by what it reads.
 - `review_by`: the reviewer is always called read-only.
 - `fallback`: a task moves to another agent only when the first one changed nothing, files ignored by git included (`node_modules` and the like are not looked at).
 - Brighella runs git itself, outside the agents' sandbox, for checkpoints, patches and worktrees. Hooks, `core.fsmonitor`, signing, external diff tools and the filters of the repository's own configuration are turned off. Filters of your global git configuration (git-lfs) still run.

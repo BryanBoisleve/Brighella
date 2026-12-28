@@ -6,6 +6,14 @@
 - Grok (xAI's Grok Build CLI): tool `ask_grok`, under Grok's OS sandbox. macOS and Linux.
 - GitHub Copilot (Copilot CLI): tool `ask_copilot`.
 - Both are off by default, are only ever called, get no shell, and run without your own settings, plugins and MCP servers. See [SECURITY.md](SECURITY.md).
+
+**Working together**
+- `ask_team`: `mode="race"` (the first good answer or patch wins, the others are stopped) and `mode="debate"` (agents answer, then answer each other).
+- `role` on every ask tool: eight ready-made briefs, plus your own text files. `brighella roles` lists them.
+- Claude Code commands: `/brighella:ask`, `review`, `debate`, `race`, `patch`, `split`, `jobs`. Setup adds them, `--no-commands` leaves them out.
+- Run `setup` again after updating, for these commands and so that Codex does not refuse `ask_team`.
+
+**Settings and checks**
 - New settings: `grok_bin`, `copilot_bin`. `max_turns` now also applies to Grok.
 - `doctor` shows whether each of these agents is signed in and turned on.
 - A path given in `BRIGHELLA_<AGENT>_BIN` that does not exist now means "not installed": no other place is tried.

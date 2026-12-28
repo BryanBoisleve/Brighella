@@ -1,11 +1,12 @@
 // MCP server over stdio (one JSON-RPC message per line). Exposes agent tools, plus ask_all,
-// ask_swarm, review_job, list_jobs and get_job.
+// ask_swarm, ask_team, review_job, list_jobs and get_job.
 import { createInterface } from "node:readline";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BY_TOOL } from "./agents/index.mjs";
 import { prepare, start, getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, UserError, agentBin, reviewPrompt } from "./run.mjs";
 import { panel, swarm } from "./group.mjs";
+import { team, MODES } from "./team.mjs";
 import { pruneWorktrees } from "./worktree.mjs";
 import { effective, AGENTS } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
@@ -15,7 +16,7 @@ import { log } from "./log.mjs";
 
 export const ADAPTERS = BY_TOOL;
 // Tools every server adds to the agent tools it exposes.
-export const GROUP_TOOLS = ["ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"];
+export const GROUP_TOOLS = ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs", "get_job"];
 
 const isolation = {
   patch: { type: "boolean", description: "Edit a throwaway copy instead of your folder and return the diff, saved as a patch file to apply with git apply. Your folder is never touched." },
@@ -23,6 +24,7 @@ const isolation = {
   review_by: { type: "string", enum: AGENTS, description: "After a write, patch or worktree call that changed files, send the diff to this agent for a read-only review, appended to the answer." },
   fallback: { type: "array", items: { type: "string", enum: AGENTS }, description: "If this agent fails for quota or rate limit and changed nothing, try these agents in order." },
 };
+const role = { type: "string", description: "Brief put before the prompt: reviewer, security, tester, skeptic, architect, simplifier, debugger, teacher, or a role of the user." };
 function agentTool(adapter) {
   return {
       name: adapter.tool,
@@ -33,6 +35,7 @@ function agentTool(adapter) {
           prompt: { type: "string", description: `Full instructions for ${adapter.label}.` },
           cwd: { type: "string", description: "Absolute path of the working folder." },
           write: { type: "boolean", description: "Allow editing files inside cwd (default false, also when continuing a session)." },
+          role,
           web_search: { type: "boolean", description: "Allow web search (default false)." },
           session_id: { type: "string", description: `Continue an earlier ${adapter.label} session.` },
           timeout_s: { type: "number", description: "Time limit in seconds, lock wait included (default and cap from settings)." },
@@ -79,6 +82,7 @@ function toolList(adapters) {
           prompt: { type: "string", description: "The question, the same for every agent." },
           cwd: { type: "string", description: "Absolute path of the working folder." },
           agents: { type: "array", items: { type: "string", enum: [...ids, ...adapters.map((a) => a.tool)] }, description: `Agents to ask, by id or tool name (default: every available one, ${ids.join(", ")}).` },
+          role,
           effort: { type: "string", description: "Reasoning effort, used by the agents that accept it." },
           web_search: { type: "boolean", description: "Allow web search (default false)." },
           timeout_s: { type: "number", description: "Time limit per agent, in seconds." },
@@ -104,6 +108,7 @@ function toolList(adapters) {
                 prompt: { type: "string" },
                 cwd: { type: "string", description: "Absolute path." },
                 label: { type: "string", description: "Short name for the task." },
+                role: { type: "string" },
                 write: { type: "boolean" }, patch: { type: "boolean" }, worktree: { type: "boolean" },
                 review_by: { type: "string", enum: AGENTS },
                 effort: { type: "string" }, web_search: { type: "boolean" }, timeout_s: { type: "number" },
@@ -118,6 +123,26 @@ function toolList(adapters) {
         required: ["tasks"],
       },
     },
+    {
+      name: "ask_team",
+      description: "Several agents on the same question, together. mode=race: all start at once, the first good answer wins and the others are stopped (with patch=true, the first diff). " +
+        "mode=debate: each answers, then reads the others and says what it keeps or changes; for hard decisions, costs agents x rounds calls. Never edits your folder. For separate answers side by side, use ask_all.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: MODES },
+          prompt: { type: "string", description: "The question or task, the same for every agent." },
+          cwd: { type: "string", description: "Absolute path of the working folder." },
+          agents: { type: "array", items: { type: "string", enum: ids }, description: "At least two (default: every available one)." },
+          rounds: { type: "number", description: "debate: 2 (default) or 3." },
+          patch: { type: "boolean", description: "race: each agent edits its own throwaway copy." },
+          role, effort: { type: "string" }, web_search: { type: "boolean" },
+          timeout_s: { type: "number", description: "Time limit of each call, in seconds." },
+          background: { type: "boolean", description: "Return a job_id at once; read the result with get_job." },
+        },
+        required: ["mode", "prompt", "cwd"],
+      },
+    },
     reviewTool(adapters),
     {
       name: "list_jobs",
@@ -126,7 +151,7 @@ function toolList(adapters) {
     },
     {
       name: "get_job",
-      description: `Status or result of a job (${labels}, ask_all or swarm): wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
+      description: `Status or result of a job (${labels}, ask_all, ask_team or swarm): wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -147,6 +172,8 @@ const INSTRUCTIONS = [
   "  patch=true edits a throwaway copy and returns a diff to apply; worktree=true edits a separate git worktree and branch.",
   "  review_by=<agent> sends the resulting diff to another agent for review; fallback=[...] retries elsewhere on quota errors.",
   "- ask_all: the same question to several agents at once, for second opinions. Weigh the answers against the code yourself.",
+  "- ask_team: mode=race for the fastest good answer, mode=debate when agents should answer each other.",
+  "- role=<name> on any ask tool puts a ready-made brief before the prompt (reviewer, security, tester, skeptic...).",
   "- review_job: have another agent review, read-only, what an earlier write, patch or worktree job changed (verdict KEEP, FIX or DISCARD).",
   "- ask_swarm: several independent tasks in parallel. Long swarms run in the background: poll get_job with wait_s.",
   "- list_jobs / get_job: follow, read and cancel jobs. The user can also watch them with `brighella watch`.",
@@ -239,6 +266,12 @@ export function serve(opts = {}) {
       try { return `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n${await job.done}`; } finally { inflight.delete(id); }
     }
     if (params.name === "list_jobs") return formatJobList(listJobs({ limit: Math.min(Math.max(Number(a.limit) || 20, 1), 200) }));
+    if (params.name === "ask_team") {
+      const g = team(adapters, a, { onProgress: a.background ? undefined : onProgress });
+      if (a.background) return `Started ${a.mode} job ${g.id} in the background. Read it with get_job job_id="${g.id}" (wait_s to wait, cancel=true to stop), or follow it with \`brighella watch\`.`;
+      inflight.set(id, g);
+      try { return await g.done; } finally { inflight.delete(id); }
+    }
     if (params.name === "ask_all" || params.name === "ask_swarm") {
       const isSwarm = params.name === "ask_swarm";
       if (!isSwarm && a.write) throw new UserError("ask_all is read-only: use ask_<agent> with write=true (or patch=true) to let one agent edit files.");
