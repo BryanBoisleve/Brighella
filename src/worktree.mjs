@@ -81,7 +81,7 @@ export function isolate(cwd, job, { keep = false, denyPaths = [], from = null } 
       if (held.length) throw new Error(`that commit holds files of a denied path (${held.slice(0, 5).join(", ")})`);
     }
     const base = from || git(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `brighella base ${job}`], GIT_IDENTITY);
-    if (!from) git(root, ["update-ref", `refs/brighella/${job}`, base]); // kept as long as a checkpoint: the job can be benched, a relay resumed
+    if (!from) git(root, ["update-ref", `refs/brighella/${job}-base`, base]); // not the name of the branch, which git would then confuse; kept as long as a checkpoint: the job can be benched, a relay resumed
     let prefix = "";
     try { prefix = git(cwd, ["rev-parse", "--show-prefix"]).replace(/\/$/, ""); } catch { /* root */ }
     const branch = keep ? `brighella/${job}` : null;
