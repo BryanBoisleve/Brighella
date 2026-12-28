@@ -89,7 +89,7 @@ function render() {
   $("recent").innerHTML = recent.map((j) => '<tr><td class="task"><button class="link" data-act="show" data-id="' + esc(j.id) + '">' + esc(j.title || j.id) + "</button>" +
     (j.error ? '<div class="mute">' + esc(String(j.error).slice(0, 160)) + "</div>" : "") + "</td><td>" + status(j.status) + (j.applied ? ' <span class="tag">applied</span>' : j.patch ? ' <span class="tag">patch</span>' : "") +
     (j.expect ? ' <span class="tag" title="Criteria met">' + esc(j.expect.met) + "/" + esc(j.expect.total) + "</span>" : "") +
-    "</td><td>" + esc(j.agent) + "</td><td>" + (used(j) || kidsOf(j).filter((k) => k.level).slice(0, 6).map((k) => "<div>" + esc(k.agent) + ": " + used(k) + "</div>").join("") || "-") + "</td><td>" + esc(j.mode || j.kind) +
+    "</td><td>" + esc(j.agent) + "</td><td>" + (used(j) || [...new Set(kidsOf(j).filter((k) => k.level).map((k) => "<div>" + esc(k.agent) + ": " + used(k) + "</div>"))].slice(0, 6).join("") || "-") + "</td><td>" + esc(j.mode || j.kind) +
     '</td><td class="n">' + (j.ended ? dur(j.ended - j.started) : "-") + '</td><td class="n">' + dur(S.now - j.started) + " ago</td></tr>").join("") || '<tr><td colspan="7" class="empty">' + (find ? "No job matches." : "No finished job yet.") + "</td></tr>";
   const rk = S.stats.ranking || [], of = (a, b) => (b ? esc(a) + " of " + esc(b) : "-");
   $("ranking").innerHTML = rk.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Model</th><th class="n">Races and juries won</th><th class="n">Reviews: keep</th><th class="n">fix</th><th class="n">discard</th><th class="n">Criteria met</th><th class="n">Applied</th></tr></thead><tbody>' +

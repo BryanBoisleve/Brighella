@@ -6,12 +6,9 @@
 
 [Démarrer](#démarrer) · [Ce que tu peux demander](#ce-que-tu-peux-demander) · [Sécurité](#sécurité) · [Référence](docs/REFERENCE.fr.md) · [English version](README.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/watch-dark.png">
-  <img src=".github/assets/watch-light.png" alt="La page de suivi de Brighella : un job Codex et un swarm de trois agents en cours avec un bouton stop, les jobs récents et l'usage par agent" width="100%">
-</picture>
+<img src=".github/assets/demo.gif" alt="Un vrai essai : trois agents écrivent la même fonction, se notent entre eux, et le meilleur changement est appliqué en un clic depuis la page de suivi" width="100%">
 
-<sub>`brighella watch` suit en direct tous les agents de toutes les conversations, ce qu'ils ont fait et ce qu'ils ont changé. Données d'exemple.</sub>
+<sub>Un vrai essai, accéléré pendant que les agents travaillent : trois agents écrivent la même fonction, se notent sans savoir qui a écrit quoi, et le meilleur changement est appliqué en un clic.</sub>
 
 ## Pourquoi
 

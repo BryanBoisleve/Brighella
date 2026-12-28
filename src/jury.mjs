@@ -91,7 +91,7 @@ export function jury(adapters, a, { base, title, onProgress }) {
     if (!live.length) return { ok: false, error: "every agent failed", body: `No agent answered.${tail}`, footer: "jury: no answer" };
     const table = ranking.map((e) => `${e.score === null ? "-" : `${e.rank}.`} ${e.label}: ${e.score === null ? "not marked" : `${e.score.toFixed(1)}/10`} (job ${e.job.id})${e.marks.map((m) => `\n   - ${m.by}: ${m.score.toFixed(1)}${m.why ? `, ${m.why}` : ""}`).join("")}`).join("\n");
     if (best.length === 1) log("info", { event: "contest", kind: "jury", winner: best[0].job.agent, winnerModel: best[0].job.model, entrants: live.map((e) => ({ agent: e.job.agent, model: e.job.model })) });
-    const head = `Jury of ${live.length}: marks out of 10 (correct counts 3, complete 2, simple 1), without the authors' names. An agent's mark for itself is not counted. The marks are opinions: check the winner against the code.`;
+    const head = live.length === 1 ? "Only one agent answered: there was nothing to compare, so no marks." : `Jury of ${live.length}: marks out of 10 (correct counts 3, complete 2, simple 1), without the authors' names. An agent's mark for itself is not counted. The marks are opinions: check the winner against the code.`;
     const shown = best.length ? best : ranking;
     const why = best.length === 1 ? "Best answer" : best.length ? "Tied for first" : "Not ranked";
     return { ok: true, body: `${head}\n\n${table}${tail}\n\n${shown.map((e) => `## ${why}: ${e.label}\n${e.full}`).join("\n\n")}`,
