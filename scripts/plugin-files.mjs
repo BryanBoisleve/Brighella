@@ -14,4 +14,4 @@ const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
 writeFileSync(manifest, readFileSync(manifest, "utf8").replace(/"version": "[^"]*"/, `"version": "${version}"`));
 
 const out = process.argv[2];
-if (out) for (const f of [".claude-plugin/plugin.json", ".claude-plugin/icon.png", ".mcp.json", "commands", "src", "docs", "README.md", "README.fr.md", "SECURITY.md", "CHANGELOG.md", "LICENSE"]) cpSync(join(root, f), join(out, f), { recursive: true });
+if (out) for (const f of [".claude-plugin/plugin.json", ".claude-plugin/icon.png", ".mcp.json", "commands", "src", "package.json", "docs", "README.md", "README.fr.md", "SECURITY.md", "CHANGELOG.md", "LICENSE"]) cpSync(join(root, f), join(out, f), { recursive: true });

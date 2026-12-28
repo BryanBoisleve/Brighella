@@ -1,6 +1,33 @@
 # Changelog
 
-## 0.5.1
+## 1.0.0
+
+**Results you can rely on**
+- `expect`: a list of points that must be true at the end. Another agent checks each one, and the first agent tries again with what is missing (`max_tries`). What is still not met, or not checked, is always shown.
+- `ask_team mode="jury"`: the agents mark each other's answers or patches without knowing the author. The ranking is computed, and ties are said.
+- `ask_team mode="relay"`: plan, code and review in turn, or your own steps, in a worktree of its own.
+- `setup --auto-review`: another agent reviews what Claude Code changed at the end of each turn. Off by default, with a daily limit.
+
+**Less to type**
+- Recipes: `run_recipe`, `brighella run`, `/brighella:recipe`. Four are included, and yours go in a JSON file.
+- New commands in Claude Code: `/brighella:jury`, `/brighella:relay`, `/brighella:recipe`.
+- `images`: show screenshots to Codex, Claude, Mistral, Grok and Copilot.
+- `short`, `preview` and `wait_on_quota`, to spend less and lose nothing when the quota runs out.
+
+**A page that does more**
+- `brighella watch` shows the steps, changes and request of each job, replays it with any agent, and applies or undoes its change in one click.
+- It ranks the agents on your own tasks: races and juries won, reviews, points met, changes applied. Also in `brighella usage`.
+- Desktop notifications when a long job ends (`notify`, off by default).
+
+**Install**
+- On npm: `npx brighella@latest setup`. The GitHub address still works.
+- As a Claude Code plugin: `/plugin install brighella --marketplace BryanBoisleve/Brighella`.
+- Run `setup` again after updating, for the new commands and so that Codex does not refuse `run_recipe`.
+
+**Changed**
+- What each job was asked is now kept on your machine, readable by you only, to replay it. `keep_prompts=false` turns this off.
+- Tool descriptions are much shorter: your agent spends fewer tokens on them.
+- An agent stopped because it lost a race no longer lowers its success rate.
 
 **The right model and effort for each task**
 - `level` on every ask tool: `quick`, `standard` or `deep`. The agent that leads picks it for each task, and it sets the model and effort of the called agent. Your own `model` setting is kept, and `max_effort` still caps the effort.

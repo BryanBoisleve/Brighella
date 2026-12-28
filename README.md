@@ -11,7 +11,7 @@
   <img src=".github/assets/watch-light.png" alt="The Brighella watch page: a Codex job and a swarm of three agents running with stop buttons, recent jobs, and usage per agent" width="100%">
 </picture>
 
-<sub>`brighella watch` follows every agent of every conversation, live, with a stop button. Shown with sample data.</sub>
+<sub>`brighella watch` follows every agent of every conversation, live, with a what they did and what they changed. Shown with sample data.</sub>
 
 ## Why
 
@@ -28,7 +28,7 @@ You stay in your favourite CLI. It is the one that calls the others.
 You need [Node.js 20+](https://nodejs.org) and at least two of [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and [Google Antigravity CLI](https://antigravity.google) (Gemini), signed in. macOS, Linux and Windows.
 
 ```sh
-npx github:BryanBoisleve/Brighella#semver:x setup --hook
+npx brighella@latest setup --hook
 ```
 
 Setup asks a few security questions, connects the CLIs it finds, and tells you what is left to do: reopen your CLIs, and approve one hook in Codex.
@@ -36,6 +36,8 @@ Setup asks a few security questions, connects the CLIs it finds, and tells you w
 **Or let your agent install it.** Paste this into Claude Code, Codex or Antigravity:
 
 > Install Brighella for me by following https://github.com/BryanBoisleve/Brighella/blob/main/docs/INSTALL.md
+
+**Only Claude Code?** The plugin does it in one line, without setup: `/plugin install brighella --marketplace BryanBoisleve/Brighella`. The others can then be called from Claude Code, but cannot lead.
 
 Then try it:
 
@@ -53,6 +55,9 @@ Just say it in plain words. Your agent picks the right tool.
 | *"Split these three tasks between the agents."* | They run in parallel. Several writing in the same git repo each get their own worktree. |
 | *"Have them debate: should this return null or throw?"* | Each one answers, reads the others, and says what it keeps or changes. |
 | *"Race them on this bug, as a patch."* | All start at once. The first diff wins, and the others are stopped. |
+| *"Ask all of them, and have a jury pick the best answer."* | They mark each other's answers without knowing who wrote them. You get the marks and the ranking. |
+| *"Relay: plan, code, then review this feature."* | One agent after another, in a separate worktree. |
+| *"Have Codex do it, and expect: the tests cover empty input."* | Another agent checks each point. If one is missing, Codex tries again, and you see what is still not met. |
 | *"Ask Codex, and fall back to Gemini if it is out of quota."* | The task moves on by itself if nothing was changed, and the answer says so. |
 
 A real answer, from Claude Code asking the two others *"what is the main risk of running an AI coding agent without a sandbox?"*:
@@ -65,13 +70,17 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 
 - **Any of the three can lead.** Claude Code, Codex and Antigravity each get the others as tools, and sessions can be continued.
 - **Panels and swarms:** `ask_all` for one question to everyone, `ask_swarm` for many tasks at once.
-- **Races and debates:** `ask_team` for the fastest good answer, or for agents that answer each other.
+- **Races, debates, juries and relays:** `ask_team` for the fastest good answer, for agents that answer each other, for a blind ranking, or for plan, code and review in turn.
+- **Checked results:** `expect` lists what must be true at the end, and another agent checks it.
+- **Recipes:** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, or your own in a small JSON file.
 - **The right model for each task:** `quick`, `standard` or `deep` sets the model and effort, and every answer shows what was used.
 - **Roles:** `reviewer`, `security`, `tester`, `skeptic` and more, or your own in a text file.
-- **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split`, `/brighella:jobs`.
+- **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`.
 - **Three ways to edit:** in your folder with an undo command, as a patch, or on a separate git branch.
-- **Cross review:** on demand, or automatically after every change.
-- **Live page and numbers:** `brighella watch` to follow and stop jobs, `brighella usage` for calls, failures, time, tokens and models per agent.
+- **Cross review:** on demand, after every change of an agent, or after every turn of Claude Code itself (`setup --auto-review`).
+- **Images:** show a screenshot or a mockup to Codex, Claude, Mistral, Grok or Copilot.
+- **A page to follow it all:** `brighella watch` shows each step, replays a job with another agent, applies or undoes a patch in one click, and ranks the agents on your own tasks.
+- **Quota care:** a preview before sending, short answers, a fallback agent, or a job that waits for the quota to come back.
 - **Your limits:** calls per hour and per day, reasoning effort, tasks at once, forbidden paths.
 - **Light:** no dependencies, no server to host, no account to create.
 
@@ -98,7 +107,7 @@ What an agent reads goes to its own provider, as when you use its CLI directly. 
 | GitHub Copilot | no | yes | Off by default: its limits are enforced by the Copilot CLI, not by an OS sandbox. |
 | Mistral Vibe | no | yes | Off by default: its limits are enforced by the Vibe CLI, not by an OS sandbox. |
 
-Turn one on with `npx github:BryanBoisleve/Brighella#semver:x config set grok.enabled true` (or `copilot`, `mistral`).
+Turn one on with `npx brighella@latest config set grok.enabled true` (or `copilot`, `mistral`).
 
 Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it.
 
@@ -108,7 +117,7 @@ Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it
 
 **Does it send my code somewhere?** Brighella itself sends nothing. It starts the official CLIs on your machine, and each one talks to its own provider.
 
-**Can I change my mind?** `npx github:BryanBoisleve/Brighella#semver:x config security` asks the questions again. `npx github:BryanBoisleve/Brighella#semver:x uninstall` removes everything and restores the files it edited.
+**Can I change my mind?** `npx brighella@latest config security` asks the questions again. `npx brighella@latest uninstall` removes everything and restores the files it edited.
 
 ## Documentation
 

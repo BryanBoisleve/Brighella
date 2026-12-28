@@ -11,7 +11,7 @@
   <img src=".github/assets/watch-light.png" alt="La page de suivi de Brighella : un job Codex et un swarm de trois agents en cours avec un bouton stop, les jobs récents et l'usage par agent" width="100%">
 </picture>
 
-<sub>`brighella watch` suit en direct tous les agents de toutes les conversations, avec un bouton stop. Données d'exemple.</sub>
+<sub>`brighella watch` suit en direct tous les agents de toutes les conversations, ce qu'ils ont fait et ce qu'ils ont changé. Données d'exemple.</sub>
 
 ## Pourquoi
 
@@ -28,7 +28,7 @@ Tu restes dans ta CLI préférée. C'est elle qui appelle les autres.
 Il te faut [Node.js 20 ou plus](https://nodejs.org) et au moins deux CLI connectées parmi [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) et [Google Antigravity CLI](https://antigravity.google) (Gemini). macOS, Linux et Windows.
 
 ```sh
-npx github:BryanBoisleve/Brighella#semver:x setup --hook
+npx brighella@latest setup --hook
 ```
 
 Setup pose quelques questions de sécurité, connecte les CLI qu'il trouve, puis te dit ce qu'il te reste à faire : rouvrir tes CLI et approuver un hook dans Codex.
@@ -36,6 +36,8 @@ Setup pose quelques questions de sécurité, connecte les CLI qu'il trouve, puis
 **Ou laisse ton agent l'installer.** Colle ceci dans Claude Code, Codex ou Antigravity :
 
 > Installe Brighella en suivant https://github.com/BryanBoisleve/Brighella/blob/main/docs/INSTALL.md
+
+**Seulement Claude Code ?** Le plugin s'installe en une ligne, sans setup : `/plugin install brighella --marketplace BryanBoisleve/Brighella`. Claude Code peut alors appeler les autres, mais eux ne peuvent pas diriger.
 
 Puis essaie :
 
@@ -53,19 +55,26 @@ Dis-le simplement. Ton agent choisit le bon outil.
 | *« Répartis ces trois tâches entre les agents. »* | Elles tournent en parallèle. S'ils sont plusieurs à écrire dans le même dépôt git, chacun a son worktree. |
 | *« Fais-les débattre : faut-il renvoyer null ou lever une erreur ? »* | Chacun répond, lit les autres, puis dit ce qu'il garde ou change. |
 | *« Fais la course sur ce bug, en patch. »* | Tous partent en même temps. Le premier diff gagne, les autres sont arrêtés. |
+| *« Demande à tous, et qu'un jury choisisse la meilleure réponse. »* | Ils notent les réponses des autres sans savoir de qui elles viennent. Tu as les notes et le classement. |
+| *« En relais : plan, code, puis relecture de cette fonctionnalité. »* | Un agent après l'autre, dans un worktree à part. |
+| *« Que Codex le fasse, et exige que les tests couvrent l'entrée vide. »* | Un autre agent vérifie chaque point. S'il en manque un, Codex recommence, et tu vois ce qui n'est toujours pas rempli. |
 | *« Demande à Codex, et passe à Gemini s'il n'a plus de quota. »* | La tâche change d'agent toute seule si rien n'a été modifié, et la réponse le dit. |
 
 ## Fonctionnalités
 
 - **N'importe lequel des trois peut diriger.** Claude Code, Codex et Antigravity reçoivent chacun les autres comme outils, et les sessions peuvent être reprises.
 - **Avis groupés et tâches parallèles :** `ask_all` pour une question à tout le monde, `ask_swarm` pour plusieurs tâches à la fois.
-- **Courses et débats :** `ask_team` pour la bonne réponse la plus rapide, ou pour des agents qui se répondent.
+- **Courses, débats, jurys et relais :** `ask_team` pour la bonne réponse la plus rapide, pour des agents qui se répondent, pour un classement à l'aveugle, ou pour enchaîner plan, code et relecture.
+- **Résultats vérifiés :** `expect` liste ce qui doit être vrai à la fin, et un autre agent le contrôle.
+- **Recettes :** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, ou les tiennes dans un petit fichier JSON.
 - **Le bon modèle pour chaque tâche :** `quick`, `standard` ou `deep` fixe le modèle et l'effort, et chaque réponse indique ce qui a servi.
 - **Rôles :** `reviewer`, `security`, `tester`, `skeptic` et d'autres, ou les tiens dans un fichier texte.
-- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split`, `/brighella:jobs`.
+- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`.
 - **Trois façons de modifier :** dans ton dossier avec une commande d'annulation, en patch, ou sur une branche git à part.
-- **Relecture croisée :** à la demande, ou automatiquement après chaque modification.
-- **Suivi en direct et chiffres :** `brighella watch` pour suivre et arrêter les jobs, `brighella usage` pour les appels, échecs, durées, tokens et modèles par agent.
+- **Relecture croisée :** à la demande, après chaque modification d'un agent, ou après chaque tour de Claude Code lui-même (`setup --auto-review`).
+- **Images :** montre une capture ou une maquette à Codex, Claude, Mistral, Grok ou Copilot.
+- **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et classe les agents sur tes propres tâches.
+- **Quota ménagé :** un aperçu avant l'envoi, des réponses courtes, un agent de secours, ou un job qui attend le retour du quota.
 - **Tes limites :** appels par heure et par jour, effort de réflexion, tâches simultanées, chemins interdits.
 - **Léger :** aucune dépendance, aucun serveur à héberger, aucun compte à créer.
 
@@ -92,7 +101,7 @@ Le code lu par un agent part chez son fournisseur, comme quand tu utilises sa CL
 | GitHub Copilot | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Copilot, pas par un bac à sable système. |
 | Mistral Vibe | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Vibe, pas par un bac à sable système. |
 
-Pour en activer un : `npx github:BryanBoisleve/Brighella#semver:x config set grok.enabled true` (ou `copilot`, `mistral`).
+Pour en activer un : `npx brighella@latest config set grok.enabled true` (ou `copilot`, `mistral`).
 
 ## Questions
 
@@ -100,7 +109,7 @@ Pour en activer un : `npx github:BryanBoisleve/Brighella#semver:x config set gro
 
 **Est-ce que mon code part quelque part ?** Brighella n'envoie rien lui-même. Il lance les CLI officielles sur ta machine, et chacune parle à son propre fournisseur.
 
-**Et si je change d'avis ?** `npx github:BryanBoisleve/Brighella#semver:x config security` repose les questions. `npx github:BryanBoisleve/Brighella#semver:x uninstall` retire tout et remet les fichiers modifiés comme avant.
+**Et si je change d'avis ?** `npx brighella@latest config security` repose les questions. `npx brighella@latest uninstall` retire tout et remet les fichiers modifiés comme avant.
 
 ## Documentation
 

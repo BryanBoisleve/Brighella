@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { sandbox, cli } from "./helpers.mjs";
 import { COMMANDS, commandText } from "../src/commands.mjs";
 
@@ -28,4 +29,16 @@ test("setup with the plugin installed: no second server, no second set of comman
   assert.ok(!existsSync(join(s.home, ".claude", "commands", "brighella")));
   const calls = existsSync(env.FAKE_ARGS_FILE) ? readFileSync(env.FAKE_ARGS_FILE, "utf8") : "";
   assert.ok(!calls.includes("add-json"), calls);
+});
+
+test("the plugin alone starts and answers", async () => {
+  const s = sandbox(), out = join(s.root, "plugin");
+  mkdirSync(out);
+  const before = readFileSync(join(root, "commands", "ask.md"), "utf8");
+  assert.equal(spawnSync(process.execPath, [join(root, "scripts", "plugin-files.mjs"), out], { encoding: "utf8" }).status, 0);
+  assert.equal(readFileSync(join(root, "commands", "ask.md"), "utf8").replaceAll("\r\n", "\n"), before.replaceAll("\r\n", "\n"));
+  assert.ok(!existsSync(join(out, "bin")), "claude.ai refuses a bin/ folder");
+  const [entry, ...args] = json(".mcp.json").mcpServers.brighella.args;
+  const r = spawnSync(process.execPath, [entry.replace("${CLAUDE_PLUGIN_ROOT}", out), ...args], { env: s.env, encoding: "utf8", input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' });
+  assert.match(r.stdout, /"ask_codex"/, r.stderr);
 });

@@ -44,6 +44,7 @@ An adapter is a default-exported object:
 | `openArgs(o, caps)` | Optional: arguments that open a session in the CLI's interactive mode, for `brighella open`. |
 | `beforeResume(bin, id, caps)`, `archive(bin, id, caps)` | Optional: keep called sessions out of the user's session list, and bring one back before it is continued. |
 | `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex, Grok). Such a write session is only continued with `write=true`. |
+| `images` | Optional: how it sees an image. `"option"`: `build` passes `images` to the CLI; `"read"`: its reading tool opens any path; `"cwd"`: only inside the folder. Without it, `images` is refused. |
 
 The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets the lock hook recognise the agent's own edits); keep the inherited environment otherwise.
 

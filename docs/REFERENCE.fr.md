@@ -21,11 +21,11 @@ Brighella n'a aucune dépendance.
 ## Installation
 
 ```sh
-npx github:BryanBoisleve/Brighella#semver:x setup     # ajouter --hook pour le verrou des modifications (voir Filets de sécurité)
-npx github:BryanBoisleve/Brighella#semver:x doctor    # vérifier que tout est en place
+npx brighella@latest setup     # ajouter --hook pour le verrou des modifications (voir Filets de sécurité)
+npx brighella@latest doctor    # vérifier que tout est en place
 ```
 
-`#semver:x` désigne la dernière [version publiée](https://github.com/BryanBoisleve/Brighella/releases), pas le code en cours sur `main`. Pour une version précise, utilise son tag, par exemple `#v0.4.1`. Une fois le paquet publié sur npm, `npx brighella setup` fera la même chose. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.0.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
@@ -42,17 +42,25 @@ Dans un terminal, `setup` pose ensuite les **questions de sécurité**. D'abord 
 
 Puis, si tu veux, chaque réglage : écriture, patch, worktree, recherche web, arrière-plan, chemins interdits en plus, `strict_read`, agents proposés, effort maximal, appels par heure et par jour, tâches en parallèle, relecteur et repli par défaut. Pour les reposer : `brighella config security`.
 
+### En plugin Claude Code
+
+```
+/plugin install brighella --marketplace BryanBoisleve/Brighella
+```
+
+Il apporte le serveur et les commandes `/brighella:` à Claude Code seulement : les autres CLI peuvent être appelées, mais pas diriger. Pour elles, pour le hook, la relecture automatique et les questions de sécurité, lance `setup` : il voit le plugin et n'ajoute rien en double.
+
 ### Après setup
 
 1. **Quitte et rouvre chaque fenêtre de CLI** (Claude Code, Codex, Antigravity). Une fenêtre ouverte avant setup garde l'ancienne version.
 2. **Avec `--hook`, approuve le hook dans Codex :** tape `/hooks`, ouvre `PreToolUse` et approuve « Brighella folder lock ». Codex l'ignore tant que ce n'est pas fait. S'il affiche 0 installé, ce Codex n'a pas été redémarré.
-3. **Vérifie :** `npx github:BryanBoisleve/Brighella#semver:x doctor`. Il dit ce qu'il reste à faire, s'il reste quelque chose.
+3. **Vérifie :** `npx brighella@latest doctor`. Il dit ce qu'il reste à faire, s'il reste quelque chose.
 
-Les commandes ci-dessous s'écrivent `brighella ...`. Sans installation globale, utilise `npx github:BryanBoisleve/Brighella#semver:x ...`, ou `node Brighella/bin/brighella.mjs ...` depuis un clone git.
+Les commandes ci-dessous s'écrivent `brighella ...`. Sans installation globale, utilise `npx brighella@latest ...`, ou `node Brighella/bin/brighella.mjs ...` depuis un clone git.
 
 ### Mettre à jour
 
-Relance `npx github:BryanBoisleve/Brighella#semver:x setup --yes` (tes réglages sont gardés), ou `git pull` dans un clone git. Rouvre ensuite les CLI. Avec npx, le chemin du hook change avec la version : Codex redemande donc de l'approuver.
+Relance `npx brighella@latest setup --yes` (tes réglages sont gardés), ou `git pull` dans un clone git. Rouvre ensuite les CLI. Avec npx, le chemin du hook change avec la version : Codex redemande donc de l'approuver.
 
 ### Options
 
@@ -61,6 +69,7 @@ Seules les CLI trouvées sont configurées, chacune avec les outils des autres. 
 - `--only claude|codex|gemini`
 - `--hook` / `--no-hook`
 - `--commands` / `--no-commands` : les commandes `/brighella:` de Claude Code (activées par défaut)
+- `--auto-review` / `--no-auto-review` : voir [Relecture automatique](#relecture-automatique) (désactivée par défaut)
 - `--dry-run`
 - `--profile careful|balanced|open` : sans questions
 - `--yes` : garde les réglages actuels
@@ -78,12 +87,17 @@ Il suffit de demander, dans l'un ou l'autre :
 
 Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `write` (écriture dans `cwd`, défaut false) ; `web_search` (défaut false) ; `session_id` pour reprendre une session ; `level`, `effort` et `model` (voir plus bas) ; `subagents` (Codex) ; `timeout_s` ; `background` pour obtenir un `job_id` tout de suite et lire le résultat avec `get_job`.
 
-Nouveaux paramètres :
+Autres paramètres :
 
 - `patch` : l'agent modifie une copie jetable, ton dossier n'est jamais touché. Tu reçois le diff et un fichier patch (`git -C <dossier> apply <patch>`).
 - `worktree` : dépôts git seulement. L'agent travaille dans son propre worktree, sur la branche `brighella/<job>`, sans verrouiller ton dossier.
 - `review_by` : après une écriture qui a changé des fichiers, le diff est relu par cet agent, en lecture seule, et sa relecture est ajoutée à la réponse.
 - `fallback` : une liste d'agents. Si l'agent échoue sur un quota ou une limite et n'a rien changé, la même tâche part au suivant.
+- `expect` : jusqu'à 10 points qui doivent être vrais à la fin (voir [Résultats vérifiés](#résultats-vérifiés)), avec `max_tries` essais au plus.
+- `images` : jusqu'à 5 images (png, jpg, gif, webp), en chemins absolus. Pas pour Gemini.
+- `short` : la réponse revient en résumé, et `get_job` donne le tout.
+- `preview` : n'envoie rien, montre l'agent, le modèle, l'effort, les droits et la taille, et avertit si la demande semble contenir une clé.
+- `wait_on_quota` : avec `background`, si le quota est épuisé, le job attend son retour puis repart, `quota_wait_max_h` au plus. Il s'arrête si sa CLI est fermée ; tu peux alors le rejouer depuis `brighella watch`.
 
 Outils en plus, dans chaque serveur :
 
@@ -92,6 +106,9 @@ Outils en plus, dans chaque serveur :
 - `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)` : plusieurs agents ensemble sur une même question, sans jamais modifier ton dossier.
   - `mode="race"` (course) : tous partent en même temps, la première bonne réponse gagne, les autres sont arrêtés. Avec `patch=true`, c'est le premier diff qui gagne. Les agents arrêtés ont quand même consommé un peu de quota.
   - `mode="debate"` (débat) : 2 à 4 agents répondent, puis chacun lit les autres et dit ce qu'il garde ou change. `rounds` vaut 2 (défaut) ou 3. Cela coûte agents x tours appels.
+  - `mode="jury"` : 2 à 4 agents répondent (ou font un patch, avec `patch=true`), puis notent de 0 à 10 les réponses des autres (juste, complète, simple) sans savoir de qui elles viennent. La note qu'un agent se donne ne compte pas. Brighella calcule le classement et signale les égalités. Cela coûte agents x 2 appels.
+  - `mode="relay"` (relais) : des étapes dans l'ordre, chacune lisant les résultats précédents. Par défaut plan, code, relecture ; ou tes `steps`, 2 à 6 fois `{ agent, prompt, role?, level?, write? }`. Dans un dépôt git, elles partagent un worktree sur sa propre branche. Une étape qui échoue arrête le relais et garde ce qui est fait.
+- `run_recipe(name, input?, cwd)` : voir [Recettes](#recettes).
 - `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, ce qu'un job en écriture, patch ou worktree a modifié, et répond KEEP, FIX ou DISCARD avec les problèmes en fichier:ligne. Par défaut, le relecteur n'est pas l'auteur. `review_by` fait la même chose automatiquement, juste après l'écriture.
 - `list_jobs` : les jobs en cours et récents de toutes les conversations.
 - `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
@@ -108,15 +125,44 @@ Niveaux : l'agent qui dirige choisit un `level` pour chaque tâche, qui fixe le 
 
 Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
 
-Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split` et `/brighella:jobs`.
+Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe` et `/brighella:jobs`.
 
-Suivre et mesurer :
+### Résultats vérifiés
+
+`expect` prend une liste de points, par exemple `["parse('') renvoie null", "aucune nouvelle dépendance"]`. Quand l'agent a fini, un autre compare chaque point à la réponse et au diff, en lecture seule, et rend `PASS` ou `FAIL` avec une raison. Un point sans verdict clair est marqué `NOT CHECKED`, jamais rempli. Si un point échoue, l'agent reçoit la liste et reprend sa session, `max_tries` essais en tout. La réponse commence par le tableau, y compris ce qui n'est toujours pas rempli.
+
+C'est l'avis d'un second modèle, pas une preuve : il ne lance aucun test.
+
+### Recettes
+
+Un appel préparé une fois pour toutes : `pre-release` (tous relisent les changements en cours), `build-and-check` (plan, code, relecture), `second-opinion` (débat sur une décision), `find-bug` (plusieurs agents cherchent la cause, un jury classe leurs réponses).
+
+Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agent, ou avec `brighella run <nom> "de quoi il s'agit"` dans un terminal. `brighella recipes` les liste. Les tiennes vont dans `~/.config/brighella/recipes/<nom>.json` : voir l'exemple de la [référence anglaise](REFERENCE.md#recipes).
+
+### Relecture automatique
+
+`brighella setup --auto-review` ajoute un hook à Claude Code. Quand Claude termine un tour en laissant des changements non commités dans un dépôt git, un autre agent les relit. Si tout va bien, tu ne vois rien. Sinon, Claude reçoit les problèmes et continue. C'est désactivé par défaut, car chaque relecture consomme le quota de cet agent.
+
+- Une relecture par tour, jamais deux fois pour les mêmes changements, et `auto_review_per_day` au plus (20).
+- `auto_review_by` choisit le relecteur.
+- Si la relecture échoue ou dépasse 5 minutes, Claude s'arrête comme d'habitude.
+
+### Suivi
 
 ```sh
-brighella watch   # page locale (127.0.0.1, jeton aléatoire) : jobs en cours, modèle et effort, dernière étape, tâches, réponses, stats, bouton stop
+brighella watch   # page locale (127.0.0.1, jeton aléatoire) : voir plus bas
 brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens, coût et modèles, par agent (--days N, --json ; alias : stats)
 brighella open <job_id>   # reprend à la main la session d'un appel, dans la CLI de l'agent
 ```
+
+Sur la page de `brighella watch`, ouvre un job pour voir sa réponse, ses changements, ses étapes (**Play** les déroule) et ce qui lui a été demandé. De là, tu peux :
+
+- **appliquer** le changement d'un job en patch ou en worktree (**Apply the change**), puis l'**annuler** (**Undo the change**). Les deux sont refusés, sans toucher à rien, si ces fichiers ont changé depuis ;
+- le **rejouer** (**Replay**) avec le même agent ou un autre, à un autre niveau, après un aperçu. Un appel qui modifiait des fichiers est rejoué en patch.
+
+**Agents on your own tasks** compte, par agent et par modèle, les courses et jurys gagnés, les relectures KEEP, FIX ou DISCARD, les points d'`expect` remplis et les changements appliqués. Avec peu de cas, cela dit peu : les nombres sont toujours affichés. Un job rejoué tourne dans `brighella watch` : fermer la page dans le terminal l'arrête.
+
+Réglages liés : `notify` (notification quand un job de plus d'une minute se termine, désactivée par défaut), `keep_prompts` (garder ce qui a été demandé, pour pouvoir rejouer), `short_answers`.
 
 Les sessions Codex lancées par Brighella sont archivées après chaque appel, pour ne pas remplir ta liste Codex (réglage `archive_sessions`). Elles peuvent toujours être reprises. `brighella open` les rouvre avec les bons droits, en lecture seule sauf avec `--write`. Ouvertes depuis la liste de Codex, elles échouent avec « Could not load saved permission profile `brighella` ».
 
@@ -157,12 +203,12 @@ brighella config set claude.model sonnet      # Codex appelle Claude avec Sonnet
 brighella config reset codex.allow_write
 ```
 
-Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>`, `gemini.<clé>`, `mistral.<clé>`, `grok.<clé>` et `copilot.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [référence anglaise](REFERENCE.md#settings).
+Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>`, `gemini.<clé>`, `mistral.<clé>`, `grok.<clé>` et `copilot.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans la [référence anglaise](REFERENCE.md#settings).
 
 ## Désinstallation
 
 ```sh
-npx github:BryanBoisleve/Brighella#semver:x uninstall
+npx brighella@latest uninstall
 ```
 
 Retire les enregistrements, les hooks et la copie, et remet comme avant les fichiers modifiés par `setup`. Le fichier de réglages est gardé.

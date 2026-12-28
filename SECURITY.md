@@ -9,7 +9,8 @@ Brighella runs locally. It sends nothing anywhere itself: it starts the official
 - When Gemini is called, the prompt and every file it reads go to Google.
 - When Mistral is called (off by default), the prompt and every file it reads go to Mistral.
 - When Grok is called (off by default), they go to xAI. When Copilot is called (off by default), they go to GitHub and the provider of the model it picks.
-- `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider.
+- `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider. So do `expect`, a jury with `patch=true`, a relay, recipes that use `{{diff}}`, and the automatic review of `setup --auto-review`, which sends your uncommitted changes, without the files `deny_paths` names.
+- `images` sends the images you name.
 
 So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
 
@@ -58,7 +59,8 @@ So a file one of them would not have sent can reach the other provider. Keep tha
   - Nothing is applied to your folder unless you apply the patch or take the commit yourself.
 - A session is continued read-only unless `write=true`, and only in its own folder when it was a write session. Codex and Grok keep the rights a session was created with: Brighella refuses to continue one of their write sessions, or one it does not know, without `write=true`.
 - `ask_team` never edits your folder: read-only calls, or patch copies for a race. In a debate, the answers of an agent are given to the others as material to judge, but a model can still be influenced by what it reads.
-- `review_by`: the reviewer is always called read-only.
+- A jury reads or makes patches, never edits your folder. A relay that writes works in a worktree. The checker of `expect` is read-only.
+- `review_by` and the automatic review: the reviewer is always called read-only.
 - `fallback`: a task moves to another agent only when the first one changed nothing, files ignored by git included (`node_modules` and the like are not looked at).
 - Brighella runs git itself, outside the agents' sandbox, for checkpoints, patches and worktrees. Hooks, `core.fsmonitor`, signing, external diff tools and the filters of the repository's own configuration are turned off. Filters of your global git configuration (git-lfs) still run.
 - If your settings cannot be read, calls are refused instead of using the defaults.
@@ -72,9 +74,12 @@ Brighella's own protections (deny rules, permission profiles, folder lock, check
 
 ## Other protections
 
+- The automatic review (off by default) is a hook that runs when Claude Code ends a turn. What the reviewer writes is given to Claude, which may then edit files with the rights your session has. So text hidden in a repository could try to influence Claude through the reviewer, as it could directly. Nothing is reviewed inside an agent called by Brighella.
 - Loop guard: an agent started by Brighella cannot call back through Brighella (`max_depth`, checked through an environment variable and the process tree).
-- `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). The page shows job titles (the first 120 characters of each prompt) and answers, which are stored in the state folder anyway.
-- The log holds metadata only (time, duration, exit code, options, token usage), never prompts or answers. The state folder is readable by your user only. Full answers are stored there for `get_job` and deleted after `retention_days`.
+- `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). Its buttons (stop, replay, apply, undo) also need the token in a header and the page's own `Origin`, so another site cannot press them. The page loads nothing from outside, and what agents wrote is shown as text. Anyone who has the full address of the page and can reach it, so a program running as you, can use it until you close it.
+- **Apply** runs `git apply` on the patch of that job in the folder it was made from, after a check that it applies whole. **Replay** never edits your folder: a call that did is replayed as a patch.
+- The log holds metadata only (time, duration, exit code, options, token usage), never prompts or answers. The state folder is readable by your user only. Full answers are stored there for `get_job`, with what each job was asked (`keep_prompts=false` turns this off) and its steps. All of it is deleted after `retention_days`.
+- Notifications (off by default) give the agent and the result, never the task.
 - The edit hook (`setup --hook`) is a safety net, not a sandbox. It covers the masters' edit tools, not files written by shell commands, and lets the edit through if it fails. Codex runs it only once you trusted it with `/hooks`; `brighella doctor` tells you when it is not trusted.
 - `setup` backs up every file it edits (`*.bak-brighella`): Claude Code's `settings.json`, Codex's `config.toml` and `hooks.json`, Antigravity's `mcp_config.json`, `settings.json` and `hooks.json`. It only touches its own entries.
 
