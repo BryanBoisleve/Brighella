@@ -46,6 +46,12 @@ test("resolveLaunch: Brighella's test shims, .exe files, unreadable shims", () =
   assert.deepEqual(resolveLaunch("/usr/bin/codex", ["x"], { platform: "darwin" }), { cmd: "/usr/bin/codex", args: ["x"], shell: false });
 });
 
+test("resolveLaunch: shims with a full path start the program itself", () => {
+  const o = (text) => ({ platform: "win32", read: () => text, exists: () => true, node: "N" });
+  assert.deepEqual(resolveLaunch("C:\\s\\codex.cmd", ['a "b" 50%'], o('@"C:\\Users\\Zo\u00e9 B\\scoop\\codex.exe" %*')), { cmd: "C:\\Users\\Zo\u00e9 B\\scoop\\codex.exe", args: ['a "b" 50%'], shell: false });
+  assert.deepEqual(resolveLaunch("C:\\s\\codex.cmd", ["x"], o('@echo off\r\n"C:\\node\\node.exe" "C:\\cli\\codex.mjs" %*')), { cmd: "N", args: ["C:\\cli\\codex.mjs", "x"], shell: false });
+});
+
 test("a prompt never goes through cmd.exe", () => {
   const o = { platform: "win32", read: () => "@echo off\r\nsomething else", exists: () => false };
   for (const p of ["50%", 'say "hi"', "two\nlines"]) assert.throws(() => resolveLaunch("C:\\x\\tool.cmd", ["-p", p], o), /cannot start safely/);

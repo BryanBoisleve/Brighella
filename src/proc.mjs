@@ -53,6 +53,9 @@ export function resolveLaunch(bin, args = [], { platform = process.platform, rea
     const script = resolvePath(dirname(bin), rel.replace(/\\/g, "/"));
     if (exists(script)) return { cmd: node, args: [script, ...args], shell: false };
   }
+  // Shims with the full path of the program (Scoop and others).
+  const full = [...text.matchAll(/"([A-Za-z]:[\\/][^"%]+\.(?:exe|[cm]?js))"/gi)].map((m) => m[1]).filter((t) => !/[\\/]node\.exe$/i.test(t)).pop();
+  if (full && exists(full)) return /\.exe$/i.test(full) ? { cmd: full, args, shell: false } : { cmd: node, args: [full, ...args], shell: false };
   // cmd.exe would expand %VAR% and cut at a line break, whatever the quoting: never with a prompt.
   if (args.some((a) => /["%\r\n]/.test(String(a)))) throw new Error(`${bin} is a script Brighella cannot start safely. Set the path of the real program (.exe, or the npm install) with \`brighella config\`.`);
   return { cmd: `"${bin}"`, args: args.map(cmdQuote), shell: true };

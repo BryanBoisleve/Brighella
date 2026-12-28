@@ -200,11 +200,7 @@ test("fallback: a quota error moves the task to the next agent", async () => {
   const srv = server("ask_codex,ask_gemini", { ...s.env, BRIGHELLA_CODEX_BIN: fake("codex") });
   try {
     // Only Codex fails: its fake reads FAKE_QUOTA; the others read it too, so give it to Codex alone.
-    const quotaCodex = join(s.root, "codex-quota");
-    mkdirSync(quotaCodex);
-    const wrapper = join(quotaCodex, process.platform === "win32" ? "codex.cmd" : "codex");
-    if (process.platform === "win32") writeFileSync(wrapper, `@echo off\r\nset FAKE_QUOTA=1\r\n"${fake("codex")}" %*\r\n`);
-    else { writeFileSync(wrapper, `#!/bin/sh\nFAKE_QUOTA=1 exec "${fake("codex")}" "$@"\n`); spawnSync("chmod", ["+x", wrapper]); }
+    const wrapper = special(s, "codex", `process.env.FAKE_QUOTA = "1"; real();`);
     srv.kill();
     const srv2 = server("ask_codex,ask_gemini", { ...s.env, BRIGHELLA_CODEX_BIN: wrapper });
     try {
