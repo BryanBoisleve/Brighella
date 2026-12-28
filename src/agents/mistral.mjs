@@ -1,49 +1,72 @@
 // Adapter: Mistral Vibe CLI (`vibe -p`, Mistral models) as the called agent.
 //
 // Vibe has no OS sandbox: its limits are enforced by the CLI itself. Brighella keeps it off by
-// default (setting `enabled`) and narrows it as far as Vibe allows:
-//   - a Brighella-owned VIBE_HOME (state dir), so no user MCP server, no telemetry, the same
-//     settings for every call; the user's ~/.vibe/.env (API key) is copied in;
-//   - outside_workdir = "deny": file and shell tools may not reach outside cwd;
-//   - bash is never allowed, read-only calls also lose write_file and edit, web tools only with
-//     web_search=true;
-//   - approval policy accept-edits: anything that would need an approval is refused in
-//     programmatic mode.
-// Network is not cut and deny_paths inside cwd are not enforced by an OS sandbox: Brighella
-// refuses a cwd inside a denied folder, Vibe itself asks (so refuses, headless) before .env files.
+// default (setting `enabled`) and starts it with a strict configuration of its own, written for
+// each call in a temporary VIBE_HOME. Checked live with Vibe 3.2.9 (npm run test:live):
+//   - no shell tool, also from inside run_typescript; no subagent, MCP server or connector;
+//   - read-only calls: write_file and edit are refused; web tools only with web_search=true;
+//   - outside_workdir = "deny": file tools refuse any path outside cwd, symlinks included;
+//   - deny_paths become the denylist of every file tool;
+//   - the folder is not trusted: a .vibe/config.toml in the project cannot loosen any of this;
+//   - from the user's own Vibe settings only the model, provider and certificate settings are
+//     kept; VIBE_* environment variables are dropped.
 import { spawnSyncBin } from "../proc.mjs";
 import { stateDir } from "../paths.mjs";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, dirname, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 
 const capsCache = new Map();
+// Sessions outlive the call (session_id), its settings do not.
 export const vibeHome = () => process.env.BRIGHELLA_VIBE_HOME || join(stateDir(), "vibe-home");
 const userVibeHome = () => process.env.VIBE_HOME_USER || join(homedir(), ".vibe");
 
-// Top-level keys Brighella sets; the user's own values for them are dropped.
-const OURS = ["enable_telemetry", "default_approval_policy", "outside_workdir", "enable_mcp", "enable_connectors",
-  "enable_subagents", "enable_background_processes", "bypass_tool_permissions", "enable_auto_approve", "enable_auto_update", "enable_update_checks"];
-// Every shell tool of Vibe (3.2: bash, git_bash, powershell and their _output/_stdin/_sessions/_log_file helpers).
+const SHELLS = ["bash", "git_bash", "powershell"];
+// Every shell tool of Vibe (with their _output/_stdin/_sessions/_log_file helpers).
 const SHELL_TOOLS = ["re:^(bash|git_bash|powershell)(_|$)"];
+const FILE_TOOLS = ["read_file", "write_file", "edit"];
+const WRITE_TOOLS = ["write_file", "edit"];
+const WEB_TOOLS = ["web_fetch", "web_search"];
 
-// The user's config.toml without MCP servers and without the keys we set, ours first.
-export function vibeConfig(userText = "") {
-  const out = [];
-  let skip = false, inTable = false;
+// What is kept from the user's config.toml: how to reach which model. Nothing about permissions.
+const KEEP_KEYS = /^(active_model|enable_system_trust_store|client_cert|client_key|client_key_passphrase|api_timeout)$/;
+const KEEP_TABLES = /^(providers|models)(\.|$)/;
+export function keptSettings(userText = "") {
+  const top = [], tables = [];
+  let table = false, keep = false;
   for (const line of userText.split("\n")) {
-    const h = line.match(/^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/);
-    if (h) { inTable = true; skip = /^mcp_servers?\b/.test(h[1]) || /^connectors\b/.test(h[1]) || /^tools\.(bash|git_bash|powershell)\b/.test(h[1]); }
-    if (skip) continue;
-    if (!inTable) {
-      const k = (line.match(/^\s*([\w.-]+)\s*=/) || [])[1];
-      if (k && OURS.includes(k)) continue;
+    const h = line.match(/^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/);
+    if (h) { table = true; keep = KEEP_TABLES.test(h[1]); }
+    else if (!table) {
+      const k = (line.match(/^\s*([\w."'-]+)\s*=/) || [])[1];
+      if (k) keep = KEEP_KEYS.test(k);
     }
-    out.push(line);
+    if (keep && line.trim()) (table ? tables : top).push(line);
   }
+  return { top, tables };
+}
+
+// deny_paths -> patterns Vibe matches against the full path ("*" also crosses folders there).
+export function denylist(denyPaths) {
+  const out = [];
+  for (const raw of denyPaths || []) {
+    const p = raw.trim();
+    if (!p) continue;
+    const abs = p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : null;
+    if (abs) { const dir = abs.replace(/[\\/]\*\*$/, ""); out.push(dir, join(dir, "*")); }
+    else out.push(`*/${p.replace(/^\*\*\//, "")}`);
+  }
+  return [...new Set(out)];
+}
+
+const t = (v) => (Array.isArray(v) ? `[${v.map(t).join(", ")}]` : JSON.stringify(v)); // TOML value
+export function vibeConfig(userText, o) {
+  const { top, tables } = keptSettings(userText);
+  const deny = denylist(o.denyPaths);
+  const tool = (name, permission, extra = []) => [`[tools.${name}]`, `permission = ${t(permission)}`, ...extra, ""];
   return [
-    "# Written by Brighella for its Mistral calls. Edit ~/.vibe/config.toml instead.",
+    "# Written by Brighella for one Mistral call.",
     "enable_telemetry = false",
     'default_approval_policy = "accept-edits"',
     'outside_workdir = "deny"',
@@ -55,29 +78,31 @@ export function vibeConfig(userText = "") {
     "enable_auto_approve = false",
     "enable_auto_update = false",
     "enable_update_checks = false",
-    out.join("\n").trim(),
+    ...top,
     "",
-    ...["bash", "git_bash", "powershell"].flatMap((t) => [`[tools.${t}]`, 'permission = "never"', ""]),
+    "[session_logging]",
+    `save_dir = ${t(join(vibeHome(), "sessions"))}`,
+    "",
+    ...SHELLS.flatMap((x) => tool(x, "never")),
+    ...FILE_TOOLS.flatMap((x) => tool(x, x === "read_file" || o.write ? "always" : "never", [`denylist = ${t(deny)}`])),
+    ...WEB_TOOLS.flatMap((x) => tool(x, o.webSearch ? "always" : "never", x === "web_fetch" && !o.webSearch ? ['source = "off"'] : [])),
+    ...tables,
+    "",
   ].join("\n");
 }
 
-function prepareHome() {
-  const home = vibeHome();
-  mkdirSync(home, { recursive: true });
+function prepareHome(o) {
+  const home = join(dirname(o.outDir), "vibe-home"); // in the call's temp folder, removed with it
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  mkdirSync(join(vibeHome(), "sessions"), { recursive: true });
   const user = userVibeHome();
   let userText = "";
   try { userText = readFileSync(join(user, "config.toml"), "utf8"); } catch { /* no user config */ }
-  const tmp = join(home, `config.toml.${process.pid}.tmp`);
-  writeFileSync(tmp, vibeConfig(userText));
-  renameSync(tmp, join(home, "config.toml"));
-  for (const f of [".env", "trusted_folders.toml"]) {
-    if (existsSync(join(user, f))) { try { copyFileSync(join(user, f), join(home, f)); } catch { /* best effort */ } }
-  }
+  writeFileSync(join(home, "config.toml"), vibeConfig(userText, o));
+  // How the user signed in (account or API key), and the key file if there is one.
+  for (const f of ["auth_mechanism.json", ".env"]) if (existsSync(join(user, f))) { try { copyFileSync(join(user, f), join(home, f)); } catch { /* best effort */ } }
   return home;
 }
-
-const WRITE_TOOLS = ["write_file", "edit"];
-const WEB_TOOLS = ["re:^web"];
 
 export default {
   id: "mistral",
@@ -92,9 +117,9 @@ export default {
   usesOutFile: false,
 
   description:
-    "Hand a task or a question to Mistral (Mistral Vibe CLI, uses your Mistral account or MISTRAL_API_KEY) and get its final answer. " +
+    "Hand a task or a question to Mistral (Mistral Vibe CLI, uses your Mistral account) and get its final answer. " +
     "No OS sandbox: limits are enforced by the Vibe CLI. Read-only by default (no edits, no shell); write=true lets it edit files inside cwd only, " +
-    "never run shell commands. Web tools only with web_search=true. Network is not blocked. " +
+    "never run shell commands. Web tools only with web_search=true. Sensitive paths (keys, .env...) are denied. " +
     "Write calls lock the folder against other conversations and return the list of changed files. " +
     "Returns a session_id: pass it back to continue the same Mistral session. " +
     "background=true returns a job id at once: read the result with get_job.",
@@ -120,7 +145,6 @@ export default {
       disabledTools: has("--disabled-tools"),
       approvalPolicy: has("--approval-policy"),
       workdir: has("--workdir"),
-      trust: has("--trust"),
       outputDir: has("--output-dir"),
       thinking,
       // Only pass a thinking level the help text names, an unknown value would end the run.
@@ -136,23 +160,30 @@ export default {
     const args = ["-p", o.prompt];
     if (caps.output) args.push("--output", "streaming");
     if (caps.workdir) args.push("--workdir", o.cwd);
-    if (caps.trust) args.push("--trust");
     if (caps.approvalPolicy) args.push("--approval-policy", "accept-edits");
     if (caps.maxTurns && o.maxTurns) args.push("--max-turns", String(o.maxTurns));
     if (caps.timeLimit && o.timeLimitS) args.push("--time-limit", String(Math.max(10, Math.floor(o.timeLimitS))));
     if (caps.disabledTools) {
-      const off = [...SHELL_TOOLS, "task", ...(o.write ? [] : WRITE_TOOLS), ...(o.webSearch ? [] : WEB_TOOLS)];
+      const off = [...SHELL_TOOLS, ...(o.write ? [] : WRITE_TOOLS), ...(o.webSearch ? [] : WEB_TOOLS)];
       for (const t of off) args.push("--disabled-tools", t);
     }
     if (caps.outputDir && o.outDir) args.push("--output-dir", o.outDir);
-    if (o.model) args.push("--model", o.model);
-    if (o.effort && caps.thinkingLevels.includes(o.effort)) args.push("--thinking", o.effort);
+    // Vibe takes these two for a new session only. "medium" is left to the model's own default:
+    // some Mistral models refuse that level.
+    if (!o.sessionId) {
+      if (o.model) args.push("--model", o.model);
+      if (o.effort && o.effort !== "medium" && caps.thinkingLevels.includes(o.effort)) args.push("--thinking", o.effort);
+    }
     if (o.sessionId && caps.resume) args.push("--resume", o.sessionId);
     else if (caps.sessionId) args.push("--session-id", (o.newSessionId = randomUUID()));
     return args;
   },
 
-  env() { return { VIBE_HOME: prepareHome() }; },
+  env(o) {
+    // VIBE_* variables override the config file: drop the user's (undefined = not passed on).
+    const drop = Object.fromEntries(Object.keys(process.env).filter((k) => /^VIBE_/i.test(k)).map((k) => [k, undefined]));
+    return { ...drop, VIBE_HOME: prepareHome(o) };
+  },
 
   // Streaming output: one JSON message per line ({role, content, tool_calls, ...}). The exact
   // shape is not documented, so this reads the common fields and ignores the rest.

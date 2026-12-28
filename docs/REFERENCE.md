@@ -8,7 +8,7 @@ Everything the [README](../README.md) leaves out: installation details, tool par
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), signed in
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
-- optional: [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), with an API key (`vibe --setup`, or `MISTRAL_API_KEY`), as a called agent only
+- optional: [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), signed in with `vibe --setup`, as a called agent only
 - at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later and sign in: the others offer it at their next start. Run `setup` again only to make the new CLI a master too.
 - macOS, Linux or Windows (PowerShell or cmd; WSL2 works too). On Windows, Claude Code needs Git for Windows.
 
@@ -119,13 +119,13 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 | Read-only call | permission profile based on `:read-only` | tools Read, Grep, Glob | deny rules on every write and command | `write_file`, `edit` and every shell tool disabled |
 | `write=true` | profile based on `:workspace`, writes limited to `cwd` | adds Edit, Write; edits accepted inside `cwd` only | `accept-edits`, writes limited to `cwd` | `write_file`, `edit`; `outside_workdir = "deny"` |
 | Shell | sandboxed, no network | none | write calls only: terminal sandbox, no network | none (bash, git_bash, powershell never allowed) |
-| `web_search=true` | built-in live web search | WebSearch, WebFetch | `read_url`, browser navigation | Vibe's web tools |
-| `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules | refused by deny rules (files found in `cwd`, and absolute paths) | **not enforced by a sandbox**: Brighella refuses a `cwd` inside a denied folder; Vibe asks (so refuses) before `.env` files |
+| `web_search=true` | built-in live web search | WebSearch, WebFetch | `read_url`, browser navigation | `web_fetch`, `web_search` |
+| `deny_paths` (keys, `.env`, `~/.ssh`...) | refused by the sandbox (Codex 0.180+) | refused by permission rules | refused by deny rules (files found in `cwd`, and absolute paths) | refused by the Vibe CLI (denylist of every file tool) |
 | Other reads outside `cwd` | yes; inside `cwd` only with `strict_read` | yes; inside `cwd` only with `strict_read` | read-only calls: yes; write calls: yes | refused by Vibe (`outside_workdir`) |
 | MCP servers | your Codex config | none (`--strict-mcp-config`) | none (`mcp(*)` denied) | none (Brighella's own `VIBE_HOME`) |
-| Enforced by | the OS sandbox | Claude Code's permission rules | Antigravity's rules and terminal sandbox | the Vibe CLI only; network is open |
+| Enforced by | the OS sandbox | Claude Code's permission rules | Antigravity's rules and terminal sandbox | the Vibe CLI only |
 
-Mistral detail: Vibe has no OS sandbox, so its limits hold only as long as the Vibe CLI enforces them. Turn it on only for code you are fine sending to Mistral: `brighella config set mistral.enabled true`. A headless run needs an API key: saved with `vibe --setup`, or `MISTRAL_API_KEY` in your environment or in `~/.vibe/.env`. It has not been tested against the real Mistral service yet. Brighella runs Vibe with its own `VIBE_HOME` (state folder): your `~/.vibe/config.toml` minus its MCP servers, telemetry off, and your `.env` copied in.
+Mistral detail: Vibe has no OS sandbox, so its limits hold only as long as the Vibe CLI enforces them. Turn it on only for code you are fine sending to Mistral: `brighella config set mistral.enabled true`. Sign in once with `vibe --setup` (your Mistral account, or an API key). Brighella runs Vibe with its own strict settings and keeps only the model, provider and certificate settings of your `~/.vibe/config.toml`. `effort` `low` and `high` set Vibe's thinking level; `medium` leaves the model's default, since some models refuse that level. A resumed session keeps its model and level.
 
 Gemini detail: in headless mode, an action that would need a permission prompt ends the run with no answer. Brighella therefore turns everything it refuses into explicit deny rules, which the model sees and works around; a write outside `cwd` still ends the run (nothing is written), and the answer says so.
 

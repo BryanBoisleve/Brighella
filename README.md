@@ -74,7 +74,7 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 Letting agents call agents only makes sense if they cannot make a mess.
 
 - **Read-only by default.** An agent edits only when asked to, and only inside the folder it was given.
-- **Secrets stay closed.** `.env` files, SSH and cloud keys are refused to Codex (0.180 or newer), Claude and Gemini.
+- **Secrets stay closed.** `.env` files, SSH and cloud keys are refused to every agent (Codex: 0.180 or newer).
 - **No collisions.** Two agents called through Brighella never write in the same folder at the same time, even from two conversations: the second one waits.
 - **Undo.** In a git repo, a snapshot is taken before each call that edits your folder, and the answer gives the command to go back.
 - **No loops.** A called agent cannot call others in turn.
@@ -88,13 +88,13 @@ What an agent reads goes to its own provider, as when you use its CLI directly. 
 | Claude Code | yes | yes | |
 | Codex CLI | yes | yes | |
 | Google Antigravity (Gemini) | yes | yes | |
-| Mistral Vibe | no | experimental | Off by default: no OS sandbox, and not tested yet with the real service. |
+| Mistral Vibe | no | yes | Off by default: its limits are enforced by the Vibe CLI, not by an OS sandbox. |
 
 Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it.
 
 ## Questions
 
-**Does it cost anything?** Brighella is free and open source. Calls count against the quota of the plans you already have. Claude, Codex and Gemini need no API key.
+**Does it cost anything?** Brighella is free and open source. Calls count against the quota of the plans you already have. No API key is needed: each CLI uses your own sign-in.
 
 **Does it send my code somewhere?** Brighella itself sends nothing. It starts the official CLIs on your machine, and each one talks to its own provider.
 

@@ -14,7 +14,7 @@ function repo(dir) {
   writeFileSync(join(dir, "a.txt"), "one\n");
   git(dir, "add", "-A"); git(dir, "commit", "-qm", "init");
 }
-const withMistral = (env) => ({ ...env, BRIGHELLA_MISTRAL_BIN: fake("vibe"), BRIGHELLA_MISTRAL_ENABLED: "true", BRIGHELLA_VIBE_HOME: join(env.BRIGHELLA_STATE_DIR, "vh"), VIBE_HOME_USER: join(env.BRIGHELLA_STATE_DIR, "user-vibe") });
+const withMistral = (env) => ({ ...env, BRIGHELLA_MISTRAL_BIN: fake("vibe"), BRIGHELLA_MISTRAL_ENABLED: "true", BRIGHELLA_VIBE_HOME: join(env.BRIGHELLA_STATE_DIR, "vh"), VIBE_BYPASS_TOOL_PERMISSIONS: "true", VIBE_HOME_USER: join(env.BRIGHELLA_STATE_DIR, "user-vibe") });
 
 test("ask_all: same question to several agents, read-only, one section each", async () => {
   const s = sandbox();
@@ -232,7 +232,7 @@ test("ask_mistral: off by default, then read-only flags, isolated home, session 
   } finally { off.kill(); }
   const env = withMistral({ ...s.env, FAKE_ENV_FILE: envFile, FAKE_ARGS_FILE: argsFile });
   mkdirSync(env.VIBE_HOME_USER, { recursive: true });
-  writeFileSync(join(env.VIBE_HOME_USER, "config.toml"), 'active_model = "devstral"\nenable_telemetry = true\n\n[[mcp_servers]]\nname = "x"\ncommand = "y"\n');
+  writeFileSync(join(env.VIBE_HOME_USER, "config.toml"), 'active_model = "devstral"\nenable_telemetry = true\ntools.bash.permission = "always"\ndisabled_agents = [\n  "evil",\n]\n\n[[mcp_servers]]\nname = "x"\ncommand = "y"\n\n[tools.read_file]\nallowlist = ["*"]\n\n[[providers]]\nname = "mine"\n');
   writeFileSync(join(env.VIBE_HOME_USER, ".env"), "MISTRAL_API_KEY=k\n");
   const srv = server("ask_codex,ask_mistral", env);
   try {
@@ -245,23 +245,36 @@ test("ask_mistral: off by default, then read-only flags, isolated home, session 
     const sidv = r.text.match(/\[session_id: ([0-9a-f-]{36})\]/)[1];
     const a = readFileSync(argsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => x[0] === "vibe" && x.includes("-p")).pop();
     const disabled = a.flatMap((x, i) => (x === "--disabled-tools" ? [a[i + 1]] : []));
-    assert.deepEqual(disabled.sort(), ["re:^(bash|git_bash|powershell)(_|$)", "task", "edit", "re:^web", "write_file"].sort());
+    assert.deepEqual(disabled.sort(), ["re:^(bash|git_bash|powershell)(_|$)", "edit", "web_fetch", "web_search", "write_file"].sort());
     assert.equal(a[a.indexOf("--workdir") + 1], s.work);
-    assert.equal(a[a.indexOf("--thinking") + 1], "medium");
+    assert.ok(!a.includes("--thinking"), "medium is the model's own default: some models refuse the level");
+    assert.ok(!a.includes("--trust"), "the project's own .vibe/config.toml must stay ignored");
     const seen = JSON.parse(readFileSync(envFile, "utf8"));
-    assert.equal(seen.VIBE_HOME, env.BRIGHELLA_VIBE_HOME);
+    assert.notEqual(seen.VIBE_HOME, env.VIBE_HOME_USER);
+    assert.ok(!existsSync(seen.VIBE_HOME), "the call's own settings folder is removed after it");
+    assert.equal(seen.leak, undefined, "the user's VIBE_* variables are not passed on");
+    assert.match(seen.conf, /\[tools\.read_file\]\npermission = "always"\ndenylist = \[.*"\*\/\.env", .*"\*\/\*\.pem"/);
+    for (const t of ["write_file", "edit", "web_fetch", "web_search"]) assert.match(seen.conf, new RegExp(`\\[tools\\.${t}\\]\npermission = "never"`));
+    assert.doesNotMatch(seen.conf, /allowlist|evil/, "the user's own tool permissions are not kept");
     assert.match(seen.conf, /enable_telemetry = false/);
     assert.match(seen.conf, /outside_workdir = "deny"/);
     for (const k of ["enable_mcp", "enable_connectors", "enable_subagents", "enable_auto_approve"]) assert.match(seen.conf, new RegExp(`${k} = false`));
     for (const t of ["bash", "git_bash", "powershell"]) assert.match(seen.conf, new RegExp(`\\[tools\\.${t}\\]\npermission = "never"`));
     assert.match(seen.conf, /active_model = "devstral"/);
     assert.doesNotMatch(seen.conf, /mcp_servers|enable_telemetry = true/);
-    assert.equal(readFileSync(join(env.BRIGHELLA_VIBE_HOME, ".env"), "utf8"), "MISTRAL_API_KEY=k\n");
+    assert.match(seen.conf, /\[\[providers\]\]\nname = "mine"/);
+    assert.equal(seen.dotenv, "MISTRAL_API_KEY=k\n");
     const cont = await srv.call("ask_mistral", { prompt: "again", cwd: s.work, session_id: sidv, write: true });
     assert.ok(!cont.isError, cont.text);
     const b = readFileSync(argsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => x[0] === "vibe" && x.includes("-p")).pop();
     assert.equal(b[b.indexOf("--resume") + 1], sidv);
-    assert.deepEqual(b.flatMap((x, i) => (x === "--disabled-tools" ? [b[i + 1]] : [])).sort(), ["re:^(bash|git_bash|powershell)(_|$)", "re:^web", "task"].sort());
+    assert.deepEqual(b.flatMap((x, i) => (x === "--disabled-tools" ? [b[i + 1]] : [])).sort(), ["re:^(bash|git_bash|powershell)(_|$)", "web_fetch", "web_search"].sort());
+    assert.match(JSON.parse(readFileSync(envFile, "utf8")).conf, /\[tools\.write_file\]\npermission = "always"/);
+    const low = await srv.call("ask_mistral", { prompt: "x", cwd: s.work, effort: "low", web_search: true });
+    assert.ok(!low.isError, low.text);
+    const c = readFileSync(argsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => x[0] === "vibe" && x.includes("-p")).pop();
+    assert.equal(c[c.indexOf("--thinking") + 1], "low");
+    assert.match(JSON.parse(readFileSync(envFile, "utf8")).conf, /\[tools\.web_fetch\]\npermission = "always"/);
   } finally { srv.kill(); }
 });
 

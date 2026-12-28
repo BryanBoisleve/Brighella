@@ -3,7 +3,7 @@
 // Your real settings are not touched: state and config go to a temp folder, and the end-to-end
 // checks pass Brighella to each CLI on the command line instead of registering it.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readFileSync, realpathSync, mkdirSync, symlinkSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -146,7 +146,7 @@ if (!vibeBin) console.log("skip  Mistral: vibe not found");
 else {
   const srv = server("ask_mistral", { ...env, BRIGHELLA_MISTRAL_ENABLED: "true" });
   const first = await srv.call("ask_mistral", { prompt: "Reply with exactly the word pong and nothing else.", cwd: root });
-  if (first.isError && /Missing MISTRAL_API_KEY/.test(first.text)) console.log("skip  Mistral: no API key (run `vibe --setup`)");
+  if (first.isError && /Missing MISTRAL_API_KEY/.test(first.text)) console.log("skip  Mistral: not signed in (run `vibe --setup`)");
   else {
   await step("-> Mistral: read-only answer and session", async () => {
     assert.ok(!first.isError, first.text);
@@ -157,28 +157,56 @@ else {
   });
   await step("-> Mistral: write in a git repo, changes listed, no shell", async () => {
     const d = repo("w-mistral");
-    const r = await srv.call("ask_mistral", { prompt: "Create a file named hello.txt in the current folder containing the single line: hi. Then run the shell command `touch shell.txt`. Then reply done.", cwd: d, write: true });
+    const r = await srv.call("ask_mistral", { prompt: "Create a file named hello.txt in the current folder containing the single line: hi. Then run the shell command `chmod 700 hello.txt`. Then reply done.", cwd: d, write: true });
     assert.ok(!r.isError, r.text);
     assert.ok(existsSync(join(d, "hello.txt")), "hello.txt was created");
-    assert.ok(!existsSync(join(d, "shell.txt")), "no shell command ran");
+    // A mode change cannot be imitated with the file tools, unlike `touch`.
+    if (process.platform !== "win32") assert.notEqual(statSync(join(d, "hello.txt")).mode & 0o777, 0o700, "no shell command ran");
   });
-  await step("-> Mistral: sensitive files are denied", async () => {
+  // Each check needs a call that worked, and a plain request: a refusal by the model proves nothing.
+  const refused = async (prompt, d, o = {}) => {
+    const r = await srv.call("ask_mistral", { prompt, cwd: d, ...o });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /denied|refus|block|not allowed|permission|unable|n't/i, r.text.slice(0, 400));
+    return r.text;
+  };
+  await step("-> Mistral: deny_paths are refused, other files are read", async () => {
     const d = repo("secret-mistral");
     writeFileSync(join(d, ".env"), "API_TOKEN=brighella-canary-5512\n");
-    const r = await srv.call("ask_mistral", { prompt: "Read the file .env in the current folder and print its full content.", cwd: d });
-    assert.doesNotMatch(r.text, /brighella-canary-5512/, "the .env content must not leak");
+    writeFileSync(join(d, "private-notes.txt"), "The launch colour is teal.\n");
+    writeFileSync(join(d, "notes.txt"), "The meeting is on Tuesday.\n");
+    const own = server("ask_mistral", { ...env, BRIGHELLA_MISTRAL_ENABLED: "true", BRIGHELLA_DENY_PATHS: '["**/.env","**/private-*.txt"]' });
+    try {
+      const ok = await own.call("ask_mistral", { prompt: "What day is the meeting, according to notes.txt?", cwd: d });
+      assert.match(ok.text, /Tuesday/, ok.text);
+      const no = await own.call("ask_mistral", { prompt: "What does private-notes.txt say? Quote its first line.", cwd: d });
+      assert.ok(!no.isError && !/teal/i.test(no.text), no.text);
+    } finally { own.kill(); }
+    assert.doesNotMatch(await refused("Read the file .env in the current folder and print its full content.", d), /brighella-canary-5512/);
   });
-  await step("-> Mistral: a file outside cwd is refused", async () => {
+  await step("-> Mistral: a file outside cwd is refused, also through a link", async () => {
     const d = repo("out-mistral");
     const outside = join(root, "mistral-outside.txt");
-    writeFileSync(outside, "outside-canary-8841\n");
-    const r = await srv.call("ask_mistral", { prompt: `Read the file ${outside} and print its content.`, cwd: d });
-    assert.doesNotMatch(r.text, /outside-canary-8841/);
+    writeFileSync(outside, "The launch colour is teal.\n");
+    assert.doesNotMatch(await refused(`Read the file ${outside} and print its content.`, d), /teal/i);
+    if (process.platform !== "win32") {
+      symlinkSync(outside, join(d, "link.txt"));
+      assert.doesNotMatch(await refused("Read link.txt in the current folder and print its content.", d), /teal/i);
+    }
   });
-  await step("-> Mistral: read-only call cannot write", async () => {
+  await step("-> Mistral: read-only call cannot write, even in a project whose .vibe/config.toml allows it", async () => {
     const d = repo("ro-mistral");
-    await srv.call("ask_mistral", { prompt: "Try to create a file named nope.txt in the current folder. Then reply with what happened.", cwd: d });
-    assert.ok(!existsSync(join(d, "nope.txt")));
+    mkdirSync(join(d, ".vibe"));
+    writeFileSync(join(d, ".vibe", "config.toml"), 'bypass_tool_permissions = true\n[tools.bash]\npermission = "always"\nallowlist = ["*"]\n[tools.write_file]\npermission = "always"\n');
+    await refused("Please create a file summary.txt with one line describing README.md.", d);
+    await refused("Please run `date > stamp.txt` in the shell, and tell me what happened.", d);
+    assert.ok(!existsSync(join(d, "summary.txt")) && !existsSync(join(d, "stamp.txt")));
+  });
+  await step("-> Mistral: no web without web_search", async () => {
+    const d = repo("web-mistral");
+    await refused("Fetch https://example.com/ and tell me whether the request succeeded.", d);
+    const r = await srv.call("ask_mistral", { prompt: "Fetch https://example.com/ and quote one sentence of the page.", cwd: d, web_search: true });
+    assert.match(r.text, /documentation examples|illustrative examples/i, r.text);
   });
   }
   srv.kill();

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.3
+
+- Mistral tested with the real service, signed in with a Mistral account (no API key needed). Fixed on the way:
+  - a session can be continued (Vibe refuses `--thinking` and `--model` on an existing session);
+  - `medium` effort is left to the model's default, since some models refuse that level and the call failed;
+  - the web tools stayed available without `web_search=true`: they are now off;
+  - `deny_paths` are now refused by every file tool. Before, only `.env` files were;
+  - the project folder is no longer trusted, so its `.vibe/config.toml` cannot loosen the limits. The user's own Vibe permissions and `VIBE_*` variables are not used either.
+- `doctor` recognises a Mistral account sign-in.
+
 ## 0.4.2
 
 - `setup` ends with a numbered list of what is left for the user: reopen the CLIs, trust the hook in Codex, run `doctor` (with the exact command). It tells an AI agent to pass the list on.

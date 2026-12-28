@@ -14,12 +14,17 @@ if (args[0] === "--help") {
 }
 const get = (f) => { const i = args.indexOf(f); return i > -1 ? args[i + 1] : undefined; };
 if (!args.includes("-p")) process.exit(0);
+// As the real Vibe 3.2: some options are for new sessions only, some models refuse a level.
+if (get("--resume") && (get("--thinking") || get("--model"))) { console.error("Error: --thinking only applies to a new session"); process.exit(1); }
+if (get("--thinking") === "medium") { console.error("Error: API error occurred: Status 400. reasoning_effort medium is not supported for this model"); process.exit(2); }
 const cwd = get("--workdir") || process.cwd();
 const id = get("--resume") || get("--session-id") || randomUUID();
 if (process.env.FAKE_ENV_FILE) {
   let conf = "";
   try { conf = readFileSync(join(process.env.VIBE_HOME, "config.toml"), "utf8"); } catch { /* none */ }
-  writeFileSync(process.env.FAKE_ENV_FILE, JSON.stringify({ VIBE_HOME: process.env.VIBE_HOME, conf }));
+  let dotenv;
+  try { dotenv = readFileSync(join(process.env.VIBE_HOME, ".env"), "utf8"); } catch { /* none */ }
+  writeFileSync(process.env.FAKE_ENV_FILE, JSON.stringify({ VIBE_HOME: process.env.VIBE_HOME, conf, dotenv, leak: process.env.VIBE_BYPASS_TOOL_PERMISSIONS }));
 }
 const out = (o) => console.log(JSON.stringify(o));
 out({ role: "user", content: get("-p") });

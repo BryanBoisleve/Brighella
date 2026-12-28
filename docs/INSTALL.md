@@ -60,7 +60,7 @@ Tell the user which CLIs are installed and signed in. Then ask:
 1. If fewer than two are ready: which CLI(s) to add. Brighella needs at least two.
 2. If two are ready but the third is missing: whether to add the third one, or keep two. Two is fine; the missing agent's tools are simply not offered.
 3. Whether to turn on the edit lock hook (`--hook`, recommended): the master CLI's own edits (Claude Code, Codex, Antigravity) are then blocked in a folder where an agent is writing for another conversation. With Codex, the user must then trust the hook inside Codex (step 6): tell them now.
-4. Whether to add Mistral (Mistral Vibe CLI, `vibe`) as an optional called agent. Say plainly that it has **no OS sandbox**: its limits are enforced by the Vibe CLI only, the network stays open, and the code it reads goes to Mistral. It has not been tested against the real Mistral service yet. It needs an API key (created in Le Chat, Code > Extensions > Vibe CLI), which the user saves with `vibe --setup`. Do not confuse `vibe` with the `mistral` CLI of Mistral Studio, which is not a coding agent. It stays off until the user turns it on.
+4. Whether to add Mistral (Mistral Vibe CLI, `vibe`) as an optional called agent. Say plainly that it has **no OS sandbox**: its limits are enforced by the Vibe CLI only, and the code it reads goes to Mistral. The user signs in with their Mistral account through `vibe --setup`. Do not confuse `vibe` with the `mistral` CLI of Mistral Studio, which is not a coding agent. It stays off until the user turns it on.
 5. **The security settings.** `setup` asks them in a terminal, but you run it without one, so ask the user yourself:
    - Which profile?
      - `careful`: agents only read, no web search, changes come as patches, effort up to medium, 30 calls per hour and 200 per day, Claude reads only inside the folder.
@@ -98,7 +98,7 @@ Signing in opens a browser, so the user must do it. Give them the command and wa
 | Claude Code | `claude auth login` (or start `claude` and follow the prompt) |
 | Codex CLI | `codex login` |
 | Antigravity CLI | `agy login` |
-| Mistral Vibe CLI (optional) | `vibe --setup`, in their own terminal. Never ask them to paste the key in the chat. |
+| Mistral Vibe CLI (optional) | `vibe --setup`, in their own terminal (account sign-in). If they use an API key instead, never ask them to paste it in the chat. |
 
 Then run the status commands from step 1 again.
 
@@ -153,7 +153,7 @@ Then run:
 npx -y github:BryanBoisleve/Brighella#semver:x doctor
 ```
 
-Expected: `ok` for each installed CLI (version, sign-in, MCP server registered), `ok` for the four self-tests, and `All good.` at the end. If it ends with `Left for you to do:` instead, pass that list on to the user and run `doctor` again afterwards. With Mistral, a `warn` line saying it is not verified live and, once turned on, a `warn` reminding that it has no OS sandbox: both are expected. `warn` lines for a CLI the user chose not to install are normal. A `FAIL` line must be fixed (see below).
+Expected: `ok` for each installed CLI (version, sign-in, MCP server registered), `ok` for the four self-tests, and `All good.` at the end. If it ends with `Left for you to do:` instead, pass that list on to the user and run `doctor` again afterwards. With Mistral turned on, a `warn` line reminds that it has no OS sandbox: this is expected. `warn` lines for a CLI the user chose not to install are normal. A `FAIL` line must be fixed (see below).
 
 Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "Use ask_codex (or ask_claude, ask_gemini) with cwd set to the current folder and the prompt: reply with exactly: ok". The answer should contain `ok` and end with a `[session_id: ...]` line.
 
