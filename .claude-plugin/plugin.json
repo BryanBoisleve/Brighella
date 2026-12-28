@@ -1,0 +1,11 @@
+{
+  "name": "brighella",
+  "displayName": "Brighella",
+  "version": "1.0.0",
+  "description": "Ask Codex, Gemini, Mistral, Grok or Copilot from Claude Code: second opinions, juries, races, relays, checked results and patches to approve, with the CLIs you already have.",
+  "author": { "name": "Bryan Boisleve", "url": "https://github.com/BryanBoisleve" },
+  "homepage": "https://github.com/BryanBoisleve/Brighella#readme",
+  "repository": "https://github.com/BryanBoisleve/Brighella",
+  "license": "MIT",
+  "keywords": ["mcp", "codex", "gemini", "mistral", "grok", "copilot", "code-review", "agents"]
+}

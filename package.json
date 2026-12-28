@@ -1,0 +1,52 @@
+{
+  "name": "brighella",
+  "version": "1.0.0",
+  "description": "Claude Code, Codex CLI and Google Antigravity (Gemini) as each other's agents over MCP, plus Grok, Copilot and Mistral: ask_all, swarms, races, debates, patch and worktree modes, cross review, fallback, live watch.",
+  "type": "module",
+  "bin": {
+    "brighella": "bin/brighella.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "README.fr.md",
+    "SECURITY.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "docs/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node test/run-all.mjs",
+    "test:live": "node test/live.mjs && node test/live-called.mjs && node test/live-team.mjs && node test/live-teamwork.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "claude",
+    "claude-code",
+    "codex",
+    "openai",
+    "anthropic",
+    "agents",
+    "model-context-protocol",
+    "gemini",
+    "antigravity",
+    "google",
+    "mistral",
+    "grok",
+    "copilot"
+  ],
+  "license": "MIT",
+  "author": "Bryan Boisleve",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BryanBoisleve/Brighella.git"
+  },
+  "homepage": "https://github.com/BryanBoisleve/Brighella#readme",
+  "bugs": {
+    "url": "https://github.com/BryanBoisleve/Brighella/issues"
+  }
+}

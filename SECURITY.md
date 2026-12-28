@@ -1,0 +1,89 @@
+# Security
+
+## What leaves your machine
+
+Brighella runs locally. It sends nothing anywhere itself: it starts the official CLIs (`codex`, `claude`, `agy`, `vibe`, `grok`, `copilot`) with your prompt, and each of them talks to its own provider as it normally does.
+
+- When Claude calls Codex, the prompt Claude writes and every file Codex reads go to OpenAI.
+- When Codex calls Claude, the prompt Codex writes and every file Claude reads go to Anthropic.
+- When Gemini is called, the prompt and every file it reads go to Google.
+- When Mistral is called (off by default), the prompt and every file it reads go to Mistral.
+- When Grok is called (off by default), they go to xAI. When Copilot is called (off by default), they go to GitHub and the provider of the model it picks.
+- `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider. So do `expect`, a jury with `patch=true`, a relay, recipes that use `{{diff}}`, and the automatic review of `setup --auto-review`, which sends your uncommitted changes, without the files `deny_paths` names.
+- `images` sends the images you name.
+
+So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
+
+## What each agent can read
+
+- **Codex** runs under a Codex permission profile named `brighella` (passed with `-c`, your config files are not changed), based on `:read-only`, or on `:workspace` for write calls. `deny_paths` become `deny` entries of that profile: paths under `~/` or `/` are denied as folders, patterns such as `**/.env` are denied under the project roots. This is enforced by Codex's sandbox, not by asking the model: a script that tries to open a denied file gets `Operation not permitted` (checked by `npm run test:live`). With `strict_read=true` the profile denies the whole disk (`:root`), then allows the system minimum (`:minimal`) and the project (read, or write for write calls): files outside `cwd` are refused by the sandbox (checked live). Without it, other files outside `cwd` stay readable. Codex older than 0.180 has no permission profiles: Brighella then falls back to `-s read-only` / `-s workspace-write`, under which Codex can read any file this user can read; `brighella doctor` tells you which case you are in. (Wrapping Codex in a second macOS sandbox is not an option: it breaks Codex's own sandbox.)
+- **Claude** is started with `--permission-prompts none`, so anything that would need a prompt is refused. `deny_paths` (by default `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, `.env` files, `*.pem`, `*.key`) is passed as permission deny rules. With `strict_read=true`, reads are limited to `cwd`.
+
+- **Gemini (Antigravity CLI)** is started with per-session settings (`--settings`, never saved; your own settings stay in force underneath). In headless mode an action that would need a permission prompt ends the run with no answer, so every refusal is an explicit deny rule (deny rules beat allow rules and apply in every mode). Read-only calls deny `write_file(*)` and `command(*)`; reads anywhere are allowed except `deny_paths`. agy rules have no globs and no `~`: home paths are expanded, and patterns such as `**/.env` are matched against the files present in `cwd` when the call starts. Outside `cwd`, only the denied folders and absolute paths are refused, not these name patterns. Exact names (`.env`) and the usual variants of `.env.*` (`.env.local`, `.env.production`...) are also denied in every folder of `cwd` where they do not exist yet, so a file created during the call is covered (checked live). Wildcard patterns such as `*.pem` cannot be listed in advance; in write calls the terminal sandbox still blocks `.env` and `~/.ssh` for shell commands. `mcp(*)` is denied, so the called agent cannot call back.
+
+- **Mistral (Vibe CLI)** has **no OS sandbox**. Its limits are enforced by the Vibe CLI itself, so they hold only as long as Vibe enforces them. That is why `mistral.enabled` is `false` by default and `setup` presents it as such. Brighella writes a strict configuration for each call, in a temporary `VIBE_HOME`:
+  - no shell tool is ever allowed (`bash`, `git_bash`, `powershell` and their helpers), nor subagents, MCP servers or connectors;
+  - `outside_workdir = "deny"`: the file tools refuse any path outside `cwd`, symbolic links included;
+  - `deny_paths` are the denylist of every file tool;
+  - read-only calls refuse `write_file` and `edit`; web tools are refused unless `web_search=true`;
+  - the folder is not trusted, so a `.vibe/config.toml` inside a project cannot loosen any of this;
+  - from your own Vibe settings, only the model, provider and certificate settings are kept. `VIBE_*` environment variables are not passed on. Telemetry is off.
+
+  All of this was checked live with Vibe 3.2.9 (`npm run test:live`), also through Vibe's `run_typescript` tool. Vibe's own sandbox option is experimental and not used. How you signed in (`auth_mechanism.json`, and `~/.vibe/.env` if you have one) is copied for the time of the call; sessions are kept in the state folder.
+
+- **Grok (Grok Build CLI)** runs under its own OS sandbox (Seatbelt on macOS, Landlock and bubblewrap on Linux), with a profile written by Brighella and based on Grok's `strict`. It is off by default. On Windows it has no sandbox, so Brighella refuses to call it.
+  - `deny_paths` and, on macOS, `~/Library` are refused by the kernel, for reads and writes. Files outside `cwd` are refused too. The system folders that `strict` leaves open (`/etc`, `/tmp`...) are refused by rules, symbolic links included. If `cwd` is itself inside one of them, a read elsewhere ends the run.
+  - Tools are an allowlist: reading tools, edit tools with `write=true`, web tools with `web_search=true`. No shell, subagent or MCP tool.
+  - It runs with a `GROK_HOME` of Brighella's own, so none of your Grok settings, hooks, plugins or MCP servers is loaded, nor those of Claude Code and Cursor, which Grok imports by default. The project folder is not trusted. `GROK_*` variables are not passed on; telemetry and trace upload are off.
+  - Your sign-in file stays in `~/.grok` and is never copied. The Grok process can read it, its tools cannot.
+  - Checked live with Grok 1.0.116 on macOS. The Linux sandbox has not been checked by us.
+
+- **Copilot (GitHub Copilot CLI)** has **no OS sandbox** for its file tools: limits hold only as long as the Copilot CLI enforces them. It is off by default.
+  - Tools are an allowlist: `view` and `glob`, plus edit tools with `write=true` and `web_fetch` with `web_search=true`. No shell, subagent or MCP tool, and the CLI is told not to start any process.
+  - Paths outside `cwd` are refused, symbolic links and the temporary folder included. `deny_paths` are deny rules, which win over every other rule.
+  - It runs with a `COPILOT_HOME` of Brighella's own: no setting, plugin or MCP server of yours is loaded, and the project folder is not trusted. Only the name of the signed-in account is copied; the token stays in the system keychain.
+  - Checked live with Copilot 1.0.129 on macOS.
+
+## What each agent can change
+
+- Read-only calls (the default): no file changes. Codex runs under its `:read-only`-based profile (`-s read-only` on older Codex). Claude only has Read, Grep and Glob.
+- `write=true`: Codex runs under its `:workspace`-based profile (`-s workspace-write` on older Codex), writes limited to `cwd`, network off. Claude gets Edit and Write with `acceptEdits`, which accepts edits inside `cwd` only. Claude gets no shell.
+- Gemini: read-only calls deny every write and command. `write=true` uses `accept-edits` (edits inside `cwd`), `allowNonWorkspaceAccess=false` (a write outside `cwd` needs a prompt, which ends the run before anything is written) and the terminal sandbox (`proceed-in-sandbox`: no network, workspace writes only); `unsandboxed(*)` is denied.
+- Mistral: read-only calls disable `write_file`, `edit` and every shell tool. `write=true` allows file edits inside `cwd` (`outside_workdir = "deny"`), still without shell.
+- Grok and Copilot: read-only calls have no edit tool, and Grok's sandbox profile refuses writes. `write=true` allows file edits inside `cwd`, still without shell.
+- `patch=true` and `worktree=true`: the agent works in an isolated copy under the state folder, never in your folder, and gets no lock on it.
+  - In a git repo, the copy is a git worktree checked out at a commit of your folder's current state. Uncommitted and untracked files are included; ignored files such as `node_modules` or `.env` are not.
+  - Outside git (patch only), the copy is a plain copy of the folder, without `node_modules` and the like, and without the files whose names match `deny_paths` (`.env`, `*.pem`, `*.key`...).
+  - A folder inside the repository that `deny_paths` names is not protected in a copy, whose path is different: the call is refused when the copy would hold its files.
+  - A copy with symbolic links pointing outside the folder is refused: the agent could reach your files through them.
+  - A patch copy is deleted after the call. A worktree is kept for you (its branch `brighella/<job>` stays) and removed after `retention_days`.
+  - Nothing is applied to your folder unless you apply the patch or take the commit yourself.
+- A session is continued read-only unless `write=true`, and only in its own folder when it was a write session. Codex and Grok keep the rights a session was created with: Brighella refuses to continue one of their write sessions, or one it does not know, without `write=true`.
+- `ask_team` never edits your folder: read-only calls, or patch copies for a race. In a debate, the answers of an agent are given to the others as material to judge, but a model can still be influenced by what it reads.
+- A jury reads or makes patches, never edits your folder. A relay that writes works in a worktree. The checker of `expect` is read-only, but what it writes about a missing point is given back to the agent that does the work, as a hint to verify.
+- `review_by` and the automatic review: the reviewer is always called read-only.
+- `fallback`: a task moves to another agent only when the first one changed nothing, files ignored by git included (`node_modules` and the like are not looked at).
+- Brighella runs git itself, outside the agents' sandbox, for checkpoints, patches and worktrees. Hooks, `core.fsmonitor`, signing, external diff tools and the filters of the repository's own configuration are turned off. Filters of your global git configuration (git-lfs) still run.
+- If your settings cannot be read, calls are refused instead of using the defaults.
+- Brighella never uses `--dangerously-bypass-approvals-and-sandbox`, `bypassPermissions` or `--dangerously-skip-permissions`.
+- `setup` asks the security questions (profile `careful`, `balanced` or `open`, then each setting if you want) and writes your answers to the settings file. Without a terminal it keeps your current settings and says so.
+- `setup` pre-approves Brighella's tools in Codex (`codex exec` has no human to approve them) and adds `mcp(brighella/*)` to Antigravity's allow rules. They run with the limits above.
+
+## Windows
+
+Brighella's own protections (deny rules, permission profiles, folder lock, checkpoints, loop guard, cancellation of the whole process tree with `taskkill /T`) work the same on Windows. The sandboxes belong to the CLIs: Codex's Windows sandbox and Antigravity's terminal sandbox (Windows 11 24H2 with the August 2026 update or later) only apply where those CLIs support them. `brighella doctor` shows whether Codex's permission profile is active; where a sandbox is missing, the deny rules still apply to the agents' file tools.
+
+## Other protections
+
+- The automatic review (off by default) is a hook that runs when Claude Code ends a turn. What the reviewer writes is given to Claude, which may then edit files with the rights your session has. So text hidden in a repository could try to influence Claude through the reviewer, as it could directly. Nothing is reviewed inside an agent called by Brighella.
+- Loop guard: an agent started by Brighella cannot call back through Brighella (`max_depth`, checked through an environment variable and the process tree).
+- `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). Its buttons (stop, replay, apply, undo) also need the token in a header and the page's own `Origin`, so another site cannot press them. The page loads nothing from outside, and what agents wrote is shown as text. Anyone who has the full address of the page and can reach it, so a program running as you, can use it until you close it.
+- **Apply** runs `git apply` on the patch of that job in the folder it was made from, only when every file it touches is exactly as it was when the job started. **Undo** asks the same of the files it left. **Replay** never edits your folder: a call that did is replayed as a patch.
+- The log holds metadata only (time, duration, exit code, options, token usage), never prompts or answers. The state folder is readable by your user only. Full answers are stored there for `get_job`, with what each job was asked (`keep_prompts=false` turns this off) and its steps. All of it is deleted after `retention_days`.
+- Notifications (off by default) give the agent and the result, never the task.
+- The edit hook (`setup --hook`) is a safety net, not a sandbox. It covers the masters' edit tools, not files written by shell commands, and lets the edit through if it fails. Codex runs it only once you trusted it with `/hooks`; `brighella doctor` tells you when it is not trusted.
+- `setup` backs up every file it edits (`*.bak-brighella`): Claude Code's `settings.json`, Codex's `config.toml` and `hooks.json`, Antigravity's `mcp_config.json`, `settings.json` and `hooks.json`. It only touches its own entries.
+
+## Reporting a vulnerability
+
+Please open a private security advisory on the GitHub repository (Security tab, "Report a vulnerability") rather than a public issue.

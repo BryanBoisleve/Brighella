@@ -1,0 +1,214 @@
+# Référence de Brighella
+
+Tout ce que le [README](../README.fr.md) ne détaille pas : installation, paramètres, droits de chaque agent et réglages.
+
+## Prérequis
+
+- Node.js 20 ou plus récent
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
+- [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
+- [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
+- facultatif : [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), connectée avec `vibe --setup`, seulement comme agent appelé
+- facultatif : [Grok Build CLI](https://x.ai/cli) (`grok`), connectée avec `grok login`, seulement comme agent appelé, sur macOS et Linux
+- facultatif : [GitHub Copilot CLI](https://github.com/github/copilot-cli) (`copilot`), connectée avec `copilot login`, seulement comme agent appelé
+- au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, et les autres la proposent à leur prochain démarrage. Relance `setup` seulement pour qu'elle devienne maître à son tour.
+- macOS, Linux ou Windows (PowerShell ou cmd ; WSL2 marche aussi). Sous Windows, Claude Code demande Git pour Windows.
+
+Pourquoi Antigravity et pas Gemini CLI : Google remplace Gemini CLI par Antigravity (voir geminicli.com), et Gemini CLI n'accepte plus les comptes Google personnels gratuits ou Google One.
+
+Brighella n'a aucune dépendance.
+
+## Installation
+
+```sh
+npx brighella@latest setup     # ajouter --hook pour le verrou des modifications (voir Filets de sécurité)
+npx brighella@latest doctor    # vérifier que tout est en place
+```
+
+`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.0.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+
+`setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
+
+- Claude Code : un serveur MCP `brighella` (portée utilisateur) qui publie `ask_codex` et `ask_gemini`, et `MCP_TOOL_TIMEOUT` dans `~/.claude/settings.json` pour que les longs appels ne soient pas coupés ;
+- Codex : un serveur MCP `brighella` dans `~/.codex/config.toml` qui publie `ask_claude` et `ask_gemini`, avec un délai assorti, et ses outils pré-approuvés (`codex exec` ne peut demander à personne) ;
+- Antigravity : un serveur MCP `brighella` dans `~/.gemini/config/mcp_config.json` qui publie `ask_claude` et `ask_codex` (délai de 660 s au lieu de 180), et la règle `mcp(brighella/*)` dans `~/.gemini/antigravity-cli/settings.json` ;
+- un fichier de réglages, `~/.config/brighella/config.json`.
+
+Dans un terminal, `setup` pose ensuite les **questions de sécurité**. D'abord un profil :
+
+- `careful` (prudent) : les agents ne font que lire, pas de web, mode patch pour les modifications, effort jusqu'à medium, 30 appels par heure et 200 par jour, Claude ne lit que dans le dossier.
+- `balanced` (équilibré) : les réglages par défaut.
+- `open` (libre) : effort jusqu'à xhigh, 5 tâches à la fois.
+
+Puis, si tu veux, chaque réglage : écriture, patch, worktree, recherche web, arrière-plan, chemins interdits en plus, `strict_read`, agents proposés, effort maximal, appels par heure et par jour, tâches en parallèle, relecteur et repli par défaut. Pour les reposer : `brighella config security`.
+
+### En plugin Claude Code
+
+```
+/plugin install brighella --marketplace BryanBoisleve/Brighella
+```
+
+Il apporte le serveur et les commandes `/brighella:` à Claude Code seulement : les autres CLI peuvent être appelées, mais pas diriger. Pour elles, pour le hook, la relecture automatique et les questions de sécurité, lance `setup` : il voit le plugin et n'ajoute rien en double.
+
+### Après setup
+
+1. **Quitte et rouvre chaque fenêtre de CLI** (Claude Code, Codex, Antigravity). Une fenêtre ouverte avant setup garde l'ancienne version.
+2. **Avec `--hook`, approuve le hook dans Codex :** tape `/hooks`, ouvre `PreToolUse` et approuve « Brighella folder lock ». Codex l'ignore tant que ce n'est pas fait. S'il affiche 0 installé, ce Codex n'a pas été redémarré.
+3. **Vérifie :** `npx brighella@latest doctor`. Il dit ce qu'il reste à faire, s'il reste quelque chose.
+
+Les commandes ci-dessous s'écrivent `brighella ...`. Sans installation globale, utilise `npx brighella@latest ...`, ou `node Brighella/bin/brighella.mjs ...` depuis un clone git.
+
+### Mettre à jour
+
+Relance `npx brighella@latest setup --yes` (tes réglages sont gardés), ou `git pull` dans un clone git. Rouvre ensuite les CLI. Avec npx, le chemin du hook change avec la version : Codex redemande donc de l'approuver.
+
+### Options
+
+Seules les CLI trouvées sont configurées, chacune avec les outils des autres. Options :
+
+- `--only claude|codex|gemini`
+- `--hook` / `--no-hook`
+- `--commands` / `--no-commands` : les commandes `/brighella:` de Claude Code (activées par défaut)
+- `--auto-review` / `--no-auto-review` : voir [Relecture automatique](#relecture-automatique) (désactivée par défaut)
+- `--dry-run`
+- `--profile careful|balanced|open` : sans questions
+- `--yes` : garde les réglages actuels
+- `--wizard` : pose les questions même sans terminal
+
+Mistral, Grok et Copilot sont proposés si leur CLI (`vibe`, `grok`, `copilot`) est trouvée. Ils ne sont jamais maîtres, seulement des agents que les autres peuvent appeler, et chacun reste **désactivé** tant que tu ne l'actives pas.
+
+## Utilisation
+
+Il suffit de demander, dans l'un ou l'autre :
+
+> Demande à Codex de relire la gestion d'erreurs de src/server.ts et de lister les vrais bugs.
+
+> Utilise ask_claude pour écrire les tests de parser.py, avec l'écriture autorisée.
+
+Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `write` (écriture dans `cwd`, défaut false) ; `web_search` (défaut false) ; `session_id` pour reprendre une session ; `level`, `effort` et `model` (voir plus bas) ; `subagents` (Codex) ; `timeout_s` ; `background` pour obtenir un `job_id` tout de suite et lire le résultat avec `get_job`.
+
+Autres paramètres :
+
+- `patch` : l'agent modifie une copie jetable, ton dossier n'est jamais touché. Tu reçois le diff et un fichier patch (`git -C <dossier> apply <patch>`).
+- `worktree` : dépôts git seulement. L'agent travaille dans son propre worktree, sur la branche `brighella/<job>`, sans verrouiller ton dossier.
+- `review_by` : après une écriture qui a changé des fichiers, le diff est relu par cet agent, en lecture seule, et sa relecture est ajoutée à la réponse.
+- `fallback` : une liste d'agents. Si l'agent échoue sur un quota ou une limite et n'a rien changé, la même tâche part au suivant.
+- `expect` : jusqu'à 10 points qui doivent être vrais à la fin (voir [Résultats vérifiés](#résultats-vérifiés)), avec `max_tries` essais au plus.
+- `images` : jusqu'à 5 images (png, jpg, gif, webp), en chemins absolus. Pas pour Gemini.
+- `short` : la réponse revient en résumé, et `get_job` donne le tout.
+- `preview` : n'envoie rien, montre l'agent, le modèle, l'effort, les droits et la taille, et avertit si la demande semble contenir une clé.
+- `wait_on_quota` : avec `background`, si le quota est épuisé, le job attend son retour puis repart, `quota_wait_max_h` au plus. Il s'arrête si sa CLI est fermée ; tu peux alors le rejouer depuis `brighella watch`.
+
+Outils en plus, dans chaque serveur :
+
+- `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents en parallèle, en lecture seule, une section par agent.
+- `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan si `allow_background` est activé et s'il y a plus de tâches que ça.
+- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)` : plusieurs agents ensemble sur une même question, sans jamais modifier ton dossier.
+  - `mode="race"` (course) : tous partent en même temps, la première bonne réponse gagne, les autres sont arrêtés. Avec `patch=true`, c'est le premier diff qui gagne. Les agents arrêtés ont quand même consommé un peu de quota.
+  - `mode="debate"` (débat) : 2 à 4 agents répondent, puis chacun lit les autres et dit ce qu'il garde ou change. `rounds` vaut 2 (défaut) ou 3. Cela coûte agents x tours appels.
+  - `mode="jury"` : 2 à 4 agents répondent (ou font un patch, avec `patch=true`), puis notent de 0 à 10 les réponses des autres (juste, complète, simple) sans savoir de qui elles viennent. La note qu'un agent se donne ne compte pas. Brighella calcule le classement et signale les égalités. Cela coûte agents x 2 appels.
+  - `mode="relay"` (relais) : des étapes dans l'ordre, chacune lisant les résultats précédents. Par défaut plan, code, relecture ; ou tes `steps`, 2 à 6 fois `{ agent, prompt, role?, level?, write? }`. Dans un dépôt git, elles partagent un worktree sur sa propre branche. Une étape qui échoue arrête le relais et garde ce qui est fait.
+- `run_recipe(name, input?, cwd)` : voir [Recettes](#recettes).
+- `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, ce qu'un job en écriture, patch ou worktree a modifié, et répond KEEP, FIX ou DISCARD avec les problèmes en fichier:ligne. Par défaut, le relecteur n'est pas l'auteur. `review_by` fait la même chose automatiquement, juste après l'écriture.
+- `list_jobs` : les jobs en cours et récents de toutes les conversations.
+- `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
+
+Niveaux : l'agent qui dirige choisit un `level` pour chaque tâche, qui fixe le modèle et l'effort de l'agent appelé.
+
+| Niveau | Pour | Effort | Claude | Codex | Autres |
+|---|---|---|---|---|---|
+| `quick` | Recherches, questions simples, modifications mécaniques | `low` | `haiku` | le `luna` le plus récent de ton compte | modèle par défaut |
+| `standard` (défaut) | Code courant, tests, relectures ordinaires | ton réglage `effort` | modèle par défaut | modèle par défaut | modèle par défaut |
+| `deep` | Bugs difficiles, sécurité, architecture | `high`, ou `max_effort` s'il est plus bas | `opus` | l'`astra` le plus récent de ton compte | modèle par défaut |
+
+`max_effort` vaut `medium` au départ : pour aller plus haut, `brighella config set max_effort high`. `effort` et `model` remplacent le choix du niveau pour un appel. Pour choisir les modèles toi-même : `model_quick` et `model_deep` ; si seul `model` est réglé, il sert à tous les niveaux. Une session reprise garde son premier modèle. Pour Gemini et Mistral, le modèle affiché est celui demandé ou celui de leurs réglages, car leur CLI ne l'indique pas.
+
+Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
+
+Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe` et `/brighella:jobs`.
+
+### Résultats vérifiés
+
+`expect` prend une liste de points, par exemple `["parse('') renvoie null", "aucune nouvelle dépendance"]`. Quand l'agent a fini, un autre compare chaque point à la réponse et au diff, en lecture seule, et rend `PASS` ou `FAIL` avec une raison. Un point sans verdict clair est marqué `NOT CHECKED`, jamais rempli. Si un point échoue, l'agent reçoit la liste et reprend sa session, `max_tries` essais en tout. La réponse commence par le tableau, y compris ce qui n'est toujours pas rempli.
+
+C'est l'avis d'un second modèle, pas une preuve : il ne lance aucun test.
+
+### Recettes
+
+Un appel préparé une fois pour toutes : `pre-release` (tous relisent les changements en cours), `build-and-check` (plan, code, relecture), `second-opinion` (débat sur une décision), `find-bug` (plusieurs agents cherchent la cause, un jury classe leurs réponses).
+
+Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agent, ou avec `brighella run <nom> "de quoi il s'agit"` dans un terminal. `brighella recipes` les liste. Les tiennes vont dans `~/.config/brighella/recipes/<nom>.json` : voir l'exemple de la [référence anglaise](REFERENCE.md#recipes).
+
+### Relecture automatique
+
+`brighella setup --auto-review` ajoute un hook à Claude Code. Quand Claude termine un tour en laissant des changements non commités dans un dépôt git, un autre agent les relit. Si tout va bien, tu ne vois rien. Sinon, Claude reçoit les problèmes et continue. C'est désactivé par défaut, car chaque relecture consomme le quota de cet agent.
+
+- Une relecture par tour où Claude a modifié quelque chose ou lancé une commande, jamais deux fois pour les mêmes changements, et `auto_review_per_day` au plus (20).
+- `auto_review_by` choisit le relecteur. S'il n'est pas disponible, le premier autre agent s'en charge.
+- Si la relecture échoue ou dépasse 5 minutes, Claude s'arrête comme d'habitude.
+
+### Suivi
+
+```sh
+brighella watch   # page locale (127.0.0.1, jeton aléatoire) : voir plus bas
+brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens, coût et modèles, par agent (--days N, --json ; alias : stats)
+brighella open <job_id>   # reprend à la main la session d'un appel, dans la CLI de l'agent
+```
+
+Sur la page de `brighella watch`, ouvre un job pour voir sa réponse, ses changements, ses étapes (**Play** les déroule) et ce qui lui a été demandé. De là, tu peux :
+
+- **appliquer** le changement d'un job en patch ou en worktree (**Apply the change**), puis l'**annuler** (**Undo the change**). Les deux sont refusés, sans toucher à rien, si ces fichiers ont changé depuis ;
+- le **rejouer** (**Replay**) avec le même agent ou un autre, à un autre niveau, après un aperçu. Un appel qui modifiait des fichiers est rejoué en patch.
+
+**Agents on your own tasks** compte, par agent et par modèle, les courses et jurys gagnés, les relectures KEEP, FIX ou DISCARD, les points d'`expect` remplis et les changements appliqués. Avec peu de cas, cela dit peu : les nombres sont toujours affichés. Un job rejoué tourne dans `brighella watch` : fermer la page dans le terminal l'arrête.
+
+Réglages liés : `notify` (notification quand un job de plus d'une minute se termine, désactivée par défaut), `keep_prompts` (garder ce qui a été demandé, pour pouvoir rejouer), `short_answers`.
+
+Les sessions Codex lancées par Brighella sont archivées après chaque appel, pour ne pas remplir ta liste Codex (réglage `archive_sessions`). Elles peuvent toujours être reprises. `brighella open` les rouvre avec les bons droits, en lecture seule sauf avec `--write`. Ouvertes depuis la liste de Codex, elles échouent avec « Could not load saved permission profile `brighella` ».
+
+## Ce que l'agent appelé peut faire
+
+- Mistral (Vibe) : **pas de bac à sable système**, les limites ne tiennent que par la CLI Vibe. Aucun shell n'est jamais autorisé. En lecture seule, `write_file` et `edit` sont aussi désactivés ; avec `write=true`, l'écriture est autorisée, et `outside_workdir = "deny"` empêche de sortir du dossier. Les chemins interdits (`deny_paths`) sont refusés, et le web aussi sans `web_search=true`. Mistral est désactivé par défaut. À n'activer que pour du code que tu acceptes d'envoyer à Mistral : `brighella config set mistral.enabled true`. Connecte-toi une fois avec `vibe --setup` (ton compte Mistral, ou une clé d'API).
+- Grok : **bac à sable système** (macOS et Linux ; refusé sous Windows, où sa CLI n'en a pas). Il ne lit que `cwd`, n'écrit dans `cwd` qu'avec `write=true`, et les `deny_paths` sont refusés par le système. Pas de shell, pas de serveur MCP. Pour chercher dans les fichiers, il lui faut `rg` (ripgrep) ; sans lui, il peut seulement les lire et les lister. S'il demande quelque chose qu'aucune règle ne prévoit, comme un lien qui sort de `cwd`, sa CLI arrête l'appel, et la réponse le dit. Désactivé par défaut : `brighella config set grok.enabled true`.
+- Copilot : **pas de bac à sable système**, les limites ne tiennent que par la CLI Copilot. Il ne lit que `cwd`, n'y écrit qu'avec `write=true`, et les `deny_paths` sont refusés. Pas de shell, aucun programme lancé, donc pas de recherche dans le contenu des fichiers. Désactivé par défaut : `brighella config set copilot.enabled true`.
+
+- Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.
+- Codex : profil de permissions (`:read-only` ou `:workspace`), commandes sans réseau, chemins sensibles (`deny_paths`) refusés par le bac à sable (Codex 0.180 ou plus récent). Les autres fichiers hors de `cwd` restent lisibles, sauf avec `strict_read`.
+- Claude : Read, Grep et Glob ; Edit et Write en plus avec `write=true`, acceptés dans `cwd` seulement ; pas de shell ; chemins sensibles refusés (`deny_paths`) ; lecture limitée à `cwd` avec `strict_read`.
+- Gemini (Antigravity) : lecture seule par défaut (écritures et commandes refusées par des règles explicites) ; avec `write=true`, mode `accept-edits` limité à `cwd`, commandes dans le bac à sable du terminal sans réseau ; chemins sensibles refusés ; aucun serveur MCP.
+- Toute demande de permission est refusée automatiquement. Chez Gemini, une telle demande arrête l'exécution : Brighella transforme donc tout ce qu'il refuse en règles explicites, et une écriture hors de `cwd` arrête l'appel sans rien écrire, avec un message qui le dit.
+
+Détails dans [SECURITY.md](../SECURITY.md).
+
+## Filets de sécurité
+
+- **Verrou par dossier** : un appel en écriture verrouille son dossier (et ses parents et sous-dossiers) pour toutes les conversations de la machine. Les autres attendent jusqu'à `lock_wait_s`, puis reçoivent « Folder busy ». La lecture seule n'est jamais bloquée.
+- **Hook de modification (facultatif, `setup --hook`)** : les modifications du maître sont bloquées pendant qu'un agent écrit dans ce dossier : Claude Code (Edit, Write), Codex (`apply_patch`) et Antigravity (`write_file`, `edit_file`). Codex ignore le hook tant que tu ne l'as pas approuvé (voir [Après setup](#après-setup)). Les commandes de terminal qui écrivent des fichiers ne sont pas couvertes.
+- **Modes patch et worktree** : l'agent travaille dans une copie, et tu décides de ce que tu appliques. Les fichiers ignorés par git (`node_modules`, `.env`...) ne sont pas dans un worktree. L'appel est refusé si git suit des fichiers d'un dossier interdit : ils seraient dans la copie.
+- **Relecture croisée** : avec `review_by`, un autre agent relit chaque diff avant que tu le gardes.
+- **Sauvegarde** : avant un appel en écriture dans un dépôt git, un instantané est rangé sous `refs/brighella/<job>` sans toucher ton index ni ton arbre de travail. La réponse liste les fichiers ajoutés, modifiés et supprimés, avec la commande `git restore` qui remet ces fichiers en place.
+- **Annulation** : arrêter l'appel dans ton client tue l'agent et ses processus enfants, et libère le verrou.
+- **Pas de boucle** : un agent lancé par Brighella ne peut pas rappeler Brighella (`max_depth`).
+- **Longues tâches** : progression affichée, mode `background`, réponses complètes gardées sur disque et lues par pages.
+
+## Réglages
+
+Modifiables à tout moment, pris en compte dès l'appel suivant, sans redémarrage :
+
+```sh
+brighella config                              # menu interactif
+brighella config list                         # chaque valeur et sa source
+brighella config set codex.allow_write false  # Claude ne peut plus faire écrire Codex
+brighella config set claude.model sonnet      # Codex appelle Claude avec Sonnet
+brighella config reset codex.allow_write
+```
+
+Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>`, `gemini.<clé>`, `mistral.<clé>`, `grok.<clé>` et `copilot.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans la [référence anglaise](REFERENCE.md#settings).
+
+## Désinstallation
+
+```sh
+npx brighella@latest uninstall
+```
+
+Retire les enregistrements, les hooks et la copie, et remet comme avant les fichiers modifiés par `setup`. Le fichier de réglages est gardé.
