@@ -33,10 +33,10 @@ export function openGroup({ kind, background, title, cwd }) {
 }
 
 // The time limit of a group's next call: its own, or what is left when there is less.
-export function stepTime(group, timeoutS) {
+export function stepTime(group, timeoutS, agentId) {
   const left = (group.deadline - Date.now()) / 1000;
   if (left < 10) throw new UserError("no time left in this call: use background=true, which has a longer limit");
-  return (timeoutS ?? effective(null).values.timeout_s) <= left ? timeoutS : left;
+  return Math.min(timeoutS ?? effective(agentId).values.timeout_s, left);
 }
 
 export function closeGroup(group, result) {
@@ -65,7 +65,7 @@ export function startGroup({ kind, items, maxParallel, background, onProgress, t
     const it = items[i];
     if (group.cancelRequested) { results[i] = { label: it.label, error: "cancelled before start" }; return; }
     let p;
-    try { p = prepare(it.adapter, { ...it.args, timeout_s: stepTime(group, it.args.timeout_s) }); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
+    try { p = prepare(it.adapter, { ...it.args, timeout_s: stepTime(group, it.args.timeout_s, it.adapter.id) }); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
     const job = start(p, { group: group.id, onProgress: (m) => onProgress?.(`${it.label}: ${m}`) });
     group.add(job);
     try { results[i] = { label: it.label, id: job.id, text: await job.done }; }
@@ -137,14 +137,14 @@ export function swarm(exposed, a, { onProgress } = {}) {
   const maxParallel = Math.max(1, Math.min(Number(a.max_parallel) || cap, cap));
 
   // Write tasks in the same repo would wait for each other's lock: give them worktrees.
-  const roots = tasks.map((t) => (t && t.write && !t.patch && t.worktree === undefined && typeof t.cwd === "string" ? gitRoot(resolve(t.cwd)) : null));
+  const roots = tasks.map((t) => (t && t.write && !t.patch && t.worktree !== false && typeof t.cwd === "string" ? gitRoot(resolve(t.cwd)) : null));
   const count = {};
   for (const r of roots) if (r) count[r] = (count[r] || 0) + 1;
 
   const items = tasks.map((t, i) => {
     if (!t || typeof t !== "object") throw new UserError(`tasks[${i}] must be an object`);
     const ad = pick(exposed, t.agent, `tasks[${i}]`);
-    const auto = g.swarm_worktree && effective(ad.id).values.allow_worktree && roots[i] && count[roots[i]] > 1;
+    const auto = t.worktree === undefined && g.swarm_worktree && roots[i] && count[roots[i]] > 1;
     return {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
       adapter: ad,

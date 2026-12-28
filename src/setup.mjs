@@ -40,10 +40,13 @@ const AGY_RULE = `mcp(${"brighella"}/*)`;
 const fromNpxCache = () => /[\\/]_npx[\\/]/.test(PKG_DIR) || process.env.BRIGHELLA_FORCE_COPY === "1";
 export const installedDir = () => join(dataDir(), VERSION);
 let runDir = PKG_DIR;
+// BRIGHELLA_DATA_DIR may be a folder of the user's: only copies of this package are replaced or removed.
+const isCopy = (d) => { try { return JSON.parse(readFileSync(join(d, "package.json"), "utf8")).name === "brighella"; } catch { return false; } };
 export function prepareInstall(dry) {
   if (!fromNpxCache()) { runDir = PKG_DIR; return null; }
   const dest = installedDir();
   if (!dry) {
+    if (existsSync(dest) && readdirSync(dest).length && !isCopy(dest)) throw new Error(`${dest} exists and is not a copy of Brighella: move it, or set BRIGHELLA_DATA_DIR to another folder.`);
     rmSync(dest, { recursive: true, force: true });
     mkdirSync(dest, { recursive: true });
     for (const f of ["bin", "src", "package.json", "LICENSE"]) if (existsSync(join(PKG_DIR, f))) cpSync(join(PKG_DIR, f), join(dest, f), { recursive: true });
@@ -93,7 +96,17 @@ function checkEditable(files) {
   if (bad.length) throw new Error(`Nothing was changed. These files cannot be edited, fix them first:\n${bad.join("\n")}`);
 }
 function readRecord() {
-  try { return parseJson(readFileSync(installFile(), "utf8")); } catch { return {}; }
+  let r;
+  try { r = parseJson(readFileSync(installFile(), "utf8")); } catch { return {}; }
+  // One record for each CLAUDE_CONFIG_DIR: `claude` is the current one, the others wait in claudeOthers.
+  const home = r.claude && (r.claude.home ?? join(homedir(), ".claude"));
+  const others = r.claudeOthers ||= {};
+  if (home !== claudeHome()) {
+    if (home) others[home] = r.claude;
+    r.claude = others[claudeHome()];
+    delete others[claudeHome()];
+  }
+  return r;
 }
 
 // JSON edit that keeps the file's indentation and final newline.
@@ -217,6 +230,7 @@ export async function setup(opts = {}) {
         const r = plugin ? { ok: true } : run(claudeBin, ["mcp", "add-json", "-s", "user", SERVER, json]);
         if (!r.ok) throw new Error(`claude mcp add-json failed: ${r.out}`);
         const rec = record.claude || {};
+        rec.home = claudeHome();
         editJson(claudeSettings(), (s) => {
           if (rec.envCreated === undefined) rec.envCreated = !s.env;
           s.env ||= {};
@@ -415,11 +429,11 @@ export function uninstall(opts = {}) {
     restore(agyHooks(), rec.hooksPrev, (d) => { delete d[AGY_HOOK]; });
     if (!left.includes("gemini")) { say("- Antigravity (Gemini): server, permission rule and lock hook removed"); delete record.gemini; }
   }
-  if (!record.claude && !record.codex && !record.gemini) {
+  if (!record.claude && !record.codex && !record.gemini && !Object.keys(record.claudeOthers || {}).length) {
     rmSync(installFile(), { force: true });
     if (!opts.only && existsSync(dataDir())) {
       // The versions setup copied, nothing else: BRIGHELLA_DATA_DIR may be a folder of the user's.
-      const mine = readdirSync(dataDir()).filter((d) => /^\d+\.\d+\.\d+/.test(d) && existsSync(join(dataDir(), d, "src", "setup.mjs")));
+      const mine = readdirSync(dataDir()).filter((d) => /^\d+\.\d+\.\d+/.test(d) && isCopy(join(dataDir(), d)));
       for (const d of mine) rmSync(join(dataDir(), d), { recursive: true, force: true });
       try { rmdirSync(dataDir()); } catch { /* holds something else */ }
       if (mine.length) say(`- files: removed ${mine.join(", ")} from ${dataDir()}`);

@@ -4,7 +4,7 @@
 // copy of the folder, made into a throwaway git repo so the diff comes from git too.
 import { mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, cpSync, existsSync, statSync, realpathSync, lstatSync, readlinkSync } from "node:fs";
 import { join, basename, dirname, resolve, relative, isAbsolute } from "node:path";
-import { stateDir, jobsDir, shellQuote as q } from "./paths.mjs";
+import { stateDir, jobsDir, folderId, shellQuote as q } from "./paths.mjs";
 import { git, gitTree, GIT_IDENTITY } from "./checkpoint.mjs";
 import { deniedFolder, deniedInside, deniedName } from "./deny.mjs";
 
@@ -68,6 +68,7 @@ export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
   mkdirSync(worktreesDir(), { recursive: true });
   const wt = join(worktreesDir(), job);
   const root = gitRoot(cwd);
+  const rootId = folderId(root || cwd);
   if (root) {
     const { tree, head } = gitTree(root);
     // The agent's own rules name these folders where they are, not in a copy.
@@ -78,7 +79,7 @@ export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
     try { prefix = git(cwd, ["rev-parse", "--show-prefix"]).replace(/\/$/, ""); } catch { /* root */ }
     const branch = keep ? `brighella/${job}` : null;
     git(root, ["worktree", "add", "-q", ...(branch ? ["-b", branch] : ["--detach"]), wt, base]);
-    const iso = { kind: "git", root, wt: realpathSync.native(wt), base, branch, prefix, job, keep };
+    const iso = { kind: "git", root, rootId, wt: realpathSync.native(wt), base, branch, prefix, job, keep };
     iso.agentCwd = prefix ? join(iso.wt, prefix) : iso.wt;
     writeFileSync(metaOf(job), JSON.stringify({ ...iso, created: Date.now() }));
     if (branch) refuseEscapingBranch(iso); else refuseEscaping(iso);
@@ -90,7 +91,7 @@ export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
   git(wt, ["add", "-A"]);
   git(wt, ["commit", "-q", "--allow-empty", "--no-verify", "-m", `brighella base ${job}`], GIT_IDENTITY);
   const base = git(wt, ["rev-parse", "HEAD"]);
-  const iso = { kind: "copy", root: cwd, wt: realpathSync.native(wt), agentCwd: realpathSync.native(wt), base, branch: null, prefix: "", job, keep: false };
+  const iso = { kind: "copy", root: cwd, rootId, wt: realpathSync.native(wt), agentCwd: realpathSync.native(wt), base, branch: null, prefix: "", job, keep: false };
   writeFileSync(metaOf(job), JSON.stringify({ ...iso, created: Date.now() }));
   refuseEscaping(iso);
   return iso;
@@ -101,7 +102,7 @@ export function collect(iso, { message } = {}) {
   git(iso.wt, ["add", "-A"]);
   const status = git(iso.wt, ["diff", "--cached", "--name-status", "--no-ext-diff", "--no-textconv", "--no-renames", iso.base]);
   const stat = git(iso.wt, ["diff", "--cached", "--stat", "--no-ext-diff", "--no-textconv", iso.base]);
-  const patch = git(iso.wt, ["diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
+  const patch = git(iso.wt, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
   const out = { added: [], modified: [], deleted: [], stat, patch, patchFile: null, commit: null };
   for (const line of status.split("\n").filter(Boolean)) {
     const [code, ...rest] = line.split("\t");
@@ -130,7 +131,7 @@ export function collect(iso, { message } = {}) {
 // The change so far, without committing it.
 export function diffOf(iso) {
   git(iso.wt, ["add", "-A"]);
-  return git(iso.wt, ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
+  return git(iso.wt, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
 }
 
 function refuseEscapingBranch(iso) {

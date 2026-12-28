@@ -7,7 +7,7 @@ import { git } from "./checkpoint.mjs";
 import { acquireWriteLock } from "./lock.mjs";
 import { log } from "./log.mjs";
 import { UserError } from "./errors.mjs";
-import { folderId } from "./run.mjs";
+import { folderId } from "./paths.mjs";
 
 const metaFile = (id) => join(jobsDir(), `${id}.json`);
 export function readJob(id) {
@@ -47,7 +47,7 @@ const checked = (id, undo) => {
   if (m.status === "running") throw new UserError(`Job ${id} is still running.`);
   if (undo ? !m.applied : m.applied) throw new UserError(undo ? `The change of job ${id} is not applied.` : `The change of job ${id} is already applied.`);
   if (!m.review.blobs) throw new UserError(`Job ${id} was made by an older version, which did not record the files it started from. Apply it yourself: git apply ${file}`);
-  if (folderId(m.review.root) !== m.review.rootId) throw new UserError(`${m.review.root} is no longer the folder this job worked on.`);
+  if (!m.review.rootId || !folderId(m.review.root) || folderId(m.review.root) !== m.review.rootId) throw new UserError(`${m.review.root} is no longer the folder this job worked on.`);
   return { m, file };
 };
 

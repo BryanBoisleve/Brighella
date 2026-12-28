@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { configDir } from "./paths.mjs";
-import { effective } from "./config.mjs";
+import { AGENTS, effective } from "./config.mjs";
 import { UserError } from "./errors.mjs";
 import { workingDiff } from "./checkpoint.mjs";
 import { cutBytes } from "./text.mjs";
@@ -66,7 +66,7 @@ export function fillRecipe(name, { input = "", cwd, level, background }) {
   if (raw.includes("{{input}}") && !String(input).trim() && !raw.includes("{{diff}}")) throw new UserError(`Recipe ${name} needs input: what is it about?`);
   let diff = "";
   if (raw.includes("{{diff}}")) {
-    diff = workingDiff(cwd, effective(null).values.deny_paths, 600_000)?.text;
+    diff = workingDiff(cwd, [...new Set([null, ...AGENTS].flatMap((x) => effective(x).values.deny_paths))], 600_000)?.text;
     if (!diff) throw new UserError(`Recipe ${name} works on uncommitted changes, and there are none in ${cwd} (or it is not a git repository).`);
   }
   diff = cutBytes(diff, promptLimit() * 0.8 - Buffer.byteLength(raw) - Buffer.byteLength(String(input)), "\n[diff cut here: read the files for the rest]");

@@ -39,7 +39,10 @@ export function turn(transcript) {
     if (e.isSidechain) continue;
     const parts = Array.isArray(e.message?.content) ? e.message.content : [];
     if (e.type === "user" && !e.isMeta && !parts.some((c) => c.type === "tool_result")) return did;
-    if (e.type === "assistant") for (const c of parts) if (c.type === "tool_use") did[/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(c.name) ? "edits" : "commands"] = true;
+    if (e.type === "assistant") for (const c of parts) if (c.type === "tool_use") {
+      if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(c.name)) did.edits = true;
+      else if (!/^(Read|Grep|Glob|LS|WebFetch|WebSearch|TodoWrite|BashOutput|ExitPlanMode|AskUserQuestion|ToolSearch|TaskList|TaskGet)$/.test(c.name)) did.commands = true;
+    }
   }
   return null; // no message of the user's: not a transcript we know
 }
@@ -49,7 +52,9 @@ export async function autoReview(input) {
   if (process.env.BRIGHELLA_JOB || depth() > 0) return null; // an agent called by Brighella
   if (!input || typeof input.cwd !== "string" || !isAbsolute(input.cwd)) return null;
   const { values: cfg } = effective(null);
-  const work = workingDiff(input.cwd, cfg.deny_paths, 600_000);
+  const reviewer = otherAgent("claude", cfg.auto_review_by);
+  const deny = [...cfg.deny_paths, ...(reviewer ? effective(reviewer.id).values.deny_paths : [])]; // its own too: the diff is in the prompt
+  const work = workingDiff(input.cwd, [...new Set(deny)], 600_000);
   if (!work) return null;
   const s = load();
   s.seen ||= {};
@@ -61,9 +66,8 @@ export async function autoReview(input) {
   // Second stop of the turn: Claude has just dealt with a review.
   // A turn without an edit is not reviewed for changes that were there before it.
   const did = turn(input.transcript_path);
-  const worked = !did || did.edits || (did.commands && before);
+  const worked = !did || did.edits || did.commands;
   if (known || input.stop_hook_active || !worked || s.count >= cfg.auto_review_per_day) { save(s); return null; }
-  const reviewer = otherAgent("claude", cfg.auto_review_by);
   if (!reviewer || reviewer.id === "claude") throw new Error("no other agent can review: install one or turn it on");
   const prompt = [
     "Another coding agent (Claude) has just worked in this repository. Review its uncommitted changes. Read-only: do not edit anything.",

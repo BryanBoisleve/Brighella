@@ -17,7 +17,7 @@ const byName = (adapters, name) => adapters.find((x) => x.tool === name || x.id 
 export function launch(adapters, tool, a, { onProgress } = {}) {
   if (tool === "run_recipe") {
     const r = fillRecipe(a.name, a);
-    return launch(adapters, r.tool, r.args, { onProgress });
+    return launch(adapters, r.tool, { ...r.args, ...(a.preview !== undefined ? { preview: a.preview } : {}) }, { onProgress });
   }
   const live = adapters.filter((x) => effective(x.id).values.enabled);
   const keep = (job, background, what, prefix = "", detail = "") => {
@@ -25,9 +25,10 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
     return { job, background, what, prefix, detail };
   };
   if (tool === "review_job") {
-    const { prompt, cwd, author, model } = reviewPrompt(a.job_id, a.focus);
+    const { author } = reviewPrompt(a.job_id, a.focus);
     const reviewer = a.reviewer ? byName(adapters, a.reviewer) : (live.find((x) => x.id !== author) || live[0]);
     if (!reviewer) throw new UserError(`review_job: unknown reviewer ${a.reviewer} (available: ${live.map((x) => x.tool).join(", ")})`);
+    const { prompt, cwd, model } = reviewPrompt(a.job_id, a.focus, [...new Set([...effective(null).values.deny_paths, ...effective(reviewer.id).values.deny_paths])]);
     const job = start(prepare(reviewer, { ...PLAIN, prompt, cwd, level: a.level, timeout_s: a.timeout_s }), { onProgress });
     job.done.then((text) => noteVerdict(author, model, bareAnswer(text)), () => {});
     return keep(job, false, "review", `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n`);

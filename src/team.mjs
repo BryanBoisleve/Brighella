@@ -7,7 +7,7 @@ import { start, prepare, promptLimit, bareAnswer as bare, titleOf, PLAIN, UserEr
 import { openGroup, closeGroup, pickAgents, fitEffort, stepTime } from "./group.mjs";
 import { effective } from "./config.mjs";
 import { jury } from "./jury.mjs";
-import { relay, relaySteps } from "./relay.mjs";
+import { relay, relaySteps, stepInstruction } from "./relay.mjs";
 import { previewText } from "./dispatch.mjs";
 import { log } from "./log.mjs";
 
@@ -24,7 +24,7 @@ export function team(exposed, a, { onProgress } = {}) {
   const ctx = { base, title: titleOf(a.prompt), onProgress };
   if (a.mode === "relay") {
     if (!a.preview) return relay(exposed, a, ctx);
-    return previewText(relaySteps(exposed, a).map((s, i) => ({ label: `Step ${i + 1}: ${s.ad.label}${s.write ? ", in a worktree of its own" : ""}`, adapter: s.ad, args: { ...base(s.ad, a), role: s.role, level: s.level ?? a.level, model: s.model, prompt: a.prompt, worktree: !!s.write } })));
+    return previewText(relaySteps(exposed, a).map((s, i) => ({ label: `Step ${i + 1}: ${s.ad.label}${s.write ? ", in a worktree of its own" : ""}`, adapter: s.ad, args: { ...base(s.ad, a), role: s.role, level: s.level ?? a.level, model: s.model, prompt: `${a.prompt}\n\nYour step:\n${stepInstruction(s)}`, worktree: !!s.write } })));
   }
   let adapters = pickAgents(exposed, a.agents, "ask_team");
   if (adapters.length < 2) throw new UserError(`ask_team needs at least two agents (available here: ${adapters.map((x) => x.id).join(", ") || "none"}).`);
@@ -37,7 +37,7 @@ export function team(exposed, a, { onProgress } = {}) {
   return (a.mode === "race" ? race : debate)(adapters, a, onProgress);
 }
 
-const base = (ad, a, group) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: group ? stepTime(group, a.timeout_s) : a.timeout_s, web_search: a.web_search, background: !!a.background, images: a.images, ...PLAIN }); // no fallback, no review: only the agents asked for
+const base = (ad, a, group) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: group ? stepTime(group, a.timeout_s, ad.id) : a.timeout_s, web_search: a.web_search, background: !!a.background, images: a.images, ...PLAIN }); // no fallback, no review: only the agents asked for
 
 function race(all, a, onProgress) {
   const adapters = all.slice(0, effective(null).values.max_parallel);

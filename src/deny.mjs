@@ -34,7 +34,7 @@ export function deniedInside(root, denyPaths) {
   const out = new Set();
   for (const { paths } of deniedFolders(denyPaths)) for (const p of paths) {
     const r = relative(real, p);
-    if (r && !r.startsWith("..") && !isAbsolute(r)) out.add(r.split(sep).join("/"));
+    if (r && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r)) out.add(r.split(sep).join("/"));
   }
   return [...out];
 }

@@ -118,7 +118,7 @@ Tool parameters (same in both directions):
 More tools, in every server:
 
 - `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the others.
-- `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when there are more tasks than that.
+- `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when `allow_background` is on and there are more tasks than that.
 - `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder. Without `background=true`, the whole of it must fit in `max_timeout_s`. `preview` works here too.
   - `mode="race"`: all start at once (at most `max_parallel`), the first good answer wins, the others are stopped. With `patch=true`, the first diff wins. The stopped agents still used some quota.
   - `mode="debate"`: 2 to 4 agents answer, then each reads the others' answers and says what it keeps or changes. `rounds` is 2 (default) or 3. It costs agents x rounds calls.
@@ -179,7 +179,7 @@ Yours go in `~/.config/brighella/recipes/<name>.json`:
 
 `brighella setup --auto-review` adds a Stop hook to Claude Code. When Claude ends a turn that left uncommitted changes in a git repo, another agent reads them. If all is well, you see nothing. If not, Claude gets the problems and goes on. It is off by default because each review uses that agent's quota.
 
-- One review per turn in which Claude edited something, never twice for the same changes, and `auto_review_per_day` at most (20).
+- One review per turn in which Claude edited something or ran a command, never twice for the same changes, and `auto_review_per_day` at most (20).
 - `auto_review_by` picks the reviewer. When it cannot be called, the first other agent does it.
 - If the review fails or takes more than 5 minutes, Claude stops as usual.
 

@@ -25,7 +25,7 @@ const applyJob = (s, id, undo = false) => {
 test("a patch is applied and undone only on the exact files it was made from", async () => {
   const s = sandbox(), block = "a\nb\nc\nold\nd\ne\nf\n", file = () => readFileSync(join(s.work, "a.txt"), "utf8");
   repo(s.work, { "a.txt": block + "middle\n" + block });
-  git(s.work, "config", "diff.noprefix", "true"); // a setting of the user's that changes what a diff looks like
+  git(s.work, "config", "diff.srcPrefix", "old/"); git(s.work, "config", "diff.dstPrefix", "new/");
   const after = block.replace("old", "new") + "middle\n" + block;
   const srv = server("ask_codex", { ...s.env, FAKE_WRITE: "a.txt", FAKE_WRITE_CONTENT: after });
   try {
@@ -66,7 +66,7 @@ test("denied folders inside a repository: never in a copy, a diff or a relay", a
   const s = sandbox();
   repo(s.work, { "a.txt": "one\n", "clients/list.txt": "hunter2\n" });
   assert.equal(cli(s.env, "config", "set", "deny_paths", `${join(s.work, "clients")}/**`).status, 0);
-  assert.deepEqual(deniedInside(s.work, [`${join(s.work, "clients")}/**`]), ["clients"]);
+  for (const d of ["clients", "..private"]) assert.deepEqual(deniedInside(s.work, [`${join(s.work, d)}/**`]), [d]);
   const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_WRITE: "a.txt", FAKE_WRITE_CONTENT: "two\n" });
   try {
     for (const mode of ["patch", "worktree"]) {
@@ -158,7 +158,7 @@ test("auto-review reads what Claude did in this turn", () => {
   const user = { type: "user", message: { content: "hi" } }, result = { type: "user", message: { content: [{ type: "tool_result" }] } };
   const use = (name) => ({ type: "assistant", message: { content: [{ type: "tool_use", name }] } });
   say(user, use("Edit"), result, user, use("Read"), result);
-  assert.deepEqual(turn(f), { edits: false, commands: true });
+  assert.deepEqual(turn(f), { edits: false, commands: false });
   say(user, use("Bash"), result, use("Edit"), result);
   assert.deepEqual(turn(f), { edits: true, commands: true });
   assert.equal(turn(join(s.root, "none")), null);
@@ -175,14 +175,71 @@ test("auto-review reads what Claude did in this turn", () => {
 test("uninstall leaves the user's own files and timeout; CLAUDE_CONFIG_DIR is followed", () => {
   const s = sandbox(), data = join(s.root, "data"), conf = join(s.root, "claude-conf");
   const env = { ...s.env, HOME: s.home, USERPROFILE: s.home, BRIGHELLA_DATA_DIR: data, CLAUDE_CONFIG_DIR: conf, BRIGHELLA_FORCE_COPY: "1" };
-  mkdirSync(data); writeFileSync(join(data, "mine.txt"), "x"); mkdirSync(conf);
+  mkdirSync(join(data, "1.2.3-project", "src"), { recursive: true }); writeFileSync(join(data, "1.2.3-project", "src", "setup.mjs"), "x"); writeFileSync(join(data, "mine.txt"), "x"); mkdirSync(conf);
   const settings = join(conf, "settings.json");
   assert.equal(cli(env, "setup", "--yes", "--only", "claude").status, 0);
   assert.ok(existsSync(join(conf, "commands", "brighella", "ask.md")) && !existsSync(join(s.home, ".claude")));
   const j = JSON.parse(readFileSync(settings, "utf8")); j.env.MCP_TOOL_TIMEOUT = "42"; writeFileSync(settings, JSON.stringify(j));
   assert.equal(cli(env, "uninstall").status, 0);
   assert.equal(JSON.parse(readFileSync(settings, "utf8")).env.MCP_TOOL_TIMEOUT, "42");
-  assert.deepEqual(readdirSync(data), ["mine.txt"]);
+  assert.deepEqual(readdirSync(data).sort(), ["1.2.3-project", "mine.txt"]);
+});
+
+test("setup never replaces a folder that is not Brighella's, nor a command the user copied", () => {
+  const s = sandbox(), data = join(s.root, "data"), { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const env = { ...s.env, HOME: s.home, USERPROFILE: s.home, BRIGHELLA_DATA_DIR: data, BRIGHELLA_FORCE_COPY: "1" };
+  mkdirSync(join(data, version), { recursive: true }); writeFileSync(join(data, version, "mine.txt"), "x");
+  assert.notEqual(cli(env, "setup", "--yes", "--only", "claude").status, 0);
+  assert.ok(existsSync(join(data, version, "mine.txt")));
+  delete env.BRIGHELLA_FORCE_COPY;
+  const dir = join(s.home, ".claude", "commands", "brighella");
+  assert.equal(cli(env, "setup", "--yes", "--only", "claude").status, 0);
+  writeFileSync(join(dir, "my-ask.md"), readFileSync(join(dir, "ask.md")));
+  assert.equal(cli(env, "setup", "--yes", "--only", "claude").status, 0);
+  assert.equal(cli(env, "uninstall").status, 0);
+  assert.deepEqual(readdirSync(dir), ["my-ask.md"]);
+});
+
+test("two Claude Code folders: each has its own choices and gets its own settings back", () => {
+  const s = sandbox(), dirs = ["A", "B"].map((x) => join(s.root, x));
+  const env = (d) => ({ ...s.env, HOME: s.home, USERPROFILE: s.home, CLAUDE_CONFIG_DIR: d });
+  const read = (d) => readFileSync(join(d, "settings.json"), "utf8");
+  dirs.forEach((d, i) => { mkdirSync(d); writeFileSync(join(d, "settings.json"), JSON.stringify({ env: { MCP_TOOL_TIMEOUT: String(1000 + i) } })); });
+  assert.equal(cli(env(dirs[0]), "setup", "--yes", "--only", "claude", "--auto-review").status, 0);
+  assert.equal(cli(env(dirs[1]), "setup", "--yes", "--only", "claude").status, 0);
+  assert.ok(read(dirs[0]).includes("review-hook") && !read(dirs[1]).includes("review-hook"));
+  for (const d of [dirs[1], dirs[0]]) assert.equal(cli(env(d), "uninstall", "--only", "claude").status, 0);
+  dirs.forEach((d, i) => assert.deepEqual(JSON.parse(read(d)), { env: { MCP_TOOL_TIMEOUT: String(1000 + i) } }));
+});
+
+test("expect: the checker asked for is never replaced by another one", async () => {
+  const s = sandbox(), srv = server("ask_codex,ask_claude", { ...s.env, BRIGHELLA_GEMINI_BIN: join(s.root, "none") });
+  try {
+    const r = await srv.call("ask_codex", { prompt: "x", cwd: s.work, expect: ["it works"], review_by: "gemini" });
+    assert.match(r.text, /NOT CHECKED[\s\S]*checker gemini is unavailable/); assert.ok(!/checked by Claude/.test(r.text), r.text);
+  } finally { srv.kill(); }
+});
+
+test("previews send nothing and see the whole request: recipe, relay step with a key", async () => {
+  const s = sandbox(), args = join(s.root, "args.jsonl"), srv = server("ask_codex,ask_claude", { ...s.env, FAKE_ARGS_FILE: args });
+  try {
+    assert.match((await srv.call("run_recipe", { name: "second-opinion", input: "tabs or spaces", cwd: s.work, preview: true })).text, /nothing was sent/);
+    const steps = [{ agent: "codex", prompt: `use sk-${"a".repeat(30)}` }, { agent: "claude", prompt: "check" }];
+    assert.match((await srv.call("ask_team", { mode: "relay", prompt: "x", cwd: s.work, steps, preview: true })).text, /WARNING: the prompt seems to contain a key/);
+    assert.ok(!existsSync(args) || !readFileSync(args, "utf8").includes("tabs or spaces"));
+  } finally { srv.kill(); }
+});
+
+test("review_job: a saved patch of a file denied since then is refused", async () => {
+  const s = sandbox();
+  repo(s.work, { "client.txt": "one\n" });
+  const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_WRITE: "client.txt", FAKE_WRITE_CONTENT: "two\n" });
+  try {
+    const id = jobId((await srv.call("ask_codex", { prompt: "x", cwd: s.work, patch: true })).text);
+    cli(s.env, "config", "set", "claude.deny_paths", "**/client.txt");
+    const r = await srv.call("review_job", { job_id: id });
+    assert.ok(r.isError); assert.match(r.text, /client\.txt is denied/);
+  } finally { srv.kill(); }
 });
 
 test("setup again: Enter keeps the settings chosen before", () => {
@@ -199,4 +256,38 @@ test("a link that leads to a denied folder is denied too", { skip: process.platf
   cli(s.env, "config", "set", "deny_paths", `${join(s.root, "link")}/**`);
   const srv = server("ask_codex", s.env);
   try { assert.match((await srv.call("ask_codex", { prompt: "x", cwd: real })).text, /denied path/); } finally { srv.kill(); }
+});
+
+test("install example contains every default denied path", async () => {
+  const { DEFAULT_DENY } = await import("../src/config.mjs");
+  const text = readFileSync(new URL("../docs/INSTALL.md", import.meta.url), "utf8");
+  const paths = JSON.parse(text.match(/config set deny_paths '([^']+)'/)[1]);
+  for (const p of DEFAULT_DENY) assert.ok(paths.includes(p), p);
+  assert.ok(paths.includes("~/clients/**"));
+});
+
+test("diffText respects empty and large file lists", async () => {
+  const { snapshot, diffText } = await import("../src/checkpoint.mjs");
+  const s = sandbox(); repo(s.work, { "a.txt": "one\n", "b.txt": "one\n" });
+  const snap = snapshot(s.work, "12345678");
+  writeFileSync(join(s.work, "a.txt"), "two\n"); writeFileSync(join(s.work, "b.txt"), "two\n");
+  assert.equal(diffText(snap, { files: [] }), "");
+  const diff = diffText(snap, { files: [...Array.from({ length: 200 }, (_, i) => `missing${i}`), "a.txt"] });
+  assert.match(diff, /a\.txt/); assert.doesNotMatch(diff, /b\.txt/);
+});
+
+test("group step time uses the agent timeout and the remaining time", async () => {
+  const { stepTime } = await import("../src/group.mjs");
+  const { effective } = await import("../src/config.mjs");
+  assert.equal(stepTime({ deadline: Infinity }, undefined, "codex"), effective("codex").values.timeout_s);
+  assert.ok(stepTime({ deadline: Date.now() + 20_000 }, 100, "codex") <= 20);
+});
+
+test("read-only transcript tools do not count as commands", () => {
+  const s = sandbox(), f = join(s.root, "tools.jsonl");
+  const user = { type: "user", message: { content: "hi" } };
+  for (const name of ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "BashOutput", "ExitPlanMode", "AskUserQuestion", "ToolSearch", "TaskList", "TaskGet", "Bash", "Task", "Agent", "mcp__test"]) {
+    writeFileSync(f, [user, { type: "assistant", message: { content: [{ type: "tool_use", name }] } }].map(JSON.stringify).join("\n"));
+    assert.equal(turn(f).commands, ["Bash", "Task", "Agent", "mcp__test"].includes(name), name);
+  }
 });

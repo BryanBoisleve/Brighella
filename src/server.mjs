@@ -88,7 +88,7 @@ function toolList(adapters) {
     {
       name: "ask_swarm",
       description: "Several independent tasks in parallel, each with its own agent, folder and prompt. Read-only unless a task sets write, patch or worktree; " +
-        "write tasks in the same git repo each get their own worktree. Runs in the background when tasks outnumber max_parallel.",
+        "write tasks in the same git repo each get their own worktree. Runs in the background when allow_background is on and tasks outnumber max_parallel.",
       inputSchema: {
         type: "object",
         properties: {
@@ -132,7 +132,7 @@ function toolList(adapters) {
     {
       name: "run_recipe",
       description: `Run a saved recipe: ${Object.keys(BUILT_IN).join(", ")}, or one of the user's.`,
-      inputSchema: { type: "object", properties: { name: str(), input: str("What it is about."), cwd: CWD, level, background: BACKGROUND }, required: ["name", "cwd"] },
+      inputSchema: { type: "object", properties: { name: str(), input: str("What it is about."), cwd: CWD, level, background: BACKGROUND, preview: bool() }, required: ["name", "cwd"] },
     },
     {
       name: "review_job",

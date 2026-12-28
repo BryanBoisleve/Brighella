@@ -177,7 +177,7 @@ export function workingDiff(cwd, denyPaths = [], maxChars = 200_000) {
   try { root = git(cwd, ["rev-parse", "--show-toplevel"]); } catch { return null; }
   const { tree, head } = gitTree(root);
   const base = head || git(root, ["hash-object", "-t", "tree", devNull]);
-  const d = git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, tree, "--", ":/", ...gitExcludes(root, denyPaths)], {}, { raw: true });
+  const d = git(root, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, tree, "--", ":/", ...gitExcludes(root, denyPaths)], {}, { raw: true });
   return d ? { root, tree, text: d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d } : null;
 }
 
@@ -188,7 +188,10 @@ export function diffText(snap, { denyPaths = [], files } = {}) {
   try {
     const { tree } = gitTree(snap.root);
     const rel = (snap.prefix || "").replace(/\/$/, "") || ".";
-    const only = files?.length && files.length <= 200 ? files.map((f) => `:(top,literal)${rel === "." ? f : `${rel}/${f}`}`) : [rel === "." ? ":/" : `:(top,literal)${rel}`];
-    return git(snap.root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", ...only, ...gitExcludes(snap.root, denyPaths)], {}, { raw: true });
+    if (files && !files.length) return "";
+    const only = files ? files.map((f) => `:(top,literal)${rel === "." ? f : `${rel}/${f}`}`) : [rel === "." ? ":/" : `:(top,literal)${rel}`];
+    const out = [];
+    for (let i = 0; i < only.length; i += 200) out.push(git(snap.root, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", ...only.slice(i, i + 200), ...gitExcludes(snap.root, denyPaths)], {}, { raw: true }));
+    return out.join("");
   } catch { return null; }
 }

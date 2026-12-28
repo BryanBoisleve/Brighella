@@ -126,7 +126,7 @@ Then apply each adjustment the user asked for, for example:
 
 ```sh
 npx -y brighella@latest config set allow_web_search false
-npx -y brighella@latest config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.config/gcloud/**","~/.azure/**","~/.kube/**","~/.docker/config.json","~/.netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
+npx -y brighella@latest config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.config/gcloud/**","~/.azure/**","~/.kube/**","~/.docker/config.json","~/.netrc","~/AppData/Roaming/gh/**","~/AppData/Roaming/gnupg/**","~/AppData/Roaming/gcloud/**","~/AppData/Roaming/GitHub CLI/**","~/_netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
 npx -y brighella@latest config set mistral.enabled true
 npx -y brighella@latest config set review_by gemini
 ```

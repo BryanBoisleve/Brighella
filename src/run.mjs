@@ -474,7 +474,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       } else changedText = formatIsolated(iso, ch);
     }
     // What a later review_job needs: where the snapshot or patch is and which files changed (no prompt text).
-    if (iso && ch?.patchFile) job.review = { cwd: iso.keep ? iso.agentCwd : p.cwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile }, rootId: folderId(iso.root), blobs: ch.blobs, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } };
+    if (iso && ch?.patchFile) job.review = { cwd: iso.keep ? iso.agentCwd : p.cwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile, prefix: iso.prefix }, rootId: iso.rootId, blobs: ch.blobs, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } };
     else if (snap && snap.kind !== "none" && ch) job.review = { cwd: lockTarget, snap: snap.kind === "git" ? { kind: "git", root: snap.root, sha: snap.sha, tree: snap.tree, prefix: snap.prefix, cwd: snap.cwd } : { kind: "fs" }, changes: ch };
     if (p.write && st.sessionId && (!p.sessionId || !writeSessionDir(adapter.id, p.sessionId))) recordWriteSession(adapter.id, st.sessionId, workCwd);
     if (!p.write && !p.sessionId && st.sessionId && adapter.resumeKeepsWrite) recordWriteSession(`${adapter.id}:read`, st.sessionId, p.cwd);
@@ -563,22 +563,20 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
 // The changes of a call as a diff, for another agent. The prompts that hold it cut it to size.
 const diffForPrompt = (p, iso, ch, snap) => (!ch ? null : iso ? ch.patch : diffText(snap, { denyPaths: p.cfg.deny_paths, files: [...ch.added, ...ch.modified, ...ch.deleted] }));
 
-// A folder replaced by another one, or by a link, is not the same folder any more.
-export const folderId = (p) => { try { const s = statSync(p, { bigint: true }); return `${s.dev}:${s.ino}`; } catch { return null; } };
-
 // The agent asked for when it can be called, or the first other one that can, or `avoid` itself when
 // it is alone.
-export function otherAgent(avoid, wanted) {
+export function otherAgent(avoid, wanted, fallback = true) {
   const ok = (id) => BY_ID[id] && effective(id).values.enabled && agentBin(BY_ID[id]);
   if (wanted && ok(wanted)) return BY_ID[wanted];
+  if (wanted && !fallback) return null;
   return BY_ID[[...AGENTS.filter((x) => x !== avoid), avoid].find(ok)] || null;
 }
 
 // expect: a second agent reads the work, this code reads its verdicts.
 async function checkResult(p, job, { answer, diff, ch, cwd, leftMs }) {
-  const checker = otherAgent(p.adapter.id, p.reviewBy);
+  const checker = otherAgent(p.adapter.id, p.reviewBy, false);
   const none = (why) => ({ by: checker?.label || "nobody", checks: p.expect.map((criterion) => ({ criterion, verdict: "NOT CHECKED", why })) });
-  if (!checker) return none("no agent to check it");
+  if (!checker) return none(p.reviewBy ? `requested checker ${p.reviewBy} is unavailable` : "no agent to check it");
   if (leftMs < 30_000) return none("no time left in this call");
   let child;
   try {
@@ -716,7 +714,15 @@ export function reviewPrompt(id, focus, denyPaths = effective(null).values.deny_
   if (!meta) { try { meta = JSON.parse(readFileSync(metaFile(id), "utf8")); } catch { throw new UserError(`Unknown job ${id}.`); } }
   if (meta.status === "running") throw new UserError(`Job ${id} is still running: review it when it is done.`);
   if (!meta.review) throw new UserError(`Job ${id} has nothing to review: only write, patch and worktree calls that changed files can be reviewed.`);
-  const { cwd, snap, changes: ch } = meta.review;
+  const { cwd, root, snap, changes: ch } = meta.review;
+  const files = ch && [...ch.added, ...ch.modified, ...ch.deleted];
+  if (files && !files.length) throw new UserError(`Job ${id} changed nothing.`);
+  if (snap.kind === "patch" && (!files || !root)) throw new UserError(`Job ${id} has no changed paths to review safely.`);
+  if (snap.kind === "patch" && files) for (const file of files) {
+    const path = join(root, snap.prefix || "", file);
+    const hit = deniedName(path, denyPaths) || deniedFolder(path, denyPaths);
+    if (hit) throw new UserError(`Cannot review job ${id}: changed path ${file} is denied by ${hit}.`);
+  }
   let diff = null;
   if (snap.kind === "git") diff = diffText(snap, { denyPaths, files: ch && [...ch.added, ...ch.modified, ...ch.deleted] });
   else if (snap.kind === "patch") { try { diff = readFileSync(snap.patchFile, "utf8"); } catch { /* pruned */ } }

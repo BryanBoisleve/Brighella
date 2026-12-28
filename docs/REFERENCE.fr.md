@@ -102,7 +102,7 @@ Autres paramètres :
 Outils en plus, dans chaque serveur :
 
 - `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents en parallèle, en lecture seule, une section par agent.
-- `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan s'il y a plus de tâches que ça.
+- `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan si `allow_background` est activé et s'il y a plus de tâches que ça.
 - `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)` : plusieurs agents ensemble sur une même question, sans jamais modifier ton dossier.
   - `mode="race"` (course) : tous partent en même temps, la première bonne réponse gagne, les autres sont arrêtés. Avec `patch=true`, c'est le premier diff qui gagne. Les agents arrêtés ont quand même consommé un peu de quota.
   - `mode="debate"` (débat) : 2 à 4 agents répondent, puis chacun lit les autres et dit ce qu'il garde ou change. `rounds` vaut 2 (défaut) ou 3. Cela coûte agents x tours appels.
@@ -143,7 +143,7 @@ Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agen
 
 `brighella setup --auto-review` ajoute un hook à Claude Code. Quand Claude termine un tour en laissant des changements non commités dans un dépôt git, un autre agent les relit. Si tout va bien, tu ne vois rien. Sinon, Claude reçoit les problèmes et continue. C'est désactivé par défaut, car chaque relecture consomme le quota de cet agent.
 
-- Une relecture par tour où Claude a modifié quelque chose, jamais deux fois pour les mêmes changements, et `auto_review_per_day` au plus (20).
+- Une relecture par tour où Claude a modifié quelque chose ou lancé une commande, jamais deux fois pour les mêmes changements, et `auto_review_per_day` au plus (20).
 - `auto_review_by` choisit le relecteur. S'il n'est pas disponible, le premier autre agent s'en charge.
 - Si la relecture échoue ou dépasse 5 minutes, Claude s'arrête comme d'habitude.
 

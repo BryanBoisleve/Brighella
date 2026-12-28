@@ -2,7 +2,7 @@
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync, mkdirSync, chmodSync } from "node:fs";
+import { readFileSync, mkdirSync, chmodSync, statSync } from "node:fs";
 
 export const NAME = "brighella";
 export const PKG_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -49,3 +49,6 @@ export const jobsDir = () => join(stateDir(), "jobs");
 export const logFile = () => join(stateDir(), "brighella.log");
 export const spawnedDir = () => join(stateDir(), "spawned");
 export const callsFile = () => join(stateDir(), "calls.log");
+
+// A folder replaced by another one, or by a link, is not the same folder any more.
+export const folderId = (p) => { try { const s = statSync(p, { bigint: true }); return `${s.dev}:${s.ino}`; } catch { return null; } };
