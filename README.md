@@ -28,7 +28,7 @@ You stay in your favourite CLI. It is the one that calls the others.
 You need [Node.js 20+](https://nodejs.org) and at least two of [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and [Google Antigravity CLI](https://antigravity.google) (Gemini), signed in. macOS, Linux and Windows.
 
 ```sh
-npx github:BryanBoisleve/Brighella setup --hook
+npx github:BryanBoisleve/Brighella#semver:x setup --hook
 ```
 
 Setup asks a few security questions, connects the CLIs it finds, and tells you what is left to do: reopen your CLIs, and approve one hook in Codex.
@@ -98,7 +98,7 @@ Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it
 
 **Does it send my code somewhere?** Brighella itself sends nothing. It starts the official CLIs on your machine, and each one talks to its own provider.
 
-**Can I change my mind?** `npx github:BryanBoisleve/Brighella config security` asks the questions again. `npx github:BryanBoisleve/Brighella uninstall` removes everything and restores the files it edited.
+**Can I change my mind?** `npx github:BryanBoisleve/Brighella#semver:x config security` asks the questions again. `npx github:BryanBoisleve/Brighella#semver:x uninstall` removes everything and restores the files it edited.
 
 ## Documentation
 

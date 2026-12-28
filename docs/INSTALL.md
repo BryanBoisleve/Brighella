@@ -107,25 +107,25 @@ Then run the status commands from step 1 again.
 Show the user what will change first:
 
 ```sh
-npx -y github:BryanBoisleve/Brighella setup --dry-run
+npx -y github:BryanBoisleve/Brighella#semver:x setup --dry-run
 ```
 
 Then run it with the profile the user chose (add `--hook` if the user chose the edit lock):
 
 ```sh
-npx -y github:BryanBoisleve/Brighella setup --hook --profile balanced
+npx -y github:BryanBoisleve/Brighella#semver:x setup --hook --profile balanced
 ```
 
 Then apply each adjustment the user asked for, for example:
 
 ```sh
-npx -y github:BryanBoisleve/Brighella config set allow_web_search false
-npx -y github:BryanBoisleve/Brighella config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
-npx -y github:BryanBoisleve/Brighella config set mistral.enabled true
-npx -y github:BryanBoisleve/Brighella config set review_by gemini
+npx -y github:BryanBoisleve/Brighella#semver:x config set allow_web_search false
+npx -y github:BryanBoisleve/Brighella#semver:x config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
+npx -y github:BryanBoisleve/Brighella#semver:x config set mistral.enabled true
+npx -y github:BryanBoisleve/Brighella#semver:x config set review_by gemini
 ```
 
-If the user prefers to answer the questions themselves, tell them to run `npx -y github:BryanBoisleve/Brighella config security` in their own terminal.
+If the user prefers to answer the questions themselves, tell them to run `npx -y github:BryanBoisleve/Brighella#semver:x config security` in their own terminal.
 
 What `setup` does, so you can explain it:
 
@@ -150,7 +150,7 @@ If the user cloned the repository instead, run `node bin/brighella.mjs setup` fr
 Then run:
 
 ```sh
-npx -y github:BryanBoisleve/Brighella doctor
+npx -y github:BryanBoisleve/Brighella#semver:x doctor
 ```
 
 Expected: `ok` for each installed CLI (version, sign-in, MCP server registered), `ok` for the four self-tests, and `All good.` at the end. If it ends with `Left for you to do:` instead, pass that list on to the user and run `doctor` again afterwards. With Mistral, a `warn` line saying it is not verified live and, once turned on, a `warn` reminding that it has no OS sandbox: both are expected. `warn` lines for a CLI the user chose not to install are normal. A `FAIL` line must be fixed (see below).
@@ -159,13 +159,13 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 
 ## 7. After installation
 
-- Update: run `npx -y github:BryanBoisleve/Brighella setup --yes` again (settings are kept), or `git pull` in a git clone. Then do step 6 again: with npx the hook's path changes with the version, so Codex asks to trust it again.
-- The commands below are written `brighella ...`: without a global install, use `npx -y github:BryanBoisleve/Brighella ...`.
+- Update: run `npx -y github:BryanBoisleve/Brighella#semver:x setup --yes` again (settings are kept), or `git pull` in a git clone. Then do step 6 again: with npx the hook's path changes with the version, so Codex asks to trust it again.
+- The commands below are written `brighella ...`: without a global install, use `npx -y github:BryanBoisleve/Brighella#semver:x ...`.
 - A CLI installed later: sign in to it, and the other CLIs offer it at their next start (no setup needed for that). Run `setup` again to make the new CLI a master too, and after raising `max_timeout_s`.
 - Watch jobs live: `brighella watch` (a local page with a stop button). Usage numbers: `brighella usage`.
 - Security questions again: `brighella config security`.
-- Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` or `npx -y github:BryanBoisleve/Brighella config`.
-- Remove everything: `npx -y github:BryanBoisleve/Brighella uninstall` (restores the edited files; the settings file is kept).
+- Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` or `npx -y github:BryanBoisleve/Brighella#semver:x config`.
+- Remove everything: `npx -y github:BryanBoisleve/Brighella#semver:x uninstall` (restores the edited files; the settings file is kept).
 
 ## Troubleshooting
 

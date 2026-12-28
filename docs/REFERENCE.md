@@ -21,11 +21,11 @@ Brighella has no dependencies.
 Asking an AI agent to install it for you? Give it [`docs/INSTALL.md`](INSTALL.md): step-by-step checks, what to ask you, and troubleshooting.
 
 ```sh
-npx github:BryanBoisleve/Brighella setup     # add --hook for the edit lock (see Safety nets)
-npx github:BryanBoisleve/Brighella doctor    # check that everything is in place
+npx github:BryanBoisleve/Brighella#semver:x setup     # add --hook for the edit lock (see Safety nets)
+npx github:BryanBoisleve/Brighella#semver:x doctor    # check that everything is in place
 ```
 
-Once the package is on npm, `npx brighella setup` does the same. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (the npx cache is temporary), so the clients start it directly, with no download at each start.
+`#semver:x` means the latest [release](https://github.com/BryanBoisleve/Brighella/releases), not the code in progress on `main`. For a fixed version, use its tag, e.g. `#v0.4.1`. Once the package is on npm, `npx brighella setup` does the same. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -46,13 +46,13 @@ Then, if you want, each setting: write, patch, worktree, web search, background,
 
 1. **Quit and reopen every CLI window** (Claude Code, Codex, Antigravity). One that was open before setup keeps the old version.
 2. **With `--hook`, trust the hook in Codex:** type `/hooks`, open `PreToolUse` and trust "Brighella folder lock". Codex ignores it until you do. If it shows 0 installed, that Codex was not restarted.
-3. **Check:** `npx github:BryanBoisleve/Brighella doctor`. It says what is left to do, if anything.
+3. **Check:** `npx github:BryanBoisleve/Brighella#semver:x doctor`. It says what is left to do, if anything.
 
-The commands below are written `brighella ...`. Without a global install, use `npx github:BryanBoisleve/Brighella ...`, or `node Brighella/bin/brighella.mjs ...` from a git clone.
+The commands below are written `brighella ...`. Without a global install, use `npx github:BryanBoisleve/Brighella#semver:x ...`, or `node Brighella/bin/brighella.mjs ...` from a git clone.
 
 ### Update
 
-Run `npx github:BryanBoisleve/Brighella setup --yes` again (it keeps your settings), or `git pull` in a git clone. Then reopen the CLIs. With npx the hook's path changes with the version, so Codex asks you to trust it again.
+Run `npx github:BryanBoisleve/Brighella#semver:x setup --yes` again (it keeps your settings), or `git pull` in a git clone. Then reopen the CLIs. With npx the hook's path changes with the version, so Codex asks you to trust it again.
 
 ### Options
 
@@ -210,7 +210,7 @@ The CLIs' own files are under your home folder on every system (`%USERPROFILE%` 
 ## Uninstall
 
 ```sh
-npx github:BryanBoisleve/Brighella uninstall   # removes the registrations, hooks and copy, restores the files setup edited
+npx github:BryanBoisleve/Brighella#semver:x uninstall   # removes the registrations, hooks and copy, restores the files setup edited
 ```
 
 Your settings file is kept; delete `~/.config/brighella` if you want.

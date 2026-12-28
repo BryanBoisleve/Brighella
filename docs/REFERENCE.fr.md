@@ -19,11 +19,11 @@ Brighella n'a aucune dépendance.
 ## Installation
 
 ```sh
-npx github:BryanBoisleve/Brighella setup     # ajouter --hook pour le verrou des modifications (voir Filets de sécurité)
-npx github:BryanBoisleve/Brighella doctor    # vérifier que tout est en place
+npx github:BryanBoisleve/Brighella#semver:x setup     # ajouter --hook pour le verrou des modifications (voir Filets de sécurité)
+npx github:BryanBoisleve/Brighella#semver:x doctor    # vérifier que tout est en place
 ```
 
-Une fois le paquet publié sur npm, `npx brighella setup` fera la même chose. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+`#semver:x` désigne la dernière [version publiée](https://github.com/BryanBoisleve/Brighella/releases), pas le code en cours sur `main`. Pour une version précise, utilise son tag, par exemple `#v0.4.1`. Une fois le paquet publié sur npm, `npx brighella setup` fera la même chose. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
@@ -44,13 +44,13 @@ Puis, si tu veux, chaque réglage : écriture, patch, worktree, recherche web, a
 
 1. **Quitte et rouvre chaque fenêtre de CLI** (Claude Code, Codex, Antigravity). Une fenêtre ouverte avant setup garde l'ancienne version.
 2. **Avec `--hook`, approuve le hook dans Codex :** tape `/hooks`, ouvre `PreToolUse` et approuve « Brighella folder lock ». Codex l'ignore tant que ce n'est pas fait. S'il affiche 0 installé, ce Codex n'a pas été redémarré.
-3. **Vérifie :** `npx github:BryanBoisleve/Brighella doctor`. Il dit ce qu'il reste à faire, s'il reste quelque chose.
+3. **Vérifie :** `npx github:BryanBoisleve/Brighella#semver:x doctor`. Il dit ce qu'il reste à faire, s'il reste quelque chose.
 
-Les commandes ci-dessous s'écrivent `brighella ...`. Sans installation globale, utilise `npx github:BryanBoisleve/Brighella ...`, ou `node Brighella/bin/brighella.mjs ...` depuis un clone git.
+Les commandes ci-dessous s'écrivent `brighella ...`. Sans installation globale, utilise `npx github:BryanBoisleve/Brighella#semver:x ...`, ou `node Brighella/bin/brighella.mjs ...` depuis un clone git.
 
 ### Mettre à jour
 
-Relance `npx github:BryanBoisleve/Brighella setup --yes` (tes réglages sont gardés), ou `git pull` dans un clone git. Rouvre ensuite les CLI. Avec npx, le chemin du hook change avec la version : Codex redemande donc de l'approuver.
+Relance `npx github:BryanBoisleve/Brighella#semver:x setup --yes` (tes réglages sont gardés), ou `git pull` dans un clone git. Rouvre ensuite les CLI. Avec npx, le chemin du hook change avec la version : Codex redemande donc de l'approuver.
 
 ### Options
 
@@ -137,7 +137,7 @@ Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé
 ## Désinstallation
 
 ```sh
-npx github:BryanBoisleve/Brighella uninstall
+npx github:BryanBoisleve/Brighella#semver:x uninstall
 ```
 
 Retire les enregistrements, les hooks et la copie, et remet comme avant les fichiers modifiés par `setup`. Le fichier de réglages est gardé.
