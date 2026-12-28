@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join, delimiter as hostDelimiter, isAbsolute, extname, dirname, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
 import { spawnedDir } from "./paths.mjs";
 
 const running = new Set();
@@ -22,7 +23,10 @@ function candidates(base, platform, env) {
 // Explicit path, else PATH lookup. `opts` lets tests simulate another platform.
 export function which(name, explicit, { platform = process.platform, env = process.env, exists = isFile } = {}) {
   const pick = (base) => candidates(base, platform, env).find(exists);
-  if (explicit) return pick(explicit) || explicit;
+  if (explicit) {
+    const full = /^~[\\/]/.test(explicit) ? join(homedir(), explicit.slice(2)) : explicit;
+    return pick(full) || full;
+  }
   if (isAbsolute(name) || /^[A-Za-z]:[\\/]/.test(name)) return pick(name) || null;
   const sep = isWin(platform) ? ";" : hostDelimiter;
   for (const dir of (env.PATH || env.Path || "").split(sep)) {
@@ -49,12 +53,17 @@ export function resolveLaunch(bin, args = [], { platform = process.platform, rea
     const script = resolvePath(dirname(bin), rel.replace(/\\/g, "/"));
     if (exists(script)) return { cmd: node, args: [script, ...args], shell: false };
   }
+  // Shims with the full path of the program (Scoop and others).
+  const full = [...text.matchAll(/"([A-Za-z]:[\\/][^"%]+\.(?:exe|[cm]?js))"/gi)].map((m) => m[1]).filter((t) => !/[\\/]node\.exe$/i.test(t)).pop();
+  if (full && exists(full)) return /\.exe$/i.test(full) ? { cmd: full, args, shell: false } : { cmd: node, args: [full, ...args], shell: false };
+  // cmd.exe would expand %VAR% and cut at a line break, whatever the quoting: never with a prompt.
+  if (args.some((a) => /["%\r\n]/.test(String(a)))) throw new Error(`${bin} is a script Brighella cannot start safely. Set the path of the real program (.exe, or the npm install) with \`brighella config\`.`);
   return { cmd: `"${bin}"`, args: args.map(cmdQuote), shell: true };
 }
 
 // Quoting for cmd.exe (only used for shims Brighella cannot read).
 export function cmdQuote(a) {
-  return `"${String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replace(/[%^&|<>]/g, "^$&")}"`;
+  return `"${String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 
 // spawnSync for short helper calls (--help, --version, auth status), Windows shims included.
@@ -82,6 +91,8 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
   const marker = child.pid ? join(spawnedDir(), String(child.pid)) : null;
   if (marker) { try { mkdirSync(spawnedDir(), { recursive: true }); writeFileSync(marker, ""); } catch { /* best effort */ } }
 
+  child.stdout?.setEncoding("utf8"); // a character split between two chunks stays whole
+  child.stderr?.setEncoding("utf8");
   let stderr = "", buf = "", timedOut = false, cancelled = false, killTimer = null;
   const stop = (why) => {
     if (why === "timeout") timedOut = true; else cancelled = true;
@@ -118,9 +129,10 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
   return { done, cancel: () => stop("cancel"), pid: child.pid };
 }
 
-export function killAll() {
-  for (const c of running) killTree(c, "SIGTERM");
+export function killAll(sig = "SIGTERM") {
+  for (const c of running) killTree(c, sig);
 }
+export const anyRunning = () => running.size > 0;
 
 // ---------- loop guard ----------
 

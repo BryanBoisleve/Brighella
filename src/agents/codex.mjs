@@ -44,6 +44,7 @@ export default {
   label: "Codex",
   tool: "ask_codex",
   binName: "codex",
+  resumeKeepsWrite: true,
   binSetting: "codex_bin",
   envBin: "BRIGHELLA_CODEX_BIN",
   // Enforced through a Codex permission profile when the installed Codex supports them (0.180+).
@@ -53,9 +54,9 @@ export default {
   description:
     "Hand a task or a question to Codex (OpenAI, uses your ChatGPT plan) and get its final answer. " +
     "Sandbox: read-only by default; write=true lets it edit files inside cwd only; its shell commands never get network; " +
-    "built-in web search only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied by the sandbox; other files outside cwd stay readable unless strict_read is on. " +
+    "built-in web search only with web_search=true. Sensitive paths (keys, .env, ~/.ssh...) are denied by the sandbox (Codex 0.180 or newer); other files outside cwd stay readable unless strict_read is on. " +
     "Write calls lock the folder against other conversations and return the list of changed files. " +
-    "Returns a session_id: pass it back to continue the same Codex session (it keeps its original sandbox). " +
+    "Returns a session_id: pass it back to continue the same Codex session (a session started with write=true needs write=true again). " +
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
@@ -98,7 +99,9 @@ export default {
     const sandbox = caps.permissionProfiles
       ? profileArgs(o.write, o.denyPaths, o.strictRead)
       : ["-s", o.write ? "workspace-write" : "read-only", "-c", "sandbox_workspace_write.network_access=false"];
-    if (o.sessionId) return ["exec", "resume", o.sessionId, ...(caps.permissionProfiles ? sandbox : []), ...common, o.prompt];
+    if (o.sessionId) return ["exec", "resume", o.sessionId, ...(caps.permissionProfiles ? sandbox
+      // resume has no -s on these versions: the same limits as settings.
+      : ["-c", `sandbox_mode="${o.write ? "workspace-write" : "read-only"}"`, "-c", "sandbox_workspace_write.network_access=false"]), ...common, o.prompt];
     return ["exec", "-C", o.cwd, ...sandbox,
       ...(caps.subagents ? [o.subagents ? "--subagents" : "--no-subagents"] : []),
       ...common, o.prompt];
@@ -111,6 +114,7 @@ export default {
     const id = ev.thread_id || ev.session_id || ev.conversation_id;
     if (id && !st.sessionId) st.sessionId = id;
     if (ev.usage) st.usage = ev.usage;
+    if (ev.type === "turn.completed") st.error = null; // an error Codex recovered from
     if (ev.type === "error" || ev.type === "turn.failed") st.error = ev.message || ev.error?.message || st.error;
     const item = ev.item;
     if (item && ev.type === "item.completed" && (item.type === "agent_message" || item.item_type === "assistant_message") && item.text) {

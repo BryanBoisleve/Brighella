@@ -55,9 +55,12 @@ test("settings apply to the next call without restart, and allow_* caps the mast
     assert.ok(!(await srv.call("ask_codex", { prompt: "x", cwd: s.work, effort: "high" })).isError);
     cli(s.env, "config", "set", "codex.max_timeout_s", "10");
     cli(s.env, "config", "set", "codex.lock_wait_s", "0");
-    // a broken file does not break calls: defaults are used and the problem is logged
+    // a file that cannot be read stops the calls: the user's limits would not apply
     writeFileSync(join(s.config, "config.json"), "{ broken");
-    assert.ok(!(await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true })).isError);
+    const broken = await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    assert.ok(broken.isError && /settings have a problem[\s\S]*not valid JSON/.test(broken.text), broken.text);
+    writeFileSync(join(s.config, "config.json"), '{"global":{"allow_write":"non"}}');
+    assert.ok((await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true })).isError, "a limit with a wrong value");
   } finally { srv.kill(); }
 });
 

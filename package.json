@@ -1,6 +1,6 @@
 {
   "name": "brighella",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Claude Code, Codex CLI and Google Antigravity (Gemini) as each other's agents over MCP, plus Mistral: ask_all, swarms, patch and worktree modes, cross review, fallback, live watch.",
   "type": "module",
   "bin": {

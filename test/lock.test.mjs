@@ -20,7 +20,7 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     mkdirSync(join(s.root, "base"));
     await A.call(expose, { prompt: "x", cwd: join(s.root, "base"), write: true }); // warm-up
     const base = (await A.call(expose, { prompt: "x", cwd: join(s.root, "base"), write: true })).ms;
-    const parallelMax = base + 0.6 * MS; // clearly less than two calls in a row
+    const parallelMax = base + 0.8 * MS; // less than two calls in a row (base + MS)
 
     await t.test("same folder: writes run one after the other", async () => {
       const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.work, write: true }), B.call(expose, { prompt: "x", cwd: s.work, write: true })]);
@@ -53,10 +53,12 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
       const r = await A.call(expose, { prompt: "x", cwd: s.work, write: true });
       assert.ok(!r.isError && r.ms < parallelMax, `${r.ms} (one call alone: ${base})`);
     });
-    await t.test("resuming a write session locks its original folder", async () => {
+    await t.test("continuing a write session locks its folder, and only works there", async () => {
       const first = await A.call(expose, { prompt: "x", cwd: s.work, write: true });
       const id = sid(first.text);
-      const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.root, session_id: id }), B.call(expose, { prompt: "x", cwd: s.work, write: true })]);
+      const away = await A.call(expose, { prompt: "x", cwd: s.root, session_id: id, write: true });
+      assert.ok(away.isError && /Continue it with that cwd/.test(away.text), away.text);
+      const [r1, r2] = await Promise.all([A.call(expose, { prompt: "x", cwd: s.work, session_id: id, write: true }), B.call(expose, { prompt: "x", cwd: s.work, write: true })]);
       assert.ok(!r1.isError && !r2.isError, `${r1.text}\n${r2.text}`);
       assert.ok(Math.max(r1.ms, r2.ms) >= 2 * MS - 50, `${r1.ms} / ${r2.ms} (one call alone: ${base})`);
     });

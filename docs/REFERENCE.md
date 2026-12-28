@@ -84,7 +84,7 @@ Tool parameters (same in both directions):
 | `prompt`, `cwd` | Required. Instructions, and the absolute path of the working folder. |
 | `write` | Let the agent edit files inside `cwd` (default false: read-only). |
 | `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
-| `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). |
+| `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). Read-only again unless `write=true`; a Codex session started with `write=true` needs it again. A write session continues in its own folder. |
 | `effort` | Reasoning effort, capped by your `max_effort` setting. |
 | `model` | Claude and Gemini: e.g. `sonnet` or `haiku`; for Gemini, a name from `agy models`. |
 | `subagents` | Codex only: let Codex start its own sub-agents. |

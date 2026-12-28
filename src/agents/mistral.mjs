@@ -112,7 +112,7 @@ export default {
   binSetting: "mistral_bin",
   envBin: "BRIGHELLA_MISTRAL_BIN",
   fallbackBins: () => [join(homedir(), ".local", "bin", process.platform === "win32" ? "vibe.exe" : "vibe")],
-  enforcesDenyPaths: () => false,
+  enforcesDenyPaths: () => true,
   weakSandbox: true,
   usesOutFile: false,
 
@@ -226,7 +226,8 @@ export default {
         if (ex.session_id && !st.sessionId) st.sessionId = ex.session_id;
       } catch { /* no export */ }
     }
-    if (!st.final && r.code === 3) st.error ||= "Mistral stopped early (turn, time or budget limit, or the model declined).";
+    if (r.code === 0) st.error = null; // a refused tool is reported as an error too, the run went on
+    if (r.code === 3) st.error ||= "Mistral stopped early (turn, time or budget limit, or the model declined).";
   },
 
   finalText(st) { return st.final || ""; },

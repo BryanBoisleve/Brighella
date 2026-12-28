@@ -38,7 +38,8 @@ An adapter is a default-exported object:
 | `finalText(st, outFile)` | The final answer. |
 | `usageText(st)` | One line for the answer footer (tokens, cost). The `st.usage` object is also logged and summed by `brighella usage`. |
 | `isQuotaError(text, st)` | Optional: whether a failure is a quota or rate limit, which triggers `fallback`. The default recognises the usual messages. |
-| `enforcesDenyPaths(caps)` | Whether `deny_paths` is actually enforced with this version (shown by `doctor`). |
+| `enforcesDenyPaths(caps)` | Whether `deny_paths` is actually enforced with this version. |
+| `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex). Such a write session is only continued with `write=true`. |
 
 The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets the lock hook recognise the agent's own edits); keep the inherited environment otherwise.
 

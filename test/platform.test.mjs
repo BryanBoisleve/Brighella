@@ -40,15 +40,27 @@ test("resolveLaunch: Brighella's test shims, .exe files, unreadable shims", () =
   assert.equal(l.cmd, "/node");
   assert.match(l.args[0].replace(/\\/g, "/"), /\/fakes\/codex$/);
   assert.deepEqual(resolveLaunch("/a/claude.exe", ["x"], win), { cmd: "/a/claude.exe", args: ["x"], shell: false });
-  const f = resolveLaunch("/a/tool.bat", ["a b", "100%"], { ...win, read: () => { throw new Error("no"); } });
+  const f = resolveLaunch("/a/tool.bat", ["a b", "x&y"], { ...win, read: () => { throw new Error("no"); } });
   assert.equal(f.shell, true);
-  assert.deepEqual(f.args, ['"a b"', '"100^%"']);
+  assert.deepEqual(f.args, ['"a b"', '"x&y"']);
   assert.deepEqual(resolveLaunch("/usr/bin/codex", ["x"], { platform: "darwin" }), { cmd: "/usr/bin/codex", args: ["x"], shell: false });
 });
 
-test("cmdQuote escapes quotes and cmd metacharacters", () => {
+test("resolveLaunch: shims with a full path start the program itself", () => {
+  const o = (text) => ({ platform: "win32", read: () => text, exists: () => true, node: "N" });
+  assert.deepEqual(resolveLaunch("C:\\s\\codex.cmd", ['a "b" 50%'], o('@"C:\\Users\\Zo\u00e9 B\\scoop\\codex.exe" %*')), { cmd: "C:\\Users\\Zo\u00e9 B\\scoop\\codex.exe", args: ['a "b" 50%'], shell: false });
+  assert.deepEqual(resolveLaunch("C:\\s\\codex.cmd", ["x"], o('@echo off\r\n"C:\\node\\node.exe" "C:\\cli\\codex.mjs" %*')), { cmd: "N", args: ["C:\\cli\\codex.mjs", "x"], shell: false });
+});
+
+test("a prompt never goes through cmd.exe", () => {
+  const o = { platform: "win32", read: () => "@echo off\r\nsomething else", exists: () => false };
+  for (const p of ["50%", 'say "hi"', "two\nlines"]) assert.throws(() => resolveLaunch("C:\\x\\tool.cmd", ["-p", p], o), /cannot start safely/);
+  assert.equal(resolveLaunch("C:\\x\\tool.cmd", ["--version"], o).shell, true);
+});
+
+test("cmdQuote escapes quotes; the other signs are literal inside them", () => {
   assert.equal(cmdQuote('say "hi"'), '"say \\"hi\\""');
-  assert.equal(cmdQuote("a&b|c<d>e^f"), '"a^&b^|c^<d^>e^^f"');
+  assert.equal(cmdQuote("a&b|c<d>e^f"), '"a&b|c<d>e^f"');
   assert.equal(cmdQuote("C:\\dir\\"), '"C:\\dir\\\\"');
 });
 

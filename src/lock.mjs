@@ -2,7 +2,7 @@
 // A write call drops a lock file in <state>/locks. While it exists, no other write call starts in
 // the same folder, a parent or a subfolder. Read-only calls are never blocked. A lock is ignored
 // when its process is dead or when it is older than its own declared lifetime.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync, appendFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync, appendFileSync, existsSync, renameSync } from "node:fs";
 import { join, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { lockDir } from "./paths.mjs";
@@ -55,7 +55,9 @@ async function withMutex(fn) {
   try { return fn(); } finally { remove(m); }
 }
 
-const isStale = (l, now = Date.now()) => !pidAlive(l.pid) || now > l.ts + l.ttl;
+// The agent can outlive the server that started it (killed server): the folder stays locked until
+// both are gone.
+const isStale = (l, now = Date.now()) => (!pidAlive(l.pid) && !(l.agentPid && pidAlive(l.agentPid))) || now > l.ts + l.ttl;
 
 // Live locks only. With clean=true, stale lock files are removed.
 export function activeLocks({ clean = false } = {}) {
@@ -78,11 +80,12 @@ export class LockBusyError extends Error {}
 
 // Waits until `dir` is free, then locks it. Returns the release function.
 // ttl: how long the lock may live (the call's own time limit plus a margin).
-export async function acquireWriteLock(dir, { deadline, ttl, pollMs = 2000, agent = "", job = "", onWait } = {}) {
+export async function acquireWriteLock(dir, { deadline, ttl, pollMs = 2000, agent = "", job = "", onWait, isCancelled = () => false } = {}) {
   mkdirSync(lockDir(), { recursive: true });
   const file = join(lockDir(), `${process.pid}-${randomUUID()}.lock`);
   let holder = null, announced = false;
   for (;;) {
+    if (isCancelled()) throw new Error("Cancelled while waiting for the folder.");
     const ok = await withMutex(() => {
       holder = activeLocks({ clean: true }).find((l) => overlaps(l.cwd, dir)) || null;
       if (holder) return false;
@@ -91,13 +94,17 @@ export async function acquireWriteLock(dir, { deadline, ttl, pollMs = 2000, agen
     });
     if (ok) {
       held.add(file);
-      return () => { held.delete(file); remove(file); };
+      const release = () => { held.delete(file); remove(file); };
+      release.setAgent = (agentPid) => {
+        try { writeFileSync(`${file}.tmp`, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), agentPid })); renameSync(`${file}.tmp`, file); } catch { /* keeps the server's pid only */ }
+      };
+      return release;
     }
     if (!announced && onWait) { announced = true; onWait(holder); }
     if (Date.now() + pollMs > deadline)
       throw new LockBusyError(`Folder busy: another conversation has ${holder.agent || "an agent"} writing in ${holder.cwd} ` +
         `for ${Math.round((Date.now() - holder.ts) / 1000)} s. Try again later or work in another folder.`);
-    await sleep(pollMs);
+    for (const until = Date.now() + pollMs; Date.now() < until && !isCancelled();) await sleep(Math.min(200, Math.max(1, until - Date.now())));
   }
 }
 
