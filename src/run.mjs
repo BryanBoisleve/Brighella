@@ -1,5 +1,6 @@
 // One call to an agent: checks, lock, checkpoint or isolated copy, run, changes, review,
 // fallback, result. Foreground or background. Jobs are also what panels and swarms are made of.
+import { roleText, listRoles } from "./roles.mjs";
 import { mkdtempSync, rmSync, existsSync, statSync, realpathSync, mkdirSync, writeFileSync, readFileSync,
   readdirSync, appendFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
@@ -185,9 +186,15 @@ export function prepare(adapter, a) {
   const bin = agentBin(adapter, cfg);
   if (!bin) throw new UserError(`${adapter.binName} not found in PATH. Install it or run \`brighella config set ${adapter.binSetting} /path/to/${adapter.binName}\`.`);
 
+  let prompt = a.prompt;
+  if (a.role) {
+    const brief = roleText(a.role);
+    if (!brief) { const r = listRoles(); throw new UserError(`Unknown role "${a.role}". Roles: ${[...new Set([...r.own, ...r.builtIn])].join(", ")}. Add your own as a text file in ${r.dir}, for example ${join(r.dir, "my-role.md")}.`); }
+    prompt = `${brief}\n\nThe task:\n${a.prompt}`;
+  }
   const max = promptLimit();
-  if (Buffer.byteLength(a.prompt) > max)
-    throw new UserError(`The prompt is too long for a command line on this system (${Buffer.byteLength(a.prompt)} bytes, at most ${max}). Put the long part in a file inside cwd and ask ${adapter.label} to read it.`);
+  if (Buffer.byteLength(prompt) > max)
+    throw new UserError(`The prompt is too long for a command line on this system (${Buffer.byteLength(prompt)} bytes, at most ${max}). Put the long part in a file inside cwd and ask ${adapter.label} to read it.`);
 
   checkRate(adapter.id, cfg.max_calls_per_hour, cfg.max_calls_per_day);
 
@@ -195,7 +202,7 @@ export function prepare(adapter, a) {
     adapter, cfg, cwd, write, webSearch, background, effort, timeoutMs, bin, depth: d, patch, worktree,
     reviewBy, fallback: fallback.filter((x) => x !== adapter.id),
     sessionId: a.session_id || null,
-    prompt: a.prompt,
+    prompt, task: a.prompt,
     subagents: a.subagents ?? cfg.subagents,
     model: a.model ?? cfg.model,
     args: a,
@@ -207,7 +214,7 @@ export function start(p, { onProgress, group } = {}) {
   const id = newJobId();
   const job = {
     id, agent: p.adapter.id, kind: "agent", status: "running", started: Date.now(), background: p.background, cancelRequested: false,
-    cwd: p.cwd, title: p.prompt.replace(/\s+/g, " ").slice(0, 120), group,
+    cwd: p.cwd, title: p.task.replace(/\s+/g, " ").slice(0, 120), group,
     mode: p.patch ? "patch" : p.worktree ? "worktree" : p.write ? "write" : "read",
   };
   let proc = null;
@@ -283,7 +290,7 @@ async function runReview(p, job, { diff, files, cwd, leftMs }) {
   if (leftMs < 30_000) return `## Review by ${reviewer.label}\n(not run: no time left in this call. Ask for it with review_job job_id="${job.id}")`;
   let rp;
   try {
-    rp = prepare(reviewer, { prompt: autoReviewPrompt(p.adapter.label, p.prompt, diff, files), cwd, write: false, timeout_s: leftMs / 1000 });
+    rp = prepare(reviewer, { prompt: autoReviewPrompt(p.adapter.label, p.task, diff, files), cwd, write: false, timeout_s: leftMs / 1000 });
   } catch (e) { return `## Review by ${reviewer.label}\n(not run: ${e.message})`; }
   const child = start(rp, { group: job.id });
   job.reviewer = child; // not job.review, which holds what review_job needs
@@ -354,7 +361,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
 
     let ch = null, changedText = "";
     if (iso) {
-      try { ch = collect(iso, { message: `brighella ${job.id}: ${p.prompt.replace(/\s+/g, " ").slice(0, 72)}` }); }
+      try { ch = collect(iso, { message: `brighella ${job.id}: ${p.task.replace(/\s+/g, " ").slice(0, 72)}` }); }
       catch (e) {
         iso.keep = true; // never delete edits we could not read
         throw new Error(`${adapter.label} ran, but its changes could not be read (${e.message}). They are kept in ${iso.wt}.`);

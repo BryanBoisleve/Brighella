@@ -51,12 +51,17 @@ Dis-le simplement. Ton agent choisit le bon outil.
 | *« Fais corriger ce bug par Codex, en patch. »* | Codex travaille sur une copie. Tu reçois un diff à appliquer, et ton dossier n'est pas touché. |
 | *« Que Claude écrive les tests, et que Gemini les relise. »* | Claude écrit, Gemini lit le diff et répond KEEP, FIX ou DISCARD. |
 | *« Répartis ces trois tâches entre les agents. »* | Elles tournent en parallèle. S'ils sont plusieurs à écrire dans le même dépôt git, chacun a son worktree. |
+| *« Fais-les débattre : faut-il renvoyer null ou lever une erreur ? »* | Chacun répond, lit les autres, puis dit ce qu'il garde ou change. |
+| *« Fais la course sur ce bug, en patch. »* | Tous partent en même temps. Le premier diff gagne, les autres sont arrêtés. |
 | *« Demande à Codex, et passe à Gemini s'il n'a plus de quota. »* | La tâche change d'agent toute seule si rien n'a été modifié, et la réponse le dit. |
 
 ## Fonctionnalités
 
 - **N'importe lequel des trois peut diriger.** Claude Code, Codex et Antigravity reçoivent chacun les autres comme outils, et les sessions peuvent être reprises.
 - **Avis groupés et tâches parallèles :** `ask_all` pour une question à tout le monde, `ask_swarm` pour plusieurs tâches à la fois.
+- **Courses et débats :** `ask_team` pour la bonne réponse la plus rapide, ou pour des agents qui se répondent.
+- **Rôles :** `reviewer`, `security`, `tester`, `skeptic` et d'autres, ou les tiens dans un fichier texte.
+- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split`, `/brighella:jobs`.
 - **Trois façons de modifier :** dans ton dossier avec une commande d'annulation, en patch, ou sur une branche git à part.
 - **Relecture croisée :** à la demande, ou automatiquement après chaque modification.
 - **Suivi en direct et chiffres :** `brighella watch` pour suivre et arrêter les jobs, `brighella usage` pour les appels, échecs, durées et tokens par agent.
@@ -82,7 +87,11 @@ Le code lu par un agent part chez son fournisseur, comme quand tu utilises sa CL
 | Claude Code | oui | oui | |
 | Codex CLI | oui | oui | |
 | Google Antigravity (Gemini) | oui | oui | |
+| Grok | non | oui | Désactivé par défaut. Bac à sable système. macOS et Linux. |
+| GitHub Copilot | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Copilot, pas par un bac à sable système. |
 | Mistral Vibe | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Vibe, pas par un bac à sable système. |
+
+Pour en activer un : `npx github:BryanBoisleve/Brighella#semver:x config set grok.enabled true` (ou `copilot`, `mistral`).
 
 ## Questions
 
@@ -103,4 +112,4 @@ Les bugs, les idées et les nouveaux agents sont les bienvenus dans les [issues]
 
 ## Licence
 
-MIT. Brighella n'est affilié ni à Anthropic, ni à OpenAI, ni à Google, ni à Mistral AI.
+MIT. Brighella n'est affilié ni à Anthropic, ni à OpenAI, ni à Google, ni à xAI, ni à GitHub, ni à Mistral AI.

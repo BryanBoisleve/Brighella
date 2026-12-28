@@ -9,6 +9,8 @@ Tout ce que le [README](../README.fr.md) ne détaille pas : installation, param�
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
 - facultatif : [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), connectée avec `vibe --setup`, seulement comme agent appelé
+- facultatif : [Grok Build CLI](https://x.ai/cli) (`grok`), connectée avec `grok login`, seulement comme agent appelé, sur macOS et Linux
+- facultatif : [GitHub Copilot CLI](https://github.com/github/copilot-cli) (`copilot`), connectée avec `copilot login`, seulement comme agent appelé
 - au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, et les autres la proposent à leur prochain démarrage. Relance `setup` seulement pour qu'elle devienne maître à son tour.
 - macOS, Linux ou Windows (PowerShell ou cmd ; WSL2 marche aussi). Sous Windows, Claude Code demande Git pour Windows.
 
@@ -58,12 +60,13 @@ Seules les CLI trouvées sont configurées, chacune avec les outils des autres. 
 
 - `--only claude|codex|gemini`
 - `--hook` / `--no-hook`
+- `--commands` / `--no-commands` : les commandes `/brighella:` de Claude Code (activées par défaut)
 - `--dry-run`
 - `--profile careful|balanced|open` : sans questions
 - `--yes` : garde les réglages actuels
 - `--wizard` : pose les questions même sans terminal
 
-Mistral est configuré si la CLI `vibe` est trouvée. Il n'est jamais maître, seulement un agent que les autres peuvent appeler, et il reste **désactivé** tant que tu ne l'actives pas.
+Mistral, Grok et Copilot sont proposés si leur CLI (`vibe`, `grok`, `copilot`) est trouvée. Ils ne sont jamais maîtres, seulement des agents que les autres peuvent appeler, et chacun reste **désactivé** tant que tu ne l'actives pas.
 
 ## Utilisation
 
@@ -86,9 +89,16 @@ Outils en plus, dans chaque serveur :
 
 - `ask_all(prompt, cwd, agents?)` : la même question à plusieurs agents en parallèle, en lecture seule, une section par agent.
 - `ask_swarm(tasks, max_parallel?)` : plusieurs tâches `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, au plus `max_parallel` à la fois. Le swarm passe en arrière-plan s'il y a plus de tâches que ça.
+- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)` : plusieurs agents ensemble sur une même question, sans jamais modifier ton dossier.
+  - `mode="race"` (course) : tous partent en même temps, la première bonne réponse gagne, les autres sont arrêtés. Avec `patch=true`, c'est le premier diff qui gagne. Les agents arrêtés ont quand même consommé un peu de quota.
+  - `mode="debate"` (débat) : 2 à 4 agents répondent, puis chacun lit les autres et dit ce qu'il garde ou change. `rounds` vaut 2 (défaut) ou 3. Cela coûte agents x tours appels.
 - `review_job(job_id, reviewer?, focus?)` : un autre agent relit, en lecture seule, ce qu'un job en écriture, patch ou worktree a modifié, et répond KEEP, FIX ou DISCARD avec les problèmes en fichier:ligne. Par défaut, le relecteur n'est pas l'auteur. `review_by` fait la même chose automatiquement, juste après l'écriture.
 - `list_jobs` : les jobs en cours et récents de toutes les conversations.
 - `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
+
+Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
+
+Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split` et `/brighella:jobs`.
 
 Suivre et mesurer :
 
@@ -100,6 +110,8 @@ brighella usage   # appels, réussite, délais dépassés, quotas, durée média
 ## Ce que l'agent appelé peut faire
 
 - Mistral (Vibe) : **pas de bac à sable système**, les limites ne tiennent que par la CLI Vibe. Aucun shell n'est jamais autorisé. En lecture seule, `write_file` et `edit` sont aussi désactivés ; avec `write=true`, l'écriture est autorisée, et `outside_workdir = "deny"` empêche de sortir du dossier. Les chemins interdits (`deny_paths`) sont refusés, et le web aussi sans `web_search=true`. Mistral est désactivé par défaut. À n'activer que pour du code que tu acceptes d'envoyer à Mistral : `brighella config set mistral.enabled true`. Connecte-toi une fois avec `vibe --setup` (ton compte Mistral, ou une clé d'API).
+- Grok : **bac à sable système** (macOS et Linux ; refusé sous Windows, où sa CLI n'en a pas). Il ne lit que `cwd`, n'écrit dans `cwd` qu'avec `write=true`, et les `deny_paths` sont refusés par le système. Pas de shell, pas de serveur MCP. Pour chercher dans les fichiers, il lui faut `rg` (ripgrep) ; sans lui, il peut seulement les lire et les lister. S'il demande quelque chose qu'aucune règle ne prévoit, comme un lien qui sort de `cwd`, sa CLI arrête l'appel, et la réponse le dit. Désactivé par défaut : `brighella config set grok.enabled true`.
+- Copilot : **pas de bac à sable système**, les limites ne tiennent que par la CLI Copilot. Il ne lit que `cwd`, n'y écrit qu'avec `write=true`, et les `deny_paths` sont refusés. Pas de shell, aucun programme lancé, donc pas de recherche dans le contenu des fichiers. Désactivé par défaut : `brighella config set copilot.enabled true`.
 
 - Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.
 - Codex : profil de permissions (`:read-only` ou `:workspace`), commandes sans réseau, chemins sensibles (`deny_paths`) refusés par le bac à sable (Codex 0.180 ou plus récent). Les autres fichiers hors de `cwd` restent lisibles, sauf avec `strict_read`.
@@ -132,7 +144,7 @@ brighella config set claude.model sonnet      # Codex appelle Claude avec Sonnet
 brighella config reset codex.allow_write
 ```
 
-Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>`, `gemini.<clé>` et `mistral.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [référence anglaise](REFERENCE.md#settings).
+Une clé sans préfixe vaut pour tous les agents ; `codex.<clé>`, `claude.<clé>`, `gemini.<clé>`, `mistral.<clé>`, `grok.<clé>` et `copilot.<clé>` valent quand cet agent est celui qu'on appelle. Les variables `BRIGHELLA_<CLÉ>` et `BRIGHELLA_<AGENT>_<CLÉ>` passent avant le fichier. Les arguments d'un appel ne peuvent jamais dépasser les plafonds `allow_*` et `max_*`. La liste complète des réglages est dans le [référence anglaise](REFERENCE.md#settings).
 
 ## Désinstallation
 

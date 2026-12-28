@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, mkdirSync, realpathSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, existsSync, writeFileSync, chmodSync } from "node:fs";
 import { delimiter } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -28,6 +28,8 @@ export function sandbox() {
   const vibeNames = process.platform === "win32" ? ["vibe.exe", "vibe.cmd"] : ["vibe"];
   dirs.env.PATH = (process.env.PATH || "").split(delimiter).filter((d) => !vibeNames.some((n) => existsSync(join(d, n)))).join(delimiter);
   delete dirs.env.MISTRAL_API_KEY;
+  // Same for Grok and Copilot: a path that does not exist means "not installed".
+  dirs.env.BRIGHELLA_GROK_BIN = dirs.env.BRIGHELLA_COPILOT_BIN = join(root, "not-installed");
   return dirs;
 }
 
@@ -71,3 +73,15 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const sid = (t) => (t.match(/\[session_id: ([^\]]+)\]/) || [])[1];
 export const jobId = (t) => (t.match(/job_id: ([0-9a-f]{8})/) || t.match(/job ([0-9a-f]{8})/) || [])[1];
 export function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
+
+// A CLI made for one test, in place of a fake. `body` is the script, `a` its arguments.
+export function special(s, name, body) {
+  const js = join(s.root, `${name}-special.mjs`);
+  writeFileSync(js, `import { spawnSync } from "node:child_process"; import * as fs from "node:fs"; const a = process.argv.slice(2);
+const real = () => { const r = spawnSync(process.execPath, [${JSON.stringify(join(FAKES, name))}, ...a], { stdio: "inherit" }); process.exit(r.status ?? 1); };
+${body}`);
+  if (process.platform === "win32") { const p = join(s.root, `${name}-special.cmd`); writeFileSync(p, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`); return p; }
+  const p = join(s.root, `${name}-special`);
+  writeFileSync(p, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`); chmodSync(p, 0o755);
+  return p;
+}

@@ -1,7 +1,7 @@
 // setup / uninstall: register Brighella in each installed CLI. Each one gets the tools of the
 // other installed agents: Claude Code ask_codex + ask_gemini, Codex ask_claude + ask_gemini,
-// Antigravity (Gemini) ask_claude + ask_codex, and every one of them ask_mistral when the Vibe CLI
-// is installed (Mistral is only ever a called agent). Every server also has ask_all,
+// Antigravity (Gemini) ask_claude + ask_codex, and every one of them ask_mistral, ask_grok and
+// ask_copilot when those CLIs are installed (they are only ever called agents). Every server also has ask_all,
 // ask_swarm, list_jobs and get_job.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync, accessSync, constants } from "node:fs";
@@ -10,12 +10,13 @@ import { join, dirname, delimiter, isAbsolute } from "node:path";
 import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which, spawnSyncBin } from "./proc.mjs";
+import { COMMANDS, commandsDir, writeCommands, removeCommands } from "./commands.mjs";
 import { AGENT_LIST as ALL, BY_ID, MASTERS } from "./agents/index.mjs";
 
 // Masters first (the order setup reports them in), then called-only agents.
 const AGENT_LIST = [BY_ID.claude, BY_ID.codex, BY_ID.gemini, ...ALL.filter((a) => !MASTERS.includes(a.id))];
-const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)" };
-const EXTRA_TOOLS = ["ask_all", "ask_swarm", "review_job", "list_jobs"];
+const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)", grok: "Grok (Grok Build CLI)", copilot: "GitHub Copilot (Copilot CLI)" };
+const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs"];
 
 export const SERVER = "brighella";
 const HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
@@ -134,8 +135,8 @@ function run(bin, args) {
 export function findBin(adapter, values = effective(null).values) {
   // A path recorded by an earlier setup may be gone (Node upgrade, CLI moved): look again.
   const set = [process.env[adapter.envBin], values[adapter.binSetting]].map((p) => p && which(adapter.binName, p)).find((p) => p && existsSync(p));
-  return set || (process.env[adapter.envBin] ? null : which(adapter.binName))
-    || (adapter.fallbackBins?.() || []).find((p) => existsSync(p)) || null;
+  if (set || process.env[adapter.envBin]) return set || null; // set in the environment: nothing else is tried
+  return which(adapter.binName) || (adapter.fallbackBins?.() || []).find((p) => existsSync(p)) || null;
 }
 
 function plan(opts) {
@@ -195,6 +196,8 @@ export async function setup(opts = {}) {
       const timeoutMs = String((maxS + 60) * 1000);
       say(`- Claude Code: env MCP_TOOL_TIMEOUT=${timeoutMs} in ${claudeSettings()}`);
       say(`- Claude Code: lock hook on ${HOOK_MATCHER}: ${wantHook ? "on" : "off"}${opts.hook === undefined ? " (use --hook / --no-hook)" : ""}`);
+      const wantCommands = opts.commands ?? record.claude?.commands ?? true;
+      say(`- Claude Code: commands ${wantCommands ? `${Object.keys(COMMANDS).map((c) => `/brighella:${c}`).join(", ")} in ${commandsDir()}` : "off"} (--commands / --no-commands)`);
       if (!dry) {
         backup(claudeSettings());
         run(claudeBin, ["mcp", "remove", "-s", "user", SERVER]);
@@ -219,6 +222,8 @@ export async function setup(opts = {}) {
           return true;
         });
         rec.hook = wantHook;
+        rec.commands = wantCommands;
+        if (wantCommands) { const kept = writeCommands(); if (kept.length) say(`! Not replaced, these files are yours: ${kept.map((k) => `${k}.md`).join(", ")}`); } else removeCommands();
         record.claude = rec;
         saveRecord();
       }
@@ -342,6 +347,7 @@ export function uninstall(opts = {}) {
   const left = []; // CLIs with a file that could not be cleaned: their record is kept
   if (sides.includes("claude")) {
     if (claudeBin) { const r = run(claudeBin, ["mcp", "remove", "-s", "user", SERVER]); say(`- Claude Code: ${r.ok ? "server removed" : "server was not registered"}`); }
+    if (removeCommands()) say("- Claude Code: /brighella: commands removed");
     const rec = record.claude || {};
     if (existsSync(claudeSettings())) try {
       editJson(claudeSettings(), (s) => {

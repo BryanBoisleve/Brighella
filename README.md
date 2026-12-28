@@ -51,6 +51,8 @@ Just say it in plain words. Your agent picks the right tool.
 | *"Have Codex fix this bug, as a patch."* | Codex works on a copy. You get a diff to apply, and your folder is not touched. |
 | *"Let Claude write the tests, and have Gemini review them."* | Claude writes, Gemini reads the diff and answers KEEP, FIX or DISCARD. |
 | *"Split these three tasks between the agents."* | They run in parallel. Several writing in the same git repo each get their own worktree. |
+| *"Have them debate: should this return null or throw?"* | Each one answers, reads the others, and says what it keeps or changes. |
+| *"Race them on this bug, as a patch."* | All start at once. The first diff wins, and the others are stopped. |
 | *"Ask Codex, and fall back to Gemini if it is out of quota."* | The task moves on by itself if nothing was changed, and the answer says so. |
 
 A real answer, from Claude Code asking the two others *"what is the main risk of running an AI coding agent without a sandbox?"*:
@@ -63,6 +65,9 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 
 - **Any of the three can lead.** Claude Code, Codex and Antigravity each get the others as tools, and sessions can be continued.
 - **Panels and swarms:** `ask_all` for one question to everyone, `ask_swarm` for many tasks at once.
+- **Races and debates:** `ask_team` for the fastest good answer, or for agents that answer each other.
+- **Roles:** `reviewer`, `security`, `tester`, `skeptic` and more, or your own in a text file.
+- **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split`, `/brighella:jobs`.
 - **Three ways to edit:** in your folder with an undo command, as a patch, or on a separate git branch.
 - **Cross review:** on demand, or automatically after every change.
 - **Live page and numbers:** `brighella watch` to follow and stop jobs, `brighella usage` for calls, failures, time and tokens per agent.
@@ -88,7 +93,11 @@ What an agent reads goes to its own provider, as when you use its CLI directly. 
 | Claude Code | yes | yes | |
 | Codex CLI | yes | yes | |
 | Google Antigravity (Gemini) | yes | yes | |
+| Grok | no | yes | Off by default. OS sandbox. macOS and Linux. |
+| GitHub Copilot | no | yes | Off by default: its limits are enforced by the Copilot CLI, not by an OS sandbox. |
 | Mistral Vibe | no | yes | Off by default: its limits are enforced by the Vibe CLI, not by an OS sandbox. |
+
+Turn one on with `npx github:BryanBoisleve/Brighella#semver:x config set grok.enabled true` (or `copilot`, `mistral`).
 
 Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it.
 
@@ -121,4 +130,4 @@ CI runs on Linux and Windows (Node 20 and 22). macOS is tested locally, and by a
 
 ## License
 
-MIT. Brighella is not affiliated with Anthropic, OpenAI, Google or Mistral AI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.
+MIT. Brighella is not affiliated with Anthropic, OpenAI, Google, xAI, GitHub or Mistral AI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.

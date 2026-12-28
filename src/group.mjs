@@ -8,16 +8,45 @@ import { gitRoot } from "./worktree.mjs";
 
 const MAX_TASKS = 50;
 
-// items: [{ label, adapter, args }]. Returns the group job; group.done resolves to its text.
-export function startGroup({ kind, items, maxParallel, background, onProgress, title, cwd, header, failWhenAllFail = true }) {
+// A group is opened, its jobs are added and removed as they run, and it is closed with a promise of
+// { ok, body, footer, error }. group.done then resolves to the text of the answer.
+export function openGroup({ kind, background, title, cwd }) {
   const id = newJobId();
-  const group = { id, agent: kind, kind, mode: kind, status: "running", started: Date.now(), background, cwd, title, children: [], cancelRequested: false };
   const running = new Set();
+  const group = { id, agent: kind, kind, mode: kind, status: "running", started: Date.now(), background, cwd, title, children: [], cancelRequested: false };
+  // Not enumerable: these are not part of the job file.
+  const method = (name, value) => Object.defineProperty(group, name, { value });
+  method("add", (job) => { group.children.push(job.id); running.add(job); if (group.cancelRequested) job.cancel(); saveMeta(group); });
+  method("remove", (job) => running.delete(job));
+  method("stopOthers", (job) => { for (const j of running) if (j !== job) j.cancel(); });
+  method("note", (text) => { group.progress = text; saveMeta(group); });
   group.cancel = () => { group.cancelRequested = true; for (const j of running) j.cancel(); };
   jobs.set(id, group);
   saveMeta(group);
   watchCancelFile(group);
+  return group;
+}
 
+export function closeGroup(group, result) {
+  group.done = result.then(({ ok, body, footer, error }) => {
+    const foot = `${footer}${group.cancelRequested ? ", cancelled" : ""}\njob_id: ${group.id}`;
+    group.chars = body.length;
+    group.footer = foot;
+    saveOutput(group.id, body);
+    const text = page(body, 0, effective(null).values.output_max_chars, group.id, foot);
+    if (group.cancelRequested) { group.status = "cancelled"; throw new Error(`Cancelled.\n\n${text}`); }
+    if (!ok) { group.status = "failed"; group.error = error; throw new Error(text); }
+    group.status = "done";
+    return text;
+  }).catch((e) => { if (group.status === "running") { group.status = "failed"; group.error = e.message; } throw e; })
+    .finally(() => { group.ended = Date.now(); saveMeta(group); });
+  group.done.catch(() => {});
+  return group;
+}
+
+// items: [{ label, adapter, args }]. Returns the group job; group.done resolves to its text.
+export function startGroup({ kind, items, maxParallel, background, onProgress, title, cwd, header, failWhenAllFail = true }) {
+  const group = openGroup({ kind, background, title, cwd });
   const results = new Array(items.length);
   let finished = 0;
   const runOne = async (i) => {
@@ -25,18 +54,15 @@ export function startGroup({ kind, items, maxParallel, background, onProgress, t
     if (group.cancelRequested) { results[i] = { label: it.label, error: "cancelled before start" }; return; }
     let p;
     try { p = prepare(it.adapter, it.args); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
-    const job = start(p, { group: id, onProgress: (m) => onProgress?.(`${it.label}: ${m}`) });
-    group.children.push(job.id);
-    saveMeta(group);
-    running.add(job);
+    const job = start(p, { group: group.id, onProgress: (m) => onProgress?.(`${it.label}: ${m}`) });
+    group.add(job);
     try { results[i] = { label: it.label, id: job.id, text: await job.done }; }
     catch (e) { results[i] = { label: it.label, id: job.id, error: e.message }; }
     finally {
-      running.delete(job);
+      group.remove(job);
       results[i].s = Math.round(((job.ended || Date.now()) - job.started) / 1000);
       finished++;
-      group.progress = `${finished}/${items.length} finished, last: ${it.label}`;
-      saveMeta(group);
+      group.note(`${finished}/${items.length} finished, last: ${it.label}`);
       onProgress?.(group.progress);
     }
   };
@@ -45,28 +71,16 @@ export function startGroup({ kind, items, maxParallel, background, onProgress, t
     while (queue.length) await runOne(queue.shift());
   });
 
-  group.done = Promise.all(workers).then(() => {
+  return closeGroup(group, Promise.all(workers).then(() => {
     const ok = results.filter((r) => !r.error).length;
     const sections = results.map((r) => r.error
       ? `## ${r.label} (failed${r.id ? `, job ${r.id}` : ""}${r.s !== undefined ? `, ${r.s} s` : ""})\n${r.error}`
       : `## ${r.label} (job ${r.id}, ${r.s} s)\n${r.text}`);
-    const body = [header, ...sections].filter(Boolean).join("\n\n");
-    const footer = `${kind}: ${ok}/${items.length} succeeded${group.cancelRequested ? ", cancelled" : ""}\njob_id: ${id}`;
-    group.chars = body.length;
-    group.footer = footer;
-    saveOutput(id, body);
-    const { values } = effective(null);
-    const text = page(body, 0, values.output_max_chars, id, footer);
-    if (group.cancelRequested) { group.status = "cancelled"; throw new Error(`Cancelled.\n\n${text}`); }
-    if (failWhenAllFail && ok === 0) { group.status = "failed"; group.error = "every task failed"; throw new Error(text); }
-    group.status = "done";
-    return text;
-  }).finally(() => { group.ended = Date.now(); saveMeta(group); });
-  group.done.catch(() => {});
-  return group;
+    return { ok: ok > 0 || !failWhenAllFail, error: "every task failed", body: [header, ...sections].filter(Boolean).join("\n\n"), footer: `${kind}: ${ok}/${items.length} succeeded` };
+  }));
 }
 
-const fitEffort = (adapter, e) => (e !== undefined && adapter.extraSchema.effort.enum.includes(e) ? e : undefined);
+export const fitEffort = (adapter, e) => (e !== undefined && adapter.extraSchema.effort.enum.includes(e) ? e : undefined);
 
 function available(exposed) {
   return exposed.filter((a) => effective(a.id).values.enabled);
@@ -79,15 +93,20 @@ function pick(exposed, id, where) {
   return ad;
 }
 
+// Agents named by the caller, or every available one.
+export function pickAgents(exposed, agents, where) {
+  const ids = Array.isArray(agents) && agents.length ? [...new Set(agents)] : available(exposed).map((x) => x.id);
+  return [...new Set(ids.map((id) => pick(exposed, id, where)))];
+}
+
 // ask_all: the same question to several agents, in parallel, read-only.
 export function panel(exposed, a, { onProgress } = {}) {
   if (typeof a.prompt !== "string" || !a.prompt.trim()) throw new UserError("prompt is required");
-  const ids = Array.isArray(a.agents) && a.agents.length ? [...new Set(a.agents)] : available(exposed).map((x) => x.id);
-  if (!ids.length) throw new UserError("ask_all: no agent is available (all turned off?).");
-  const adapters = [...new Set(ids.map((id) => pick(exposed, id, "ask_all")))];
+  const adapters = pickAgents(exposed, a.agents, "ask_all");
+  if (!adapters.length) throw new UserError("ask_all: no agent is available (all turned off?).");
   const items = adapters.map((ad) => ({
     label: ad.label, adapter: ad,
-    args: { prompt: a.prompt, cwd: a.cwd, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background },
+    args: { prompt: a.prompt, cwd: a.cwd, role: a.role, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background },
   }));
   const header = `ask_all: the same question went to ${adapters.map((x) => x.label).join(", ")}, read-only. ` +
     "Compare the answers, check each claim against the code, and say where they disagree.";
@@ -117,7 +136,7 @@ export function swarm(exposed, a, { onProgress } = {}) {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
       adapter: ad,
       args: {
-        prompt: t.prompt, cwd: t.cwd, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
+        prompt: t.prompt, cwd: t.cwd, role: t.role, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
         effort: fitEffort(ad, t.effort), web_search: !!t.web_search, review_by: t.review_by, timeout_s: t.timeout_s ?? a.timeout_s,
         background: !!a.background,
       },
