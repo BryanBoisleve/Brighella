@@ -68,7 +68,7 @@ Dis-le simplement. Ton agent choisit le bon outil.
 Laisser des agents appeler des agents n'a de sens que s'ils ne peuvent pas tout casser.
 
 - **Lecture seule par défaut.** Un agent ne modifie que si on le lui demande, et seulement dans le dossier donné.
-- **Les secrets restent fermés.** Les fichiers `.env` et les clés SSH et cloud sont refusés à Codex (0.180 ou plus récent), Claude et Gemini.
+- **Les secrets restent fermés.** Les fichiers `.env` et les clés SSH et cloud sont refusés à tous les agents (Codex : 0.180 ou plus récent).
 - **Pas de collision.** Deux agents appelés par Brighella n'écrivent jamais en même temps dans le même dossier, même depuis deux conversations : le second attend.
 - **Annulation.** Dans un dépôt git, un instantané est pris avant chaque appel qui modifie ton dossier, et la réponse donne la commande pour revenir en arrière.
 - **Pas de boucle.** Un agent appelé ne peut pas en appeler d'autres.
@@ -82,11 +82,11 @@ Le code lu par un agent part chez son fournisseur, comme quand tu utilises sa CL
 | Claude Code | oui | oui | |
 | Codex CLI | oui | oui | |
 | Google Antigravity (Gemini) | oui | oui | |
-| Mistral Vibe | non | expérimental | Désactivé par défaut : pas de bac à sable système, et pas encore testé avec le vrai service. |
+| Mistral Vibe | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Vibe, pas par un bac à sable système. |
 
 ## Questions
 
-**Est-ce payant ?** Brighella est gratuit et open source. Les appels comptent dans le quota de tes abonnements. Claude, Codex et Gemini ne demandent pas de clé d'API.
+**Est-ce payant ?** Brighella est gratuit et open source. Les appels comptent dans le quota de tes abonnements. Aucune clé d'API n'est nécessaire : chaque CLI utilise ta propre connexion.
 
 **Est-ce que mon code part quelque part ?** Brighella n'envoie rien lui-même. Il lance les CLI officielles sur ta machine, et chacune parle à son propre fournisseur.
 

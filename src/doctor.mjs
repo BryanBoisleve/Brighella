@@ -14,8 +14,8 @@ import { readdirSync } from "node:fs";
 const { codex, claude, gemini, mistral } = BY_ID;
 import { SERVER, findBin, codexHooks } from "./setup.mjs";
 
-// Versions checked live. Mistral (Vibe) is tested against a fake CLI only so far.
-export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6", mistral: null };
+// Versions checked live.
+export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6", mistral: "3.2" };
 
 function version(bin) {
   const r = spawnSyncBin(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
@@ -103,7 +103,7 @@ export async function doctor() {
     const v = version(bin);
     const tested = TESTED[a.id];
     if (tested) (v && v.startsWith(tested) ? ok : warn)(`${a.binName} ${v || "?"} at ${bin} (tested with ${tested}.x)`);
-    else warn(`${a.binName} ${v || "?"} at ${bin} (not verified live yet: tested against a fake CLI)`);
+    else warn(`${a.binName} ${v || "?"} at ${bin} (version not tested live)`);
     const caps = a.capabilities(bin);
     const missing = Object.entries(caps).filter(([, x]) => !x).map(([k]) => k);
     if (missing.length) warn(`${a.binName}: options not found, Brighella works without them: ${missing.join(", ")}`);
@@ -114,10 +114,12 @@ export async function doctor() {
   const mistralBin = findBin(mistral, g);
   if (mistralBin) {
     const en = effective("mistral").values.enabled;
-    const env = existsSync(join(process.env.VIBE_HOME_USER || join(homedir(), ".vibe"), ".env")) && /MISTRAL_API_KEY/.test(readFileSync(join(process.env.VIBE_HOME_USER || join(homedir(), ".vibe"), ".env"), "utf8"));
-    const key = !!process.env.MISTRAL_API_KEY || env;
-    (key ? ok : warn)(`Mistral: ${key ? "API key found" : "no MISTRAL_API_KEY in the environment or ~/.vibe/.env. Fine if you saved a key with `vibe --setup` (system keychain, not checked here); otherwise create one in Le Chat, Code > Extensions > Vibe CLI"}`);
-    (en ? warn : ok)(`Mistral: ${en ? "turned on. Its CLI has no OS sandbox (limits enforced by Vibe, network open): avoid private code you would not send to Mistral" : "turned off (\`brighella config set mistral.enabled true\` to offer ask_mistral)"}`);
+    const vibe = process.env.VIBE_HOME_USER || join(homedir(), ".vibe");
+    let how = process.env.MISTRAL_API_KEY ? "MISTRAL_API_KEY" : null;
+    try { if (/MISTRAL_API_KEY/.test(readFileSync(join(vibe, ".env"), "utf8"))) how = "~/.vibe/.env"; } catch { /* none */ }
+    try { how = JSON.parse(readFileSync(join(vibe, "auth_mechanism.json"), "utf8")).mechanism === "oidc" ? "Mistral account" : "API key"; } catch { /* never signed in with vibe --setup */ }
+    (how ? ok : warn)(`Mistral: ${how ? `signed in (${how})` : "not signed in (run `vibe --setup`)"}`);
+    (en ? warn : ok)(`Mistral: ${en ? "turned on. Its CLI has no OS sandbox (limits enforced by Vibe itself): avoid private code you would not send to Mistral" : "turned off (\`brighella config set mistral.enabled true\` to offer ask_mistral)"}`);
   }
   const geminiBin = findBin(gemini, g);
   if (geminiBin) {

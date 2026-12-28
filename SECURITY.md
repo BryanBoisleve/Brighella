@@ -19,13 +19,15 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 
 - **Gemini (Antigravity CLI)** is started with per-session settings (`--settings`, never saved; your own settings stay in force underneath). In headless mode an action that would need a permission prompt ends the run with no answer, so every refusal is an explicit deny rule (deny rules beat allow rules and apply in every mode). Read-only calls deny `write_file(*)` and `command(*)`; reads anywhere are allowed except `deny_paths`. agy rules have no globs and no `~`: home paths are expanded, and patterns such as `**/.env` are matched against the files present in `cwd` when the call starts. Exact names (`.env`) and the usual variants of `.env.*` (`.env.local`, `.env.production`...) are also denied in every folder of `cwd` where they do not exist yet, so a file created during the call is covered (checked live). Wildcard patterns such as `*.pem` cannot be listed in advance; in write calls the terminal sandbox still blocks `.env` and `~/.ssh` for shell commands. `mcp(*)` is denied, so the called agent cannot call back.
 
-- **Mistral (Vibe CLI)** has **no OS sandbox**. Its limits are enforced by the Vibe CLI itself, so they hold only as long as Vibe enforces them. That is why `mistral.enabled` is `false` by default and `setup` presents it as such. Brighella narrows it as far as Vibe allows:
-  - it starts Vibe with its own `VIBE_HOME` (state folder), so your MCP servers are not loaded and telemetry is off;
-  - `outside_workdir = "deny"` keeps the file tools inside `cwd`;
-  - no shell tool is ever allowed (`bash`, `git_bash`, `powershell` and their helpers), nor subagents; read-only calls also disable `write_file` and `edit`, and the web tools are disabled unless `web_search=true`;
-  - the approval policy is `accept-edits`, under which anything that would need an approval is refused in programmatic mode.
+- **Mistral (Vibe CLI)** has **no OS sandbox**. Its limits are enforced by the Vibe CLI itself, so they hold only as long as Vibe enforces them. That is why `mistral.enabled` is `false` by default and `setup` presents it as such. Brighella writes a strict configuration for each call, in a temporary `VIBE_HOME`:
+  - no shell tool is ever allowed (`bash`, `git_bash`, `powershell` and their helpers), nor subagents, MCP servers or connectors;
+  - `outside_workdir = "deny"`: the file tools refuse any path outside `cwd`, symbolic links included;
+  - `deny_paths` are the denylist of every file tool;
+  - read-only calls refuse `write_file` and `edit`; web tools are refused unless `web_search=true`;
+  - the folder is not trusted, so a `.vibe/config.toml` inside a project cannot loosen any of this;
+  - from your own Vibe settings, only the model, provider and certificate settings are kept. `VIBE_*` environment variables are not passed on. Telemetry is off.
 
-  Limits: the network is not blocked, and `deny_paths` inside `cwd` are not enforced by a sandbox (Vibe asks, and so refuses headless, before reading `.env` files). Brighella refuses a `cwd` inside a denied folder, for every agent. Your `~/.vibe/.env` (API key), if you have one, is copied into Brighella's `VIBE_HOME`. These limits were checked against the options and configuration of Vibe 3.2.9 and with a fake CLI, not yet with real Mistral answers.
+  All of this was checked live with Vibe 3.2.9 (`npm run test:live`), also through Vibe's `run_typescript` tool. Vibe's own sandbox option is experimental and not used. How you signed in (`auth_mechanism.json`, and `~/.vibe/.env` if you have one) is copied for the time of the call; sessions are kept in the state folder.
 
 ## What each agent can change
 

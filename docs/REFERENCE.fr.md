@@ -8,7 +8,7 @@ Tout ce que le [README](../README.fr.md) ne détaille pas : installation, param�
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), connecté
 - [Codex CLI](https://github.com/openai/codex) (`codex`), connecté
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, modèles Gemini), connecté avec `agy login`
-- facultatif : [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), avec une clé d'API (`vibe --setup`, ou `MISTRAL_API_KEY`), seulement comme agent appelé
+- facultatif : [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), connectée avec `vibe --setup`, seulement comme agent appelé
 - au moins deux des trois : `setup` ne connecte que les CLI qu'il trouve, chacune avec les outils des autres agents installés (sans Antigravity, Claude Code n'a que `ask_codex` et Codex que `ask_claude`). Une CLI installée plus tard : connecte-toi, et les autres la proposent à leur prochain démarrage. Relance `setup` seulement pour qu'elle devienne maître à son tour.
 - macOS, Linux ou Windows (PowerShell ou cmd ; WSL2 marche aussi). Sous Windows, Claude Code demande Git pour Windows.
 
@@ -99,7 +99,7 @@ brighella usage   # appels, réussite, délais dépassés, quotas, durée média
 
 ## Ce que l'agent appelé peut faire
 
-- Mistral (Vibe) : **pas de bac à sable système**, les limites ne tiennent que par la CLI Vibe. Aucun shell n'est jamais autorisé. En lecture seule, `write_file` et `edit` sont aussi désactivés ; avec `write=true`, l'écriture est autorisée, et `outside_workdir = "deny"` empêche de sortir du dossier. Le réseau reste ouvert et `deny_paths` n'est pas garanti : Brighella refuse un `cwd` situé dans un dossier interdit. Mistral est désactivé par défaut. À n'activer que pour du code que tu acceptes d'envoyer à Mistral : `brighella config set mistral.enabled true`. Il n'a pas encore été testé avec le vrai service de Mistral.
+- Mistral (Vibe) : **pas de bac à sable système**, les limites ne tiennent que par la CLI Vibe. Aucun shell n'est jamais autorisé. En lecture seule, `write_file` et `edit` sont aussi désactivés ; avec `write=true`, l'écriture est autorisée, et `outside_workdir = "deny"` empêche de sortir du dossier. Les chemins interdits (`deny_paths`) sont refusés, et le web aussi sans `web_search=true`. Mistral est désactivé par défaut. À n'activer que pour du code que tu acceptes d'envoyer à Mistral : `brighella config set mistral.enabled true`. Connecte-toi une fois avec `vibe --setup` (ton compte Mistral, ou une clé d'API).
 
 - Lecture seule par défaut. `write=true` : écriture limitée à `cwd`.
 - Codex : profil de permissions (`:read-only` ou `:workspace`), commandes sans réseau, chemins sensibles (`deny_paths`) refusés par le bac à sable (Codex 0.180 ou plus récent). Les autres fichiers hors de `cwd` restent lisibles, sauf avec `strict_read`.
