@@ -123,7 +123,7 @@ Niveaux : l'agent qui dirige choisit un `level` pour chaque tâche, qui fixe le 
 
 `max_effort` vaut `medium` au départ : pour aller plus haut, `brighella config set max_effort high`. `effort` et `model` remplacent le choix du niveau pour un appel. Pour choisir les modèles toi-même : `model_quick` et `model_deep` ; si seul `model` est réglé, il sert à tous les niveaux. Une session reprise garde son premier modèle. Pour Gemini et Mistral, le modèle affiché est celui demandé ou celui de leurs réglages, car leur CLI ne l'indique pas.
 
-Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
+Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md` (Windows : `%APPDATA%\brighella\roles`). `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
 
 Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe` et `/brighella:jobs`.
 
@@ -137,7 +137,7 @@ C'est l'avis d'un second modèle, pas une preuve : il ne lance aucun test.
 
 Un appel préparé une fois pour toutes : `pre-release` (tous relisent les changements en cours), `build-and-check` (plan, code, relecture), `second-opinion` (débat sur une décision), `find-bug` (plusieurs agents cherchent la cause, un jury classe leurs réponses).
 
-Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agent, ou avec `brighella run <nom> "de quoi il s'agit"` dans un terminal. `brighella recipes` les liste. Les tiennes vont dans `~/.config/brighella/recipes/<nom>.json` : voir l'exemple de la [référence anglaise](REFERENCE.md#recipes).
+Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agent, ou avec `brighella run <nom> "de quoi il s'agit"` dans un terminal. `brighella recipes` les liste. Les tiennes vont dans `~/.config/brighella/recipes/<nom>.json` (Windows : `%APPDATA%\brighella\recipes`) : voir l'exemple de la [référence anglaise](REFERENCE.md#recipes).
 
 ### Relecture automatique
 
