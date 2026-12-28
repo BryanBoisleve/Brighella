@@ -51,6 +51,11 @@ export function prepareInstall(dry) {
   runDir = dest;
   return dest;
 }
+// The Claude Code plugin brings its own server and commands: setup must not add them twice.
+export function pluginInstalled() {
+  try { return Object.keys(JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "plugins", "installed_plugins.json"), "utf8")).plugins || {}).some((k) => k.startsWith(`${SERVER}@`)); }
+  catch { return false; }
+}
 // `self`: the master's own agent id; the server publishes every other agent installed when it starts.
 export function launch(self) {
   return { command: nodeBin(), args: [join(runDir, "bin", "brighella.mjs"), "serve", "--self", self] };
@@ -196,18 +201,20 @@ export async function setup(opts = {}) {
     else {
       const l = launch("claude");
       const json = JSON.stringify({ type: "stdio", command: l.command, args: l.args, env: {} });
-      say(`- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
+      const plugin = pluginInstalled();
+      say(plugin ? "- Claude Code: the Brighella plugin is installed, it brings the server and the commands: they are not added a second time"
+        : `- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
       const timeoutMs = String((maxS + 60) * 1000);
       say(`- Claude Code: env MCP_TOOL_TIMEOUT=${timeoutMs} in ${claudeSettings()}`);
       say(`- Claude Code: lock hook on ${HOOK_MATCHER}: ${wantHook ? "on" : "off"}${opts.hook === undefined ? " (use --hook / --no-hook)" : ""}`);
       const wantCommands = opts.commands ?? record.claude?.commands ?? true;
-      say(`- Claude Code: commands ${wantCommands ? `${Object.keys(COMMANDS).map((c) => `/brighella:${c}`).join(", ")} in ${commandsDir()}` : "off"} (--commands / --no-commands)`);
+      if (!plugin) say(`- Claude Code: commands ${wantCommands ? `${Object.keys(COMMANDS).map((c) => `/brighella:${c}`).join(", ")} in ${commandsDir()}` : "off"} (--commands / --no-commands)`);
       const wantReview = opts.autoReview ?? record.claude?.autoReview ?? false;
       say(`- Claude Code: automatic review by another agent after each turn that changes code: ${wantReview ? "on (uses that agent's quota)" : "off"} (--auto-review / --no-auto-review)`);
       if (!dry) {
         backup(claudeSettings());
         run(claudeBin, ["mcp", "remove", "-s", "user", SERVER]);
-        const r = run(claudeBin, ["mcp", "add-json", "-s", "user", SERVER, json]);
+        const r = plugin ? { ok: true } : run(claudeBin, ["mcp", "add-json", "-s", "user", SERVER, json]);
         if (!r.ok) throw new Error(`claude mcp add-json failed: ${r.out}`);
         const rec = record.claude || {};
         editJson(claudeSettings(), (s) => {
@@ -239,7 +246,7 @@ export async function setup(opts = {}) {
         rec.autoReview = wantReview;
         rec.hook = wantHook;
         rec.commands = wantCommands;
-        if (wantCommands) { const kept = writeCommands(); if (kept.length) say(`! Not replaced, these files are yours: ${kept.map((k) => `${k}.md`).join(", ")}`); } else removeCommands();
+        if (wantCommands && !plugin) { const kept = writeCommands(); if (kept.length) say(`! Not replaced, these files are yours: ${kept.map((k) => `${k}.md`).join(", ")}`); } else removeCommands();
         record.claude = rec;
         saveRecord();
       }

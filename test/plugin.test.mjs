@@ -1,0 +1,31 @@
+// The Claude Code plugin: its files match the code, and setup does not register things twice.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { sandbox, cli } from "./helpers.mjs";
+import { COMMANDS, commandText } from "../src/commands.mjs";
+
+const root = join(import.meta.dirname, ".."), json = (f) => JSON.parse(readFileSync(join(root, f), "utf8"));
+
+test("plugin files: same version and same commands as the code", () => {
+  assert.equal(json(".claude-plugin/plugin.json").version, json("package.json").version, "run node scripts/plugin-files.mjs");
+  assert.deepEqual(readdirSync(join(root, "commands")).sort(), Object.keys(COMMANDS).map((c) => `${c}.md`).sort());
+  for (const [name, c] of Object.entries(COMMANDS)) assert.equal(readFileSync(join(root, "commands", `${name}.md`), "utf8").replaceAll("\r\n", "\n"), commandText(c, ""), `${name}: run node scripts/plugin-files.mjs`);
+  const [arg] = json(".mcp.json").mcpServers.brighella.args;
+  assert.ok(existsSync(arg.replace("${CLAUDE_PLUGIN_ROOT}", root)));
+  assert.equal(json(".claude-plugin/marketplace.json").plugins[0].name, "brighella");
+});
+
+test("setup with the plugin installed: no second server, no second set of commands", () => {
+  const s = sandbox(), env = { ...s.env, HOME: s.home, USERPROFILE: s.home, FAKE_ARGS_FILE: join(s.root, "args.jsonl") };
+  delete env.CLAUDE_CONFIG_DIR;
+  mkdirSync(join(s.home, ".claude", "plugins"), { recursive: true });
+  writeFileSync(join(s.home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "brighella@brighella": [{}] } }));
+  const r = cli(env, "setup", "--yes", "--only", "claude");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /plugin is installed/);
+  assert.ok(!existsSync(join(s.home, ".claude", "commands", "brighella")));
+  const calls = existsSync(env.FAKE_ARGS_FILE) ? readFileSync(env.FAKE_ARGS_FILE, "utf8") : "";
+  assert.ok(!calls.includes("add-json"), calls);
+});

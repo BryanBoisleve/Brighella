@@ -19,7 +19,7 @@ Usage: brighella <command>
   usage [--days N] [--json]   (alias: stats)
                      Calls, failures, timeouts, quota errors, durations, tokens and cost per agent, from the local log (default: 30 days).
   watch [--port N] [--no-open]
-                     Local page with every job (all conversations), their last step, answers, usage and a stop button.
+                     Local page with every job (all conversations): steps, answers, diffs to apply or undo, replay, ranking and usage.
   open <job> [--write]
                      Go on by hand with the session of a call, in the agent's own CLI (Codex: read-only unless --write).
   run <recipe> ["what it is about"] [--level quick|standard|deep]
@@ -199,6 +199,22 @@ export async function main(argv) {
         const { startWatch } = await import("./watch.mjs");
         const port = Number(opt(args, "--port") || 0);
         const w = await startWatch({ port, open: !flag(args, "--no-open") });
+        // Replayed jobs run in this process: stop their agents and free their folders on the way out.
+        const { cancelAll } = await import("./run.mjs");
+        const { killAll, anyRunning } = await import("./proc.mjs");
+        const { releaseAllLocks } = await import("./lock.mjs");
+        let closing = false;
+        const stop = async () => {
+          if (closing) return;
+          closing = true;
+          cancelAll(); killAll();
+          for (const t0 = Date.now(); anyRunning() && Date.now() - t0 < 3000;) await new Promise((r) => setTimeout(r, 50));
+          if (anyRunning()) killAll("SIGKILL");
+          await new Promise((r) => setTimeout(r, 100));
+          releaseAllLocks();
+          process.exit(0);
+        };
+        for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, stop);
         console.log(`Brighella watch: ${w.url}\nOpen it in your browser (the token in the URL is needed). Ctrl+C to stop.`);
         return;
       }

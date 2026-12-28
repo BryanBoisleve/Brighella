@@ -1,0 +1,50 @@
+name: Release
+# Publishes to npm when a GitHub release is published. No key is stored: npm trusts this workflow
+# (Trusted publishing), which signs in with a short-lived token.
+on:
+  release:
+    types: [published]
+  workflow_dispatch: # to try again; the version must not be on npm yet
+permissions:
+  contents: read
+jobs:
+  # The plugin alone, on its own branch: Anthropic's plugin directory follows it.
+  plugin:
+    needs: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: plugin
+          path: out
+      - run: |
+          find out -mindepth 1 -maxdepth 1 -not -name .git -exec rm -rf {} +
+          node scripts/plugin-files.mjs out
+          cd out
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "$GITHUB_REF_NAME"
+          git push origin HEAD:plugin
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: The tag is the version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: git config --global user.name ci
+      - run: git config --global user.email ci@example.com
+      - run: npm test
+      - run: npm publish

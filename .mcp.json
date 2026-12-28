@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "brighella": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/main.mjs", "serve", "--self", "claude"]
+    }
+  }
+}

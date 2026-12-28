@@ -1,0 +1,7 @@
+---
+description: "Plan, code, review: one agent after another"
+argument-hint: "<task>"
+---
+Call the Brighella tool ask_team with mode="relay", background=true and this task. Use the absolute path of the current project as cwd, and pick level (quick, standard or deep) from how hard the work is. The work is done in a separate worktree. When it is finished, tell me what the review says, show me the changes in short, and how to take them. Do not merge anything without my yes. The task:
+
+$ARGUMENTS

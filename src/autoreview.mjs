@@ -56,7 +56,7 @@ export async function autoReview(input) {
   const p = prepare(reviewer, { ...PLAIN, prompt, cwd: work.root, level: "standard", timeout_s: REVIEW_TIMEOUT_S - 30 });
   const job = start(p);
   const text = bareAnswer(await job.done);
-  noteVerdict("claude", null, text);
+  noteVerdict("claude", "as the lead", text);
   const verdict = verdictOf(text);
   if (verdict !== "FIX" && verdict !== "DISCARD") return null;
   return { decision: "block", reason: `Automatic review by ${reviewer.label} (Brighella job ${job.id}). Check each point against the code: fix what is right, and tell the user in one line what you did not follow and why.\n\n${text.slice(0, 20_000)}` };

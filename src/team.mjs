@@ -35,20 +35,21 @@ function race(all, a, onProgress) {
   const adapters = all.slice(0, effective(null).values.max_parallel);
   const group = openGroup({ kind: "race", background: !!a.background, title: title(a), cwd: a.cwd });
   let winner = null;
-  const lost = [];
+  const lost = [], runs = [];
   const runOne = async (ad) => {
     let job;
     try {
       if (group.cancelRequested || winner) return;
       job = start(prepare(ad, { ...base(ad, a), prompt: a.prompt, patch: !!a.patch }), { group: group.id, onProgress: (m) => onProgress?.(`${ad.label}: ${m}`) });
       group.add(job);
+      runs.push(job);
       const text = await job.done;
       if (winner) lost.push(`${ad.label}: finished second (job ${job.id})`);
       else if (a.patch && !job.review) lost.push(`${ad.label}: changed nothing (job ${job.id})`);
       else {
         winner = { ad, job, text, s: Math.round((Date.now() - job.started) / 1000) };
         group.stopOthers(job);
-        log("info", { event: "contest", kind: "race", winner: ad.id, winnerModel: job.model, entrants: adapters.map((x) => ({ agent: x.id })) });
+        log("info", { event: "contest", kind: "race", winner: ad.id, winnerModel: job.model, entrants: runs.map((x) => ({ agent: x.agent, model: x.model })) });
       }
     } catch (e) {
       lost.push(winner && job?.cancelRequested ? `${ad.label}: stopped, too late (job ${job.id})` : `${ad.label}: failed, ${firstLine(e)}`);

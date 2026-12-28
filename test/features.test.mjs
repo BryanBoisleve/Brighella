@@ -348,7 +348,7 @@ test("watch: token and host checks, state, answer and stop", async () => {
     const job = st.jobs.find((j) => j.id === id);
     assert.equal(job.status, "running");
     assert.equal(job.title, "long task");
-    const stop = await (await fetch(`${base}/api/cancel?t=${t}&id=${id}`, { method: "POST" })).json();
+    const stop = await (await fetch(`${base}/api/cancel?t=${t}&id=${id}`, { method: "POST", headers: { origin: base, "x-brighella-token": t } })).json();
     assert.equal(stop.result, "requested");
     const after = await srv.call("get_job", { job_id: id, wait_s: 10 });
     assert.match(after.text, /cancelled/);

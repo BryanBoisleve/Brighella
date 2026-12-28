@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brighella watch</title>
+<style nonce="__NONCE__">
+:root { color-scheme: light dark; --bg:#fbfaf8; --fg:#1d1b18; --mute:#6b665e; --card:#fff; --line:#e6e1d9; --acc:#a84a24; --ok:#2a7347; --bad:#b3261e; --run:#1f5fa8; --add:#e3f3e8; --del:#fbe7e5; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161513; --fg:#ece8e1; --mute:#a39d92; --card:#1f1e1b; --line:#35322d; --acc:#e08a5f; --ok:#5fbf86; --bad:#f08279; --run:#7fb0ee; --add:#1c3324; --del:#3d2220; } }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; font:14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+header { display:flex; flex-wrap:wrap; align-items:baseline; gap:12px; padding:18px 24px 8px; }
+h1 { margin:0; font-size:20px; } header span { color:var(--mute); }
+main { padding:0 24px 40px; display:grid; gap:20px; grid-template-columns:minmax(0,1fr); }
+.head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:12px 0 8px; }
+h2 { font-size:15px; margin:0; } h3 { font-size:13px; color:var(--mute); font-weight:500; margin:16px 0 6px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap:12px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-wrap:anywhere; }
+.top { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+.tag { display:inline-block; white-space:nowrap; font-size:12px; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mute); }
+.running { color:var(--run); } .done { color:var(--ok); } .failed, .lost { color:var(--bad); } .cancelled, .timeout { color:var(--acc); }
+.title { margin:6px 0 4px; font-weight:600; }
+.mute { color:var(--mute); font-size:13px; }
+.kids { margin-top:8px; display:grid; gap:4px; font-size:13px; grid-template-columns:minmax(0,1fr); }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+button, select, input { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:7px; padding:4px 10px; }
+button { cursor:pointer; } button:hover { border-color:var(--acc); color:var(--acc); }
+button.main { background:var(--fg); color:var(--bg); border-color:var(--fg); } button.main:hover { opacity:.85; color:var(--bg); }
+button:disabled { opacity:.5; cursor:default; }
+:focus-visible { outline:2px solid var(--run); outline-offset:2px; }
+.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+table { width:100%; min-width:760px; border-collapse:collapse; }
+th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); font-size:13px; vertical-align:top; overflow-wrap:anywhere; }
+tr:last-child td { border-bottom:0; } th { color:var(--mute); font-weight:500; white-space:nowrap; }
+.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+td.task { min-width:220px; } .link { border:0; padding:0; background:none; text-align:left; font-weight:500; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px; margin:0; max-height:55vh; overflow:auto; font:12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+pre .a { background:var(--add); display:block; } pre .d { background:var(--del); display:block; } pre .h { color:var(--run); display:block; } pre .c { display:block; }
+.film { list-style:none; margin:0; padding:0; max-height:45vh; overflow:auto; }
+.film li { display:grid; grid-template-columns:62px minmax(0,1fr); gap:10px; padding:4px 0; border-bottom:1px solid var(--line); font-size:13px; overflow-wrap:anywhere; }
+.film time { color:var(--mute); text-align:right; font-variant-numeric:tabular-nums; }
+.empty { color:var(--mute); padding:10px 0; }
+dialog { width:min(900px, calc(100vw - 32px)); max-height:calc(100vh - 32px); border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--fg); padding:18px 20px; overflow:auto; }
+dialog::backdrop { background:rgb(0 0 0 / .45); }
+.tabs { display:flex; gap:6px; margin:14px 0 10px; flex-wrap:wrap; } .tabs button[aria-selected="true"] { border-color:var(--fg); font-weight:600; }
+#msg { margin-top:10px; white-space:pre-wrap; overflow-wrap:anywhere; } #msg.err { color:var(--bad); } #msg.good { color:var(--ok); }
+</style></head><body>
+<header><h1>Brighella</h1><span>v__VERSION__</span><span id="clock" role="status"></span></header>
+<main>
+  <section><div class="head"><h2>Running</h2></div><div id="running" class="cards"></div></section>
+  <section><div class="head"><h2>Recent jobs</h2><input id="find" type="search" placeholder="Filter" aria-label="Filter the jobs"></div>
+    <div class="scroll"><table><thead><tr><th>Task</th><th>Status</th><th>Agent</th><th>Model, effort</th><th>Mode</th><th class="n">Duration</th><th class="n">Started</th></tr></thead><tbody id="recent"></tbody></table></div></section>
+  <section><div class="head"><h2>Agents on your own tasks</h2><select id="days" aria-label="Period"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></select></div>
+    <div id="ranking"></div><h3>Usage</h3><div id="stats"></div></section>
+</main>
+<dialog id="job" aria-labelledby="jTitle">
+  <div class="top"><h2 id="jTitle"></h2><button data-act="close">Close</button></div>
+  <div class="mute" id="jInfo"></div>
+  <div class="row" id="jActions"></div>
+  <div id="msg" role="status"></div>
+  <div class="tabs" role="tablist"><button role="tab" data-tab="answer">Answer</button><button role="tab" data-tab="diff">Changes</button><button role="tab" data-tab="film">Steps</button><button role="tab" data-tab="ask">Request</button></div>
+  <div id="view" role="tabpanel"></div>
+</dialog>
+<script nonce="__NONCE__">
+const T = "__TOKEN__", $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d"; };
+let S = null, open = null; // last state; the job shown: { id, tab, data, patch, answer }
+
+async function api(path, params = {}, method = "GET") {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
+  const r = await fetch("/api/" + path + "?" + q, { method, headers: { "x-brighella-token": T } });
+  const json = (r.headers.get("content-type") || "").includes("json"), body = json ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(json ? body.error : body);
+  return body;
+}
+const STATUS = ["running", "done", "failed", "lost", "cancelled", "timeout"];
+const status = (s) => '<span class="' + (STATUS.includes(s) ? s : "") + '">' + esc(s) + "</span>";
+const used = (j) => j.level ? esc(j.model || "CLI default") + ' <span class="tag" title="Reasoning effort">' + esc(j.effort || "default") + "</span>" : "";
+const kidsOf = (j) => (j.children || []).map((c) => S.jobs.find((x) => x.id === c)).filter(Boolean);
+
+function render() {
+  const ids = new Set(S.jobs.map((j) => j.id)), top = S.jobs.filter((j) => !j.group || !ids.has(j.group));
+  const running = top.filter((j) => j.status === "running");
+  $("running").innerHTML = running.map((j) => '<div class="card"><div class="top"><span><b>' + esc(j.agent) + '</b> <span class="tag">' + esc(j.mode || j.kind) + '</span></span><span class="running">' + dur(S.now - j.started) + "</span></div>" +
+    '<div class="title">' + esc(j.title) + "</div>" + (used(j) ? '<div class="mute">' + used(j) + " " + esc(j.level) + "</div>" : "") + '<div class="mute">' + esc(j.progress || "starting") + "</div>" +
+    '<div class="kids">' + kidsOf(j).map((k) => "<div>" + status(k.status) + " " + esc(k.agent) + " " + used(k) + ": " + esc(k.progress || k.title) + "</div>").join("") + "</div>" +
+    '<div class="row"><button data-act="show" data-id="' + esc(j.id) + '">Follow</button><button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button></div></div>').join("") || '<div class="empty">Nothing is running. Ask Claude Code, Codex or Antigravity to call another agent, and it shows up here.</div>';
+  const find = $("find").value.trim().toLowerCase();
+  const recent = top.filter((j) => j.status !== "running" && (!find || [j.title, j.agent, j.mode, j.status, j.cwd, j.id, j.model].join(" ").toLowerCase().includes(find))).slice(0, 60);
+  $("recent").innerHTML = recent.map((j) => '<tr><td class="task"><button class="link" data-act="show" data-id="' + esc(j.id) + '">' + esc(j.title || j.id) + "</button>" +
+    (j.error ? '<div class="mute">' + esc(String(j.error).slice(0, 160)) + "</div>" : "") + "</td><td>" + status(j.status) + (j.applied ? ' <span class="tag">applied</span>' : j.patch ? ' <span class="tag">patch</span>' : "") +
+    (j.expect ? ' <span class="tag" title="Criteria met">' + esc(j.expect.met) + "/" + esc(j.expect.total) + "</span>" : "") +
+    "</td><td>" + esc(j.agent) + "</td><td>" + (used(j) || kidsOf(j).filter((k) => k.level).slice(0, 6).map((k) => "<div>" + esc(k.agent) + ": " + used(k) + "</div>").join("") || "-") + "</td><td>" + esc(j.mode || j.kind) +
+    '</td><td class="n">' + (j.ended ? dur(j.ended - j.started) : "-") + '</td><td class="n">' + dur(S.now - j.started) + " ago</td></tr>").join("") || '<tr><td colspan="7" class="empty">' + (find ? "No job matches." : "No finished job yet.") + "</td></tr>";
+  const rk = S.stats.ranking || [], of = (a, b) => (b ? esc(a) + " of " + esc(b) : "-");
+  $("ranking").innerHTML = rk.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Model</th><th class="n">Races and juries won</th><th class="n">Reviews: keep</th><th class="n">fix</th><th class="n">discard</th><th class="n">Criteria met</th><th class="n">Applied</th></tr></thead><tbody>' +
+    rk.map((r) => "<tr><td>" + esc(r.label) + "</td><td>" + esc(r.model || "CLI default") + '</td><td class="n">' + of(r.wins, r.contests) + '</td><td class="n">' + esc(r.keep) + '</td><td class="n">' + esc(r.fix) + '</td><td class="n">' + esc(r.discard) + '</td><td class="n">' + of(r.met, r.criteria) + '</td><td class="n">' + esc(r.applied) + "</td></tr>").join("") + "</tbody></table></div>"
+    : '<div class="empty">Races, juries, reviews and applied patches rank the agents here, on your own work.</div>';
+  const a = S.stats.agents;
+  $("stats").innerHTML = a.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Models, effort</th><th class="n">Calls</th><th class="n">OK</th><th class="n">Failed</th><th class="n">Timeouts</th><th class="n">Quota</th><th class="n">Median</th><th class="n">Tokens in</th><th class="n">Tokens out</th></tr></thead><tbody>' +
+    a.map((x) => "<tr><td>" + esc(x.label) + "</td><td>" + (Object.entries(x.models).sort((p, q) => q[1] - p[1]).slice(0, 4).map(([k, c]) => "<div>" + esc(k) + ' <span class="mute">x' + esc(c) + "</span></div>").join("") || "-") + '</td><td class="n">' + esc(x.calls) + '</td><td class="n">' + (x.successRate == null ? "-" : Math.round(100 * x.successRate) + "%") + '</td><td class="n">' + esc(x.failed) + '</td><td class="n">' + esc(x.timeout) +
+      '</td><td class="n">' + esc(x.quota) + '</td><td class="n">' + (x.medianMs == null ? "-" : dur(x.medianMs)) + '</td><td class="n">' + Number(x.tokensIn).toLocaleString() + '</td><td class="n">' + Number(x.tokensOut).toLocaleString() + "</td></tr>").join("") + "</tbody></table></div>" : '<div class="empty">No calls in this period.</div>';
+}
+
+const say = (text, kind = "") => { $("msg").textContent = text; $("msg").className = kind; };
+const current = () => S.jobs.find((j) => j.id === open?.id);
+async function show(id, tab) {
+  open = { id, tab: tab || null };
+  say("");
+  await load();
+  if (!open.tab) open.tab = current()?.status === "running" ? "film" : "answer";
+  actions(); view();
+  if (!$("job").open) $("job").showModal();
+}
+async function load() {
+  const o = open, j = current();
+  o.data = await api("job", { id: o.id }).catch((e) => ({ events: [], error: e.message }));
+  o.answer = j?.status === "running" ? null : await api("answer", { id: o.id }).catch(() => null);
+  o.patch = j?.patch ? await api("patch", { id: o.id }).catch(() => null) : null;
+}
+function actions() {
+  const j = current();
+  if (!j) return;
+  $("jTitle").textContent = j.title || j.id;
+  $("jInfo").innerHTML = status(j.status) + " " + esc(j.agent) + ", " + esc(j.mode || j.kind) + (used(j) ? ", " + used(j) + " " + esc(j.level) : "") + ", job " + esc(j.id) + (j.cwd ? "<br>" + esc(j.cwd) : "");
+  const single = S.agents.some((x) => x.id === j.agent) || ["read", "write", "patch", "worktree"].includes(j.mode);
+  const b = [];
+  if (j.status === "running") b.push('<button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button>');
+  if (j.patch && j.status !== "running") b.push(j.applied ? '<button data-act="undo">Undo the change</button>' : '<button class="main" data-act="apply">Apply the change</button>');
+  if (j.status !== "running" && open.data.request) b.push((single ? '<select id="rAgent" aria-label="Agent">' + S.agents.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === j.agent ? " selected" : "") + ">" + esc(x.label) + "</option>").join("") + "</select>" : "") +
+    '<select id="rLevel" aria-label="Level"><option value="">same level</option><option>quick</option><option>standard</option><option>deep</option></select><button data-act="preview">Replay...</button>');
+  $("jActions").innerHTML = b.join("");
+}
+function diffHtml(p) {
+  return p.split("\n").map((l) => '<span class="' + (/^(\+\+\+|---|diff |index |@@)/.test(l) ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : "c") + '">' + (esc(l) || " ") + "</span>").join("");
+}
+let playing = 0;
+function view() {
+  playing++;
+  for (const b of document.querySelectorAll("[data-tab]")) { b.setAttribute("aria-selected", b.dataset.tab === open.tab); b.hidden = (b.dataset.tab === "diff" && !open.patch) || (b.dataset.tab === "ask" && !open.data.request); }
+  const d = open.data, t0 = d.events[0]?.t;
+  $("view").innerHTML = open.tab === "answer" ? "<pre>" + esc(open.answer ?? (d.error || "No answer yet.")) + (d.footer ? "\n\n---\n" + esc(d.footer) : "") + "</pre>"
+    : open.tab === "diff" ? "<pre>" + diffHtml(open.patch || "") + "</pre>"
+    : open.tab === "ask" ? '<div class="mute">' + esc(d.request.tool) + "</div><pre>" + esc(d.request.prompt) + "</pre>"
+    : (d.events.length > 1 ? '<div class="row"><button data-act="play">Play</button></div>' : "") + '<ol class="film">' + d.events.map((e) => "<li><time>" + dur(e.t - t0) + "</time><span>" + (e.who ? "<b>" + esc(e.who) + "</b> " : "") + esc(e.text) + "</span></li>").join("") + "</ol>" + (d.events.length ? "" : '<div class="empty">No steps were recorded.</div>');
+}
+// The whole job in about ten seconds, with its own rhythm.
+async function play() {
+  const me = ++playing, li = [...document.querySelectorAll(".film li")], ev = open.data.events, all = Math.max(1, ev.at(-1).t - ev[0].t);
+  li.forEach((x) => { x.hidden = true; });
+  for (let i = 0; i < li.length && me === playing; i++) {
+    if (i) await new Promise((r) => setTimeout(r, Math.min(1500, 10000 * (ev[i].t - ev[i - 1].t) / all)));
+    if (me !== playing) return;
+    li[i].hidden = false; li[i].scrollIntoView({ block: "nearest" });
+  }
+}
+
+const act = {
+  close: () => $("job").close(),
+  show: (id) => show(id),
+  play,
+  cancel: async (id) => { await api("cancel", { id }, "POST"); say("Stopping."); },
+  apply: async () => { say((await api("apply", { id: open.id }, "POST")).result, "good"); },
+  undo: async () => { say((await api("undo", { id: open.id }, "POST")).result, "good"); },
+  preview: async () => {
+    const p = { id: open.id, agent: $("rAgent")?.value === current().agent ? "" : $("rAgent")?.value, level: $("rLevel").value };
+    const { text } = await api("replay", { ...p, preview: 1 }, "POST");
+    open.replay = p;
+    say(text);
+    $("jActions").innerHTML = '<button class="main" data-act="replay">Send it</button><button data-act="back">Cancel</button>';
+  },
+  back: () => { say(""); actions(); },
+  replay: async () => { const { id } = await api("replay", open.replay, "POST"); await refresh(); await show(id, "film"); },
+};
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-tab]"), b = e.target.closest("[data-act]");
+  if (t) { open.tab = t.dataset.tab; return view(); }
+  if (!b) return;
+  b.disabled = true;
+  try { await act[b.dataset.act](b.dataset.id); if (["apply", "undo", "cancel"].includes(b.dataset.act)) { await refresh(); if ($("job").open) actions(); } }
+  catch (err) { if ($("job").open) say(err.message, "err"); else $("clock").textContent = err.message; }
+  finally { b.disabled = false; }
+});
+$("job").addEventListener("close", () => { open = null; playing++; });
+$("find").addEventListener("input", () => S && render());
+$("days").addEventListener("change", () => refresh());
+
+async function refresh() {
+  try {
+    const was = open && current()?.status;
+    S = await api("state", { days: $("days").value });
+    // Drawn again every time: the keyboard focus goes back to the same button.
+    const f = document.activeElement?.closest?.("#recent, #running") && document.activeElement.dataset;
+    render();
+    if (f?.id) document.querySelector('main [data-act="' + CSS.escape(f.act) + '"][data-id="' + CSS.escape(f.id) + '"]')?.focus();
+    $("clock").textContent = new Date(S.now).toLocaleTimeString();
+    if (open && was === "running") { const o = open; await load(); if (open === o) { if (current()?.status !== "running") { open.tab = "answer"; actions(); } view(); } }
+  } catch (e) { $("clock").textContent = "Not connected: " + e.message + ". Is `brighella watch` still running?"; }
+}
+refresh(); setInterval(refresh, 1500);
+</script></body></html>

@@ -13,7 +13,7 @@ import { signedInAccount } from "./agents/copilot.mjs";
 import { worktreesDir } from "./worktree.mjs";
 import { readdirSync } from "node:fs";
 const { codex, claude, gemini } = BY_ID;
-import { SERVER, findBin, codexHooks } from "./setup.mjs";
+import { SERVER, findBin, codexHooks, pluginInstalled } from "./setup.mjs";
 
 // Versions checked live.
 export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6", mistral: "3.2", grok: "1.0", copilot: "1.0" };
@@ -169,7 +169,9 @@ export async function doctor() {
   }
   if (claudeBin) {
     const r = spawnSyncBin(claudeBin, ["mcp", "get", SERVER], { encoding: "utf8", timeout: 30_000 });
-    (r.status === 0 ? ok : warn)(`Claude Code: MCP server "${SERVER}" ${r.status === 0 ? "registered" : "not registered (run `brighella setup`)"}`);
+    if (!pluginInstalled()) (r.status === 0 ? ok : warn)(`Claude Code: MCP server "${SERVER}" ${r.status === 0 ? "registered" : "not registered (run `brighella setup`)"}`);
+    else if (r.status === 0) warn("Claude Code: registered twice, by the plugin and by setup. Run `brighella setup` again to keep only the plugin");
+    else ok("Claude Code: the Brighella plugin is installed");
   }
   const toml = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
   const hasCodex = existsSync(toml) && readFileSync(toml, "utf8").includes(`[mcp_servers.${SERVER}]`);
