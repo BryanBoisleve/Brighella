@@ -24,6 +24,7 @@ Usage: brighella <command>
                      Go on by hand with the session of a call, in the agent's own CLI (Codex: read-only unless --write).
   run <recipe> ["what it is about"] [--level quick|standard|deep]
                      Run a recipe in the current folder and print the answer.
+  bench              Your own tasks, given again to each agent: which one does them best. add, run, show, remove, results.
   recipes [name]     The recipes, yours included.
   roles [name]       The briefs usable as role=<name>, yours included.
   uninstall [--only claude|codex|gemini]
@@ -176,6 +177,7 @@ export async function main(argv) {
         console.log(await r.job.done);
         return;
       }
+      case "bench": { const { bench } = await import("./bench-cli.mjs"); return await bench(args); }
       case "recipes": {
         const { listRecipes, recipe } = await import("./recipes.mjs");
         if (args[0]) return console.log(JSON.stringify(recipe(args[0]), null, 2));

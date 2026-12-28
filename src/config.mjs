@@ -69,6 +69,8 @@ export const SCHEMA = {
   quota_wait_max_h:   { type: "int", min: 1, default: 6, desc: "wait_on_quota: longest wait for a quota to come back, in hours." },
   auto_review_by:     { type: "enum", values: AGENTS, nullable: true, default: null, scope: "global", desc: "Automatic review (setup --auto-review): the reviewer (null: the first other agent)." },
   auto_review_per_day: { type: "int", min: 1, default: 20, scope: "global", desc: "Automatic review: most reviews per day." },
+  bench_commands:     { type: "bool", default: false, scope: "global", desc: "brighella bench: run the test commands you wrote and approved, outside any agent sandbox." },
+  bench_max_calls:    { type: "int", min: 1, default: 30, scope: "global", desc: "brighella bench: most calls of one run, checks included." },
   keep_prompts:       { type: "bool", default: true, scope: "global", desc: "Keep what was asked with each job, on this machine only, so that the watch page can replay it." },
   notify:             { type: "bool", default: false, scope: "global", desc: "Desktop notification when a job longer than a minute ends." },
   output_max_chars:   { type: "int", min: 1000, default: 60000, desc: "Longest answer returned at once; the rest is read with get_job offset." },

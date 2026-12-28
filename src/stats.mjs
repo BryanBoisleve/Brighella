@@ -26,7 +26,7 @@ const quantile = (sorted, q) => (sorted.length ? sorted[Math.min(sorted.length -
 const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 // Token fields differ by CLI: Codex (input/cached_input/output), Claude (input/output, cost),
 // Antigravity (input/output/thinking/cache_read), Mistral (prompt/completion).
-function tokens(u) {
+export function tokens(u) {
   if (!u || typeof u !== "object") return { in: 0, out: 0, cached: 0, thinking: 0, cost: null };
   return {
     in: n(u.input_tokens ?? u.prompt_tokens), out: n(u.output_tokens ?? u.completion_tokens),
@@ -41,7 +41,7 @@ const statusOf = (e) => e.status || (e.cancelled ? "cancelled" : e.timedOut ? "t
 export function computeStats(days = 30) {
   const ev = events(days);
   const by = {}, ranks = {};
-  const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0 });
+  const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0, checked: 0, allMet: 0 });
   const applied = new Map(); // job -> seat: applied, undone and applied again counts once
   let fallbacks = 0;
   for (const e of ev) {
@@ -52,7 +52,7 @@ export function computeStats(days = 30) {
     }
     if (e.event === "verdict" && ["KEEP", "FIX", "DISCARD"].includes(e.verdict)) { seat(e.agent, e.model)[e.verdict.toLowerCase()]++; continue; }
     if (e.event === "apply" || e.event === "undo") { if (e.event === "apply") applied.set(e.job, seat(e.agent, e.model)); else applied.delete(e.job); continue; }
-    if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); continue; }
+    if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); if (e.total) { r.checked++; if (e.met === e.total) r.allMet++; } continue; }
     if (e.event !== "call") continue;
     if (!e.agent) continue;
     const s = (by[e.agent] ||= { agent: e.agent, calls: 0, ok: 0, failed: 0, timeout: 0, cancelled: 0, quota: 0, writes: 0, ms: [], totalMs: 0,

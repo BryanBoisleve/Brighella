@@ -83,8 +83,9 @@ function killTree(child, sig) {
   try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch { /* gone */ } }
 }
 
-export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
-  const l = resolveLaunch(cmd, args);
+// shell: cmd is a command line the user wrote (bench tests), for sh or cmd.exe.
+export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine, shell = false } = {}) {
+  const l = shell ? { cmd, args: [], shell: true } : resolveLaunch(cmd, args);
   const child = spawn(l.cmd, l.args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: !isWin(), windowsHide: true, shell: l.shell });
   running.add(child);
   // Marker used to detect agent -> agent loops (see depth()).
@@ -119,6 +120,7 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
     const finish = (code, err) => {
       if (timer) clearTimeout(timer);
       running.delete(child);
+      if (shell && !isWin() && child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch { /* nothing left behind */ } }
       if (marker) rmSync(marker, { force: true });
       if (buf.trim() && onLine) { try { onLine(buf); } catch { /* ignore */ } buf = ""; }
       resolve({ code, stderr: err ? stderr + String(err) : stderr, timedOut, cancelled });

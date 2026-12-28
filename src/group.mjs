@@ -8,6 +8,7 @@ import { prepare, start, jobs, saveMeta, saveOutput, newJobId, watchCancelFile, 
 import { effective } from "./config.mjs";
 import { BY_ID, BY_TOOL } from "./agents/index.mjs";
 import { gitRoot } from "./worktree.mjs";
+import { choose } from "./pick.mjs";
 
 const MAX_TASKS = 50;
 
@@ -66,6 +67,7 @@ export function startGroup({ kind, items, maxParallel, background, onProgress, t
     if (group.cancelRequested) { results[i] = { label: it.label, error: "cancelled before start" }; return; }
     let p;
     try { p = prepare(it.adapter, { ...it.args, timeout_s: stepTime(group, it.args.timeout_s, it.adapter.id) }); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
+    p.chosen = it.why;
     const job = start(p, { group: group.id, onProgress: (m) => onProgress?.(`${it.label}: ${m}`) });
     group.add(job);
     try { results[i] = { label: it.label, id: job.id, text: await job.done }; }
@@ -103,6 +105,13 @@ function pick(exposed, id, where) {
   const ok = available(exposed);
   if (!ad || !ok.includes(ad)) throw new UserError(`${where}: agent "${id}" is not available here (available: ${ok.map((a) => a.id).join(", ") || "none"}).`);
   return ad;
+}
+
+// "auto": the one the user's own results favour (pick.mjs).
+export function pickAgent(exposed, id, where, a = {}) {
+  if (id !== "auto") return { ad: pick(exposed, id, where) };
+  const { order: [ad], why } = choose(available(exposed), a);
+  return { ad, why };
 }
 
 // Agents named by the caller, or every available one.
@@ -143,11 +152,11 @@ export function swarm(exposed, a, { onProgress } = {}) {
 
   const items = tasks.map((t, i) => {
     if (!t || typeof t !== "object") throw new UserError(`tasks[${i}] must be an object`);
-    const ad = pick(exposed, t.agent, `tasks[${i}]`);
+    const { ad, why } = pickAgent(exposed, t.agent, `tasks[${i}]`, t);
     const auto = t.worktree === undefined && g.swarm_worktree && roots[i] && count[roots[i]] > 1;
     return {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
-      adapter: ad,
+      adapter: ad, why,
       args: {
         prompt: t.prompt, cwd: t.cwd, role: t.role, level: t.level, model: t.model, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
         effort: fitEffort(ad, t.effort), web_search: !!t.web_search, review_by: t.review_by, timeout_s: t.timeout_s ?? a.timeout_s,

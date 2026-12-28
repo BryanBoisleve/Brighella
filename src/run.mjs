@@ -17,6 +17,8 @@ import { checkImages, placeImages, imageNote } from "./images.mjs";
 import { recordEvent, forgetEvents, saveRequest } from "./events.mjs";
 import { finished } from "./notify.mjs";
 import { resetDelayMs } from "./quota.mjs";
+import { quotaHit, quotaOk } from "./pick.mjs";
+import { tokens } from "./stats.mjs";
 import { acquireWriteLock, recordWriteSession, writeSessionDir, pidAlive, normPath } from "./lock.mjs";
 import { snapshot, changes, formatChanges, diffText, undoOf, git } from "./checkpoint.mjs";
 import { isolate, collect, discard, formatIsolated } from "./worktree.mjs";
@@ -42,11 +44,11 @@ export const cancelFileOf = (id) => join(jobsDir(), `${id}.cancel`);
 export function saveMeta(job) {
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied } = job;
+    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen } = job;
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, pid: process.pid, footer: job.footer }), { mode: 0o600 });
+      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, pid: process.pid, footer: job.footer }), { mode: 0o600 });
     renameSync(t, f);
   } catch { /* best effort */ }
 }
@@ -247,7 +249,7 @@ export function start(p, { onProgress, group } = {}) {
   const id = newJobId();
   const job = {
     id, agent: p.adapter.id, kind: "agent", status: "running", started: Date.now(), background: p.background, cancelRequested: false,
-    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group,
+    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group, chosen: p.chosen,
     mode: p.patch ? "patch" : p.worktree ? "worktree" : p.write ? "write" : "read",
   };
   let proc = null;
@@ -406,6 +408,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     }
     const workCwd = iso ? iso.agentCwd : p.cwd;
     const snap = !iso && lockTarget && cfg.checkpoint ? snapshot(lockTarget, job.id, cfg.retention_days) : null;
+    job.base = iso?.kind === "git" ? iso.base : snap?.kind === "git" ? snap.sha : undefined; // where `bench add` starts from
     const unsaved = snap?.kind === "none" ? `Warning: no checkpoint for this call, so no undo and no list of changes (${snap.reason}).` : "";
     if (unsaved) onProgress(unsaved);
     const outFile = join(tmp, "last.txt");
@@ -450,6 +453,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       tail = failed ? (st.error || r.stderr.trim().split("\n").slice(-15).join("\n")).slice(-4000) : "";
       quota = failed && (adapter.isQuotaError ? adapter.isQuotaError(tail, st) : quotaLike(tail));
       const status = r.cancelled ? "cancelled" : r.timedOut ? "timeout" : failed ? "failed" : "ok";
+      if (quota) quotaHit(adapter.id, tail); else if (status === "ok") quotaOk(adapter.id);
       log("info", { event: "call", agent: adapter.id, job: job.id, status, quota, ms: r.ms, waitedMs: waited, code: r.code,
         timedOut: r.timedOut, cancelled: r.cancelled, write: p.write, mode: job.mode, webSearch: p.webSearch, model: job.model, effort: job.effort, level: p.level,
         resumed: !!o.sessionId, background: p.background, changed: nChanged, usage: st.usage }, cfg.log_level);
@@ -479,15 +483,16 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     if (p.write && st.sessionId && (!p.sessionId || !writeSessionDir(adapter.id, p.sessionId))) recordWriteSession(adapter.id, st.sessionId, workCwd);
     if (!p.write && !p.sessionId && st.sessionId && adapter.resumeKeepsWrite) recordWriteSession(`${adapter.id}:read`, st.sessionId, p.cwd);
     job.sessionId = st.sessionId;
+    job.tokens = tokens(st.usage);
 
     const ids = `job_id: ${job.id}\n[session_id: ${st.sessionId ?? "unknown"}]`;
     // What the agent had written when the run stopped, and how to go on from there.
     const partial = answer && answer !== tail ? `\n\nPartial answer:\n${answer.slice(0, cfg.output_max_chars)}` : "";
     if (answer && (r.cancelled || r.timedOut || failed)) { job.footer = [changedText, ids].filter(Boolean).join("\n"); saveOutput(job.id, answer); }
     if (r.cancelled) throw new Error(`Cancelled.${changedText ? `\n${changedText}` : ""}${partial}\n\n---\n${ids}`);
-    if (r.timedOut) throw new Error(`${adapter.label} hit the time limit of ${Math.round(budget / 1000)} s` +
+    if (r.timedOut) throw Object.assign(new Error(`${adapter.label} hit the time limit of ${Math.round(budget / 1000)} s` +
       (waited > 1000 ? ` (after waiting ${Math.round(waited / 1000)} s for the folder)` : "") + `. Continue with the session_id below, or use background=true for more time.` +
-      `${changedText ? `\n${changedText}` : ""}${partial}\n\n---\n${ids}`);
+      `${changedText ? `\n${changedText}` : ""}${partial}\n\n---\n${ids}`), { timedOut: true });
     if (failed) {
       const head = r.code === 0 ? `${adapter.label}:` : `${adapter.label} failed (exit ${r.code}):`;
       const err = new Error(`${head} ${tail}${changedText ? `\n${changedText}` : ""}${partial}${answer ? `\n\n---\n${ids}` : ""}`);
@@ -505,7 +510,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       full = `${formatExpect(checks, { by: checkedBy, tries })}\n\n${full}`;
       log("info", { event: "expect", agent: adapter.id, model: job.model, job: job.id, ...job.expect }, cfg.log_level);
     }
-    const footer = [changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
+    const footer = [job.chosen, changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
     job.footer = footer;
     saveOutput(job.id, full); // before the review: a cancelled or slow review never loses the answer
     if (checks && job.cancelRequested) throw new Error(`Cancelled during the check. The work itself is done:\n\n${answer}\n\n---\n${footer}`);
@@ -573,7 +578,7 @@ export function otherAgent(avoid, wanted, fallback = true) {
 }
 
 // expect: a second agent reads the work, this code reads its verdicts.
-async function checkResult(p, job, { answer, diff, ch, cwd, leftMs }) {
+export async function checkResult(p, job, { answer, diff, ch, cwd, leftMs }) {
   const checker = otherAgent(p.adapter.id, p.reviewBy, false);
   const none = (why) => ({ by: checker?.label || "nobody", checks: p.expect.map((criterion) => ({ criterion, verdict: "NOT CHECKED", why })) });
   if (!checker) return none(p.reviewBy ? `requested checker ${p.reviewBy} is unavailable` : "no agent to check it");

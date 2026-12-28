@@ -7,6 +7,7 @@ import { panel, swarm } from "./group.mjs";
 import { team } from "./team.mjs";
 import { fillRecipe } from "./recipes.mjs";
 import { saveRequest } from "./events.mjs";
+import { choose } from "./pick.mjs";
 
 // Agents that are installed and turned on, for the callers that are not a master CLI.
 export const installedAgents = () => AGENT_LIST.filter((a) => effective(a.id).values.enabled && agentBin(a));
@@ -45,6 +46,15 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
     const g = (isSwarm ? swarm : panel)(adapters, { ...a, background: bg }, { onProgress: bg ? undefined : onProgress });
     if (a.preview) return { text: g };
     return keep(g, bg, isSwarm ? "swarm" : "ask_all", "", isSwarm ? ` (${a.tasks.length} tasks)` : "");
+  }
+  if (tool === "ask_auto") {
+    // The others, best first, take over on a quota error.
+    const { order, why } = choose(live, a);
+    const { kind, ...rest } = a;
+    const args = { fallback: order.slice(1).map((x) => x.id), ...rest };
+    if (a.preview) return { text: `${why}\n\n${previewText([{ label: order[0].label, adapter: order[0], args }])}` };
+    const p = Object.assign(prepare(order[0], args), { chosen: why });
+    return keep(start(p, { onProgress: p.background ? undefined : onProgress }), p.background, order[0].label, "", `. ${why}`);
   }
   const adapter = byName(adapters, tool);
   if (!adapter) throw new UserError(`unknown tool ${tool}`);
