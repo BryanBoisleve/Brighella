@@ -24,7 +24,7 @@ const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex")
 const installFile = () => join(configDir(), "install.json");
 const agyMcpFile = () => join(homedir(), ".gemini", "config", "mcp_config.json");
 const agySettings = () => join(homedir(), ".gemini", "antigravity-cli", "settings.json");
-const codexHooks = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "hooks.json");
+export const codexHooks = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "hooks.json");
 const agyHooks = () => join(homedir(), ".gemini", "config", "hooks.json");
 const AGY_HOOK = "brighella-lock";
 const isOurHook = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.includes("brighella") && x.command.endsWith(" hook"));
@@ -213,7 +213,7 @@ export async function setup(opts = {}) {
     else {
       const l = launch("codex");
       say(`- Codex: MCP server "${SERVER}" exposing ${tools.join(", ")} in ${codexToml()} (tool_timeout_sec=${maxS + 60}, tools pre-approved)`);
-      say(`- Codex: lock hook on apply_patch in ${codexHooks()}: ${wantHook ? "on (run /hooks once in Codex to trust it)" : "off"}`);
+      say(`- Codex: lock hook on apply_patch in ${codexHooks()}: ${wantHook ? "on (Codex ignores it until you trust it, see the last steps)" : "off"}`);
       if (!dry) {
         backup(codexToml());
         const before = existsSync(codexToml()) ? readFileSync(codexToml(), "utf8") : "";
@@ -279,7 +279,14 @@ export async function setup(opts = {}) {
   if (!dry) {
     mkdirSync(configDir(), { recursive: true });
     writeFileSync(installFile(), JSON.stringify({ ...record, hook: wantHook, version: VERSION }, null, 2) + "\n");
-    say("Done. Restart the CLIs you use (Claude Code, Codex, Antigravity), then run `brighella doctor`.");
+    const open = MASTERS.filter((m) => bins[m]).map((m) => NAMES[m]).join(", ");
+    const steps = [`Quit and reopen every ${open} window: one that was open before setup keeps the old version.`];
+    if (wantHook && sides.includes("codex") && codexBin && toolsFor("codex").length)
+      steps.push('In the reopened Codex, type /hooks, open PreToolUse and trust "Brighella folder lock". If it shows 0 installed, that Codex was not restarted.');
+    steps.push(`Check: ${[nodeBin(), join(runDir, "bin", "brighella.mjs"), "doctor"].map(shellQuote).join(" ")}`);
+    say("\nInstalled. What is left for you to do:");
+    steps.forEach((t, i) => say(`  ${i + 1}. ${t}`));
+    say("(If an AI agent ran this, it must pass these steps on to the user: it cannot do 1 and 2 itself.)\n");
     say("Install another CLI later? Restart the others and they offer it. Run setup again only to make the new CLI a master too.");
   }
 }

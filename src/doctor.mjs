@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { effective, SCHEMA } from "./config.mjs";
-import { which, spawnSyncBin } from "./proc.mjs";
+import { spawnSyncBin, resolveLaunch } from "./proc.mjs";
 import { activeLocks } from "./lock.mjs";
 import { PKG_DIR, VERSION, configFile, stateDir } from "./paths.mjs";
 import { BY_ID, AGENT_LIST, MASTERS } from "./agents/index.mjs";
@@ -12,7 +12,7 @@ import { LABELS } from "./config.mjs";
 import { worktreesDir } from "./worktree.mjs";
 import { readdirSync } from "node:fs";
 const { codex, claude, gemini, mistral } = BY_ID;
-import { SERVER, findBin } from "./setup.mjs";
+import { SERVER, findBin, codexHooks } from "./setup.mjs";
 
 // Versions checked live. Mistral (Vibe) is tested against a fake CLI only so far.
 export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6", mistral: null };
@@ -37,8 +37,53 @@ function selfTest(expose) {
   });
 }
 
+// Codex runs a hook only once the user trusted it, and asks again when its command changes.
+// Codex itself is asked (app-server, hooks/list): "trusted", "untrusted", "modified"...,
+// "missing" when it does not list our hook, null when it gives no answer (older Codex).
+export function codexHookTrust(bin, timeoutMs = 15_000) {
+  return new Promise((resolve) => {
+    const l = resolveLaunch(bin, ["app-server"]);
+    const p = spawn(l.cmd, l.args, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, shell: l.shell });
+    let buf = "", over = false;
+    const end = (v) => {
+      if (over) return;
+      over = true;
+      clearTimeout(t);
+      try { p.stdin.end(); } catch { /* gone */ }
+      p.kill();
+      resolve(v);
+    };
+    const t = setTimeout(() => end(null), timeoutMs);
+    const send = (m) => p.stdin.write(JSON.stringify(m) + "\n");
+    p.on("error", () => end(null));
+    p.on("close", () => end(null));
+    p.stdin.on("error", () => end(null));
+    p.stdout.on("data", (d) => {
+      buf += d;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        let m;
+        try { m = JSON.parse(line); } catch { continue; }
+        if (m.id === 1) {
+          if (m.error) return end(null);
+          send({ method: "initialized" });
+          send({ id: 2, method: "hooks/list", params: { cwds: [homedir()] } });
+        }
+        if (m.id === 2) {
+          if (!Array.isArray(m.result?.data)) return end(null);
+          const ours = m.result.data.flatMap((x) => x.hooks || []).find((h) => /brighella/.test(h.command || "") && / hook$/.test(h.command));
+          return end(!ours ? "missing" : ours.enabled === false ? "disabled" : ours.trustStatus || null);
+        }
+      }
+    });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "brighella-doctor", version: VERSION }, capabilities: { experimentalApi: true } } });
+  });
+}
+
 export async function doctor() {
   let bad = 0;
+  const todo = [];
   const ok = (s) => console.log(`ok    ${s}`);
   const warn = (s) => console.log(`warn  ${s}`);
   const fail = (s) => { bad++; console.log(`FAIL  ${s}`); };
@@ -71,7 +116,7 @@ export async function doctor() {
     const en = effective("mistral").values.enabled;
     const env = existsSync(join(process.env.VIBE_HOME_USER || join(homedir(), ".vibe"), ".env")) && /MISTRAL_API_KEY/.test(readFileSync(join(process.env.VIBE_HOME_USER || join(homedir(), ".vibe"), ".env"), "utf8"));
     const key = !!process.env.MISTRAL_API_KEY || env;
-    (key ? ok : warn)(`Mistral: ${key ? "API key found" : "no MISTRAL_API_KEY in the environment or ~/.vibe/.env (headless runs need it; create one in Le Chat, Code > Extensions > Vibe CLI)"}`);
+    (key ? ok : warn)(`Mistral: ${key ? "API key found" : "no MISTRAL_API_KEY in the environment or ~/.vibe/.env. Fine if you saved a key with `vibe --setup` (system keychain, not checked here); otherwise create one in Le Chat, Code > Extensions > Vibe CLI"}`);
     (en ? warn : ok)(`Mistral: ${en ? "turned on. Its CLI has no OS sandbox (limits enforced by Vibe, network open): avoid private code you would not send to Mistral" : "turned off (\`brighella config set mistral.enabled true\` to offer ask_mistral)"}`);
   }
   const geminiBin = findBin(gemini, g);
@@ -105,6 +150,18 @@ export async function doctor() {
   const hasCodex = existsSync(toml) && readFileSync(toml, "utf8").includes(`[mcp_servers.${SERVER}]`);
   (hasCodex ? ok : warn)(`Codex: MCP server "${SERVER}" ${hasCodex ? "registered" : "not registered (run `brighella setup`)"} in ${toml}`);
 
+  let hookFile = "";
+  try { hookFile = readFileSync(codexHooks(), "utf8"); } catch { /* hook off */ }
+  if (codexBinA && /brighella/.test(hookFile)) {
+    const trust = await codexHookTrust(codexBinA);
+    if (trust === "trusted") ok("Codex: lock hook installed and trusted");
+    else if (trust === null) warn("Codex: lock hook installed, but Codex did not say whether it is trusted (check with /hooks in Codex)");
+    else {
+      warn(`Codex: lock hook ${trust === "missing" ? "not seen by Codex" : `installed but not active (${trust})`}`);
+      todo.push('Reopen Codex, type /hooks, open PreToolUse and trust "Brighella folder lock". Until then Codex ignores the folder lock.');
+    }
+  }
+
   for (const expose of ["ask_codex", "ask_claude", "ask_gemini", "ask_mistral"]) {
     const tools = await selfTest(expose);
     const good = tools && ["ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"].every((t) => tools.includes(t));
@@ -134,6 +191,7 @@ export async function doctor() {
   const locks = activeLocks();
   console.log(`\nLocks: ${locks.length ? "" : "none"}`);
   for (const l of locks) console.log(`  ${l.agent || "?"} writing in ${l.cwd} for ${Math.round((Date.now() - l.ts) / 1000)} s (pid ${l.pid}, job ${l.job})`);
-  console.log(bad ? `\n${bad} problem(s) found.` : "\nAll good.");
+  if (todo.length) console.log(`\nLeft for you to do:\n${todo.map((t) => `  - ${t}`).join("\n")}`);
+  console.log(bad ? `\n${bad} problem(s) found.` : todo.length ? "\nNo problem found, but see what is left to do above." : "\nAll good.");
   return bad ? 1 : 0;
 }

@@ -13,6 +13,20 @@ if (args[0] === "exec" && args.includes("--help")) {
   process.exit(0);
 }
 if (args[0] === "mcp") process.exit(args[1] === "get" || (args[1] === "list" && process.env.FAKE_NO_PROFILES) ? 1 : 0);
+if (args[0] === "app-server" && process.env.FAKE_HOOK_TRUST) {
+  // hooks/list as Codex 0.180 answers it. FAKE_HOOK_TRUST: a trustStatus, or "missing".
+  const { createInterface } = await import("node:readline");
+  for await (const line of createInterface({ input: process.stdin })) {
+    const m = JSON.parse(line);
+    if (m.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
+    if (m.id === 2) {
+      const trustStatus = process.env.FAKE_HOOK_TRUST;
+      const hooks = trustStatus === "missing" ? [] : [{ eventName: "preToolUse", command: "node /x/brighella/bin/brighella.mjs hook", enabled: true, trustStatus }];
+      console.log(JSON.stringify({ id: 2, result: { data: [{ cwd: m.params.cwds[0], hooks }] } }));
+    }
+  }
+  process.exit(0);
+}
 if (args[0] !== "exec") process.exit(0);
 const out = args[args.indexOf("-o") + 1];
 const resumed = args[1] === "resume" ? args[2] : null;
