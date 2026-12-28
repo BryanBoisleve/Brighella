@@ -11,14 +11,17 @@ import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which, spawnSyncBin } from "./proc.mjs";
 import { COMMANDS, commandsDir, writeCommands, removeCommands } from "./commands.mjs";
+import { REVIEW_TIMEOUT_S } from "./autoreview.mjs";
 import { AGENT_LIST as ALL, BY_ID, MASTERS } from "./agents/index.mjs";
 
 // Masters first (the order setup reports them in), then called-only agents.
 const AGENT_LIST = [BY_ID.claude, BY_ID.codex, BY_ID.gemini, ...ALL.filter((a) => !MASTERS.includes(a.id))];
 const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)", grok: "Grok (Grok Build CLI)", copilot: "GitHub Copilot (Copilot CLI)" };
-const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs"];
+const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "run_recipe", "review_job", "list_jobs"];
 
 export const SERVER = "brighella";
+const REVIEW_CMD = "review-hook";
+const isReviewHook = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.includes("brighella") && x.command.endsWith(` ${REVIEW_CMD}`));
 const HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
 const claudeSettings = () => join(homedir(), ".claude", "settings.json");
 const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
@@ -65,6 +68,7 @@ function nodeBin() {
 const shellQuote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s
   : process.platform === "win32" ? `"${s.replace(/"/g, '\\"')}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 export const hookCommand = () => { const l = launch("x"); return [l.command, ...l.args.slice(0, -3), "hook"].map(shellQuote).join(" "); };
+const reviewCommand = () => hookCommand().replace(/hook$/, REVIEW_CMD);
 
 function backup(file) {
   const b = `${file}.bak-brighella`;
@@ -198,6 +202,8 @@ export async function setup(opts = {}) {
       say(`- Claude Code: lock hook on ${HOOK_MATCHER}: ${wantHook ? "on" : "off"}${opts.hook === undefined ? " (use --hook / --no-hook)" : ""}`);
       const wantCommands = opts.commands ?? record.claude?.commands ?? true;
       say(`- Claude Code: commands ${wantCommands ? `${Object.keys(COMMANDS).map((c) => `/brighella:${c}`).join(", ")} in ${commandsDir()}` : "off"} (--commands / --no-commands)`);
+      const wantReview = opts.autoReview ?? record.claude?.autoReview ?? false;
+      say(`- Claude Code: automatic review by another agent after each turn that changes code: ${wantReview ? "on (uses that agent's quota)" : "off"} (--auto-review / --no-auto-review)`);
       if (!dry) {
         backup(claudeSettings());
         run(claudeBin, ["mcp", "remove", "-s", "user", SERVER]);
@@ -218,9 +224,19 @@ export async function setup(opts = {}) {
             if (rec.preCreated === undefined) rec.preCreated = !s.hooks.PreToolUse;
             s.hooks.PreToolUse ||= [];
             s.hooks.PreToolUse.push({ matcher: HOOK_MATCHER, hooks: [{ type: "command", command: hookCommand() }] });
-          } else cleanupHooks(s, rec);
+          }
+          if (s.hooks?.Stop) s.hooks.Stop = s.hooks.Stop.filter((h) => !isReviewHook(h));
+          if (wantReview) {
+            if (rec.hooksCreated === undefined) rec.hooksCreated = !s.hooks;
+            s.hooks ||= {};
+            if (rec.stopCreated === undefined) rec.stopCreated = !s.hooks.Stop;
+            s.hooks.Stop ||= [];
+            s.hooks.Stop.push({ hooks: [{ type: "command", command: reviewCommand(), timeout: REVIEW_TIMEOUT_S, statusMessage: "Brighella: review by another agent" }] });
+          }
+          cleanupHooks(s, rec);
           return true;
         });
+        rec.autoReview = wantReview;
         rec.hook = wantHook;
         rec.commands = wantCommands;
         if (wantCommands) { const kept = writeCommands(); if (kept.length) say(`! Not replaced, these files are yours: ${kept.map((k) => `${k}.md`).join(", ")}`); } else removeCommands();
@@ -337,6 +353,7 @@ export async function setup(opts = {}) {
 
 function cleanupHooks(s, rec) {
   if (s.hooks?.PreToolUse && !s.hooks.PreToolUse.length && rec.preCreated) delete s.hooks.PreToolUse;
+  if (s.hooks?.Stop && !s.hooks.Stop.length && rec.stopCreated) delete s.hooks.Stop;
   if (s.hooks && !Object.keys(s.hooks).length && rec.hooksCreated) delete s.hooks;
 }
 
@@ -356,6 +373,7 @@ export function uninstall(opts = {}) {
           if (rec.envCreated && !Object.keys(s.env).length) delete s.env;
         }
         if (s.hooks?.PreToolUse) s.hooks.PreToolUse = s.hooks.PreToolUse.filter((h) => !(h.hooks || []).some((x) => String(x.command).includes("brighella") && String(x.command).endsWith(" hook")));
+        if (s.hooks?.Stop) s.hooks.Stop = s.hooks.Stop.filter((h) => !isReviewHook(h));
         cleanupHooks(s, rec);
         return true;
       });

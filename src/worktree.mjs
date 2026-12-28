@@ -118,10 +118,18 @@ export function collect(iso, { message } = {}) {
     writeFileSync(out.patchFile, out.patch);
   }
   if (iso.keep && out.patch) {
-    git(iso.wt, ["commit", "-q", "--no-verify", "-m", message || `brighella ${iso.job}`], GIT_IDENTITY);
+    // Nothing new since the last commit when a second try changed nothing.
+    const staged = git(iso.wt, ["diff", "--cached", "--name-only", "HEAD"]);
+    if (staged) git(iso.wt, ["commit", "-q", "--no-verify", "-m", message || `brighella ${iso.job}`], GIT_IDENTITY);
     out.commit = git(iso.wt, ["rev-parse", "HEAD"]);
   }
   return out;
+}
+
+// The change so far, without committing it.
+export function diffOf(iso) {
+  git(iso.wt, ["add", "-A"]);
+  return git(iso.wt, ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
 }
 
 function refuseEscapingBranch(iso) {

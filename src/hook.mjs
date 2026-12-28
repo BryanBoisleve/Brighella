@@ -9,7 +9,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, basename, isAbsolute, resolve } from "node:path";
 import { activeLocks, inside } from "./lock.mjs";
 
-function readStdin() {
+export function readStdin() {
   return new Promise((res) => {
     let s = "";
     process.stdin.on("data", (d) => { s += d; });

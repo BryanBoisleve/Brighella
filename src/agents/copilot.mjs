@@ -68,6 +68,8 @@ export default {
     model: { type: "string" },
   },
 
+  images: "option",
+
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
     const r = spawnSyncBin(bin, ["--help"], { encoding: "utf8", timeout: 30_000 });
@@ -96,6 +98,7 @@ export default {
     if (caps.noSync) args.push("--sync-session=off");
     if (caps.stream) args.push("--stream", "off");
     if (o.model) args.push("--model", o.model);
+    for (const f of o.images || []) args.push("--attachment", f);
     if (caps.effort && o.effort && o.effort !== "medium") args.push("--reasoning-effort", o.effort);
     if (caps.sessionId) args.push(`--session-id=${o.sessionId || (o.newSessionId = randomUUID())}`);
     return args;

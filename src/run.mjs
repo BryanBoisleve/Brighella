@@ -4,11 +4,17 @@ import { roleText, listRoles } from "./roles.mjs";
 import { mkdtempSync, rmSync, existsSync, statSync, realpathSync, mkdirSync, writeFileSync, readFileSync,
   readdirSync, appendFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, isAbsolute, sep, resolve } from "node:path";
+import { join, isAbsolute, sep, resolve, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { effective, EFFORTS, AGENTS } from "./config.mjs";
 import { configFile } from "./paths.mjs";
 import { jobsDir, callsFile, callsDir } from "./paths.mjs";
+import { UserError } from "./errors.mjs";
+import { parseExpect, checkPrompt, readVerdicts, retryPrompt, formatExpect } from "./expect.mjs";
+import { checkImages, placeImages, imageNote } from "./images.mjs";
+import { recordEvent, forgetEvents, saveRequest } from "./events.mjs";
+import { finished } from "./notify.mjs";
+import { resetDelayMs } from "./quota.mjs";
 import { acquireWriteLock, recordWriteSession, writeSessionDir, pidAlive, inside } from "./lock.mjs";
 import { snapshot, changes, formatChanges, diffText, undoOf, git } from "./checkpoint.mjs";
 import { isolate, collect, discard, formatIsolated } from "./worktree.mjs";
@@ -16,7 +22,7 @@ import { runProcess, which, depth } from "./proc.mjs";
 import { BY_ID } from "./agents/index.mjs";
 import { log } from "./log.mjs";
 
-export class UserError extends Error {}
+export { UserError };
 
 // The agent's binary, or null when it is not installed (an explicit path must exist).
 export function agentBin(adapter, cfg = effective(adapter.id).values) {
@@ -34,11 +40,11 @@ export const cancelFileOf = (id) => join(jobsDir(), `${id}.cancel`);
 export function saveMeta(job) {
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel } = job;
+    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied } = job;
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, model, effort, level, askedModel, pid: process.pid, footer: job.footer }));
+      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, pid: process.pid, footer: job.footer }));
     renameSync(t, f);
   } catch { /* best effort */ }
 }
@@ -108,6 +114,12 @@ function deniedFolder(cwd, denyPaths) {
     if (c === abs || c.startsWith(abs.endsWith(sep) ? abs : abs + sep)) return raw;
   }
   return null;
+}
+
+// "**/.env", "*.pem": denied by name, wherever they are.
+function deniedName(file, denyPaths) {
+  return (denyPaths || []).filter((p) => !p.startsWith("~/") && !isAbsolute(p)).find((p) =>
+    new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(basename(file))) || null;
 }
 
 // Prompts are passed as one command-line argument. Linux takes 128 KB per argument, Windows about
@@ -180,7 +192,13 @@ export function prepare(adapter, a) {
   if (!Number.isFinite(requested) || requested <= 0) throw new UserError("timeout_s must be a positive number");
   const timeoutMs = Math.min(requested, cap) * 1000;
 
-  const reviewBy = write ? (a.review_by ?? cfg.review_by) : null;
+  const expect = parseExpect(a.expect);
+  const maxTries = a.max_tries ?? cfg.max_tries;
+  if (!Number.isInteger(maxTries) || maxTries < 1 || maxTries > cfg.max_tries) throw new UserError(`max_tries must be a whole number from 1 to ${cfg.max_tries} (your max_tries setting)`);
+  const images = checkImages(a.images, { adapter, cwd, denied: (f) => deniedFolder(f, cfg.deny_paths) || deniedName(f, cfg.deny_paths), strictRead: cfg.strict_read });
+  const waitOnQuota = !!a.wait_on_quota;
+  if (waitOnQuota && !background) throw new UserError("wait_on_quota=true needs background=true: the quota may take hours to come back");
+  const reviewBy = write || expect ? (a.review_by ?? cfg.review_by) || null : null;
   if (reviewBy && !AGENTS.includes(reviewBy)) throw new UserError(`review_by must be one of ${AGENTS.join(", ")}`);
   const fallback = (a.fallback ?? cfg.fallback);
   if (!Array.isArray(fallback) || !fallback.every((x) => AGENTS.includes(x))) throw new UserError(`fallback must be a list of agents among ${AGENTS.join(", ")}`);
@@ -194,13 +212,16 @@ export function prepare(adapter, a) {
     if (!brief) { const r = listRoles(); throw new UserError(`Unknown role "${a.role}". Roles: ${[...new Set([...r.own, ...r.builtIn])].join(", ")}. Add your own as a text file in ${r.dir}, for example ${join(r.dir, "my-role.md")}.`); }
     prompt = `${brief}\n\nThe task:\n${a.prompt}`;
   }
+  const short = a.short ?? cfg.short_answers;
+  if (short) prompt += SHORT;
   const max = promptLimit();
   if (Buffer.byteLength(prompt) > max)
     throw new UserError(`The prompt is too long for a command line on this system (${Buffer.byteLength(prompt)} bytes, at most ${max}). Put the long part in a file inside cwd and ask ${adapter.label} to read it.`);
 
-  checkRate(adapter.id, cfg.max_calls_per_hour, cfg.max_calls_per_day);
+  if (!a.preview) checkRate(adapter.id, cfg.max_calls_per_hour, cfg.max_calls_per_day);
 
   return {
+    expect, maxTries, images, waitOnQuota, short,
     adapter, cfg, cwd, write, webSearch, background, effort, timeoutMs, bin, depth: d, patch, worktree,
     reviewBy, fallback: fallback.filter((x) => x !== adapter.id),
     sessionId: a.session_id || null,
@@ -245,6 +266,7 @@ export function start(p, { onProgress, group } = {}) {
   let lastSave = 0;
   const progress = (m) => {
     job.progress = String(m).slice(0, 200);
+    recordEvent(id, m);
     if (Date.now() - lastSave > 1000) { lastSave = Date.now(); saveMeta(job); }
     onProgress?.(m);
   };
@@ -252,7 +274,8 @@ export function start(p, { onProgress, group } = {}) {
   job.done = withFallback(p, job, progress, (pr) => { proc = pr; if (job.cancelRequested) pr.cancel(); })
     .then((text) => { job.status = "done"; return text; },
       (e) => { job.status = job.cancelRequested ? "cancelled" : "failed"; job.error = e.message; throw e; })
-    .finally(() => { job.ended = Date.now(); saveMeta(job); });
+    .finally(() => { job.ended = Date.now(); saveMeta(job); recordEvent(id, job.status); forgetEvents(id); finished(job); });
+  if (group && p.cfg.keep_prompts) saveRequest(id, p.adapter.tool, p.args);
   job.done.catch(() => {}); // background jobs may never be awaited
   return job;
 }
@@ -261,15 +284,42 @@ export function start(p, { onProgress, group } = {}) {
 const QUOTA_RE = /quota|rate[ _-]?limit|usage limit|too many requests|\b429\b|resource[ _-]?exhausted|credit balance|insufficient[ _-]?(credits|balance)|hit your (usage )?limit|limit reached|out of credits/i;
 export const quotaLike = (text) => QUOTA_RE.test(String(text || ""));
 
+// wait_on_quota: sleeps until the quota is back, as the CLI says, or 15 minutes, then longer.
+async function waitForQuota(p, job, e, onProgress, since, n) {
+  const end = since + p.cfg.quota_wait_max_h * 3_600_000;
+  const told = resetDelayMs(e.message);
+  const ms = process.env.BRIGHELLA_QUOTA_WAIT_MS ? Number(process.env.BRIGHELLA_QUOTA_WAIT_MS) : told !== null ? told + 60_000 : Math.min(15 * 2 ** (n - 1), 60) * 60_000;
+  if (Date.now() + ms > end) {
+    e.message = `${e.message}\n[brighella] Not waiting: the quota would come back after quota_wait_max_h (${p.cfg.quota_wait_max_h} h).`;
+    return null;
+  }
+  const until = Date.now() + ms;
+  onProgress(`waiting for the ${p.adapter.label} quota, next try at ${new Date(until).toLocaleString()}`);
+  saveMeta(job);
+  while (Date.now() < until) {
+    if (job.cancelRequested) throw new Error("Cancelled while waiting for the quota.");
+    await new Promise((r) => setTimeout(r, Math.min(1000, until - Date.now())));
+  }
+  checkRate(p.adapter.id, p.cfg.max_calls_per_hour, p.cfg.max_calls_per_day);
+  return `[brighella] Waited ${Math.max(1, Math.round(ms / 60_000))} min for the ${p.adapter.label} quota.`;
+}
+
 async function withFallback(p, job, onProgress, setProc) {
   let cur = p;
   const deadline = Date.now() + p.timeoutMs;
   const notes = [];
+  let waitSince = 0, waits = 0;
   for (;;) {
     try {
       const text = await execute(cur, job, onProgress, setProc);
-      return notes.length ? `${notes.join("\n")}\n\n${text}` : text;
+      if (!notes.length) return text;
+      job.footer = `${notes.join("\n")}\n${job.footer}`; // read later with get_job, it must say so too
+      return `${notes.join("\n")}\n\n${text}`;
     } catch (e) {
+      if (e.quota && !e.changed && !cur.fallback.length && cur.waitOnQuota && !job.cancelRequested) {
+        const again = await waitForQuota(cur, job, e, onProgress, (waitSince ||= Date.now()), ++waits);
+        if (again) { notes.push(again); continue; }
+      }
       if (!(e.quota && !e.changed && cur.fallback.length && !job.cancelRequested)) {
         if (notes.length) e.message = `${notes.join("\n")}\n${e.message}`;
         throw e;
@@ -306,18 +356,29 @@ function autoReviewPrompt(label, task, diff, files) {
   ].join("\n");
 }
 
+// KEEP, FIX or DISCARD, from the first line of a review. null when it gives none.
+export function verdictOf(text) {
+  return String(text || "").trim().split("\n", 1)[0].match(/\b(KEEP|FIX|DISCARD)\b/)?.[1] || null;
+}
+// For the ranking in `usage` and in the watch page.
+export function noteVerdict(author, model, text) {
+  const verdict = verdictOf(text);
+  if (verdict) log("info", { event: "verdict", agent: author, model, verdict });
+}
+
 async function runReview(p, job, { diff, files, cwd, leftMs }) {
   const reviewer = BY_ID[p.reviewBy];
   if (leftMs < 30_000) return `## Review by ${reviewer.label}\n(not run: no time left in this call. Ask for it with review_job job_id="${job.id}")`;
   let rp;
   try {
-    rp = prepare(reviewer, { prompt: autoReviewPrompt(p.adapter.label, p.task, diff, files), cwd, write: false, level: p.level, timeout_s: leftMs / 1000 });
+    rp = prepare(reviewer, { prompt: autoReviewPrompt(p.adapter.label, p.task, diff, files), ...PLAIN, cwd, write: false, level: p.level, timeout_s: leftMs / 1000 });
   } catch (e) { return `## Review by ${reviewer.label}\n(not run: ${e.message})`; }
   const child = start(rp, { group: job.id });
   job.reviewer = child; // not job.review, which holds what review_job needs
   try {
     const text = await child.done;
-    const body = text.split("\n\n---\n")[0].trim();
+    const body = bareAnswer(text);
+    noteVerdict(p.adapter.id, job.model, body);
     return `## Review by ${reviewer.label} (job ${child.id})\n${body}`;
   } catch (e) {
     return `## Review by ${reviewer.label} (job ${child.id})\n(failed: ${String(e.message).slice(0, 500)})`;
@@ -363,69 +424,66 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       effort: p.effort, subagents: p.subagents, model: p.model, outFile, outDir: join(tmp, "out"),
       denyPaths: cfg.deny_paths, strictRead: cfg.strict_read, maxBudgetUsd: cfg.max_budget_usd,
       maxTurns: cfg.max_turns, timeLimitS: budget / 1000 - 5,
+      images: placeImages(p.images, { adapter, cwd: p.cwd, workCwd }),
     };
+    if (adapter.images !== "option") o.prompt += imageNote(o.images);
     const caps = adapter.capabilities(p.bin);
-    const args = adapter.build(o, caps);
-    // Shown while it runs as it was asked, then as the CLI reports it. null: the CLI's own default.
-    job.level = p.level;
-    job.askedModel = p.model;
-    job.model = p.model || adapter.defaultModel?.() || null;
-    job.effort = adapter.effortUsed ? adapter.effortUsed(o, caps) : caps.effort === false ? null : p.effort;
-    saveMeta(job);
-    const toArchive = p.sessionId ? !!adapter.beforeResume?.(p.bin, p.sessionId, caps) : cfg.archive_sessions;
-    const env = { ...process.env, ...(adapter.env?.(o) || {}), BRIGHELLA_DEPTH: String(p.depth + 1), BRIGHELLA_JOB: job.id };
-    delete env.CLAUDECODE; // a nested `claude -p` refuses to start otherwise
+    const left = () => p.timeoutMs - (Date.now() - t0);
+    let st, r, answer, ch = null, changedText = "", tries = 0, checks = null, checkedBy = null;
+    let failed, tail, quota, nChanged = 0;
+    for (;;) {
+      tries++;
+      ({ st, r } = await callCli(p, o, caps, job, { budget: left(), onProgress, setProc, onPid: (pid) => release.setAgent?.(pid) }));
+      answer = adapter.finalText(st, outFile).trim();
 
-    const st = { sessionId: o.newSessionId || p.sessionId || null, final: "", usage: null, error: null, write: o.write, outDir: o.outDir };
-    const proc = runProcess(p.bin, args, {
-      cwd: workCwd, env, timeoutMs: budget,
-      onLine: (line) => { const m = adapter.parse(line, st); if (m) onProgress(m); },
-    });
-    setProc(proc);
-    release.setAgent?.(proc.pid);
-    const r = await proc.done;
-    adapter.afterRun?.(st, r);
-    if (st.model) job.model = st.model;
-    if (st.effort) job.effort = st.effort;
-    if (toArchive && st.sessionId) adapter.archive?.(p.bin, st.sessionId, caps);
-    const answer = adapter.finalText(st, outFile).trim();
-
-    let ch = null, changedText = "";
-    if (iso) {
-      try { ch = collect(iso, { message: `brighella ${job.id}: ${p.task.replace(/\s+/g, " ").slice(0, 72)}` }); }
-      catch (e) {
-        iso.keep = true; // never delete edits we could not read
-        throw new Error(`${adapter.label} ran, but its changes could not be read (${e.message}). They are kept in ${iso.wt}.`);
+      if (iso) {
+        try { ch = collect(iso, { message: `brighella ${job.id}: ${p.task.replace(/\s+/g, " ").slice(0, 72)}` }); }
+        catch (e) {
+          iso.keep = true; // never delete edits we could not read
+          throw new Error(`${adapter.label} ran, but its changes could not be read (${e.message}). They are kept in ${iso.wt}.`);
+        }
+      } else if (snap) {
+        try { ch = changes(snap); changedText = unsaved || formatChanges(ch); }
+        catch (e) {
+          const undo = undoOf(snap);
+          ch = null;
+          changedText = `The list of changed files could not be read (${e.message}).${undo ? `\nUndo: ${undo}` : ""}`;
+        }
       }
-      if (ch && iso.keep && !ch.patch) {
+      nChanged = ch ? ch.added.length + ch.modified.length + ch.deleted.length : 0;
+      // An error counts even when the agent had started to answer: a quota message or half an
+      // answer must not pass for the result.
+      failed = !!st.error || r.code !== 0;
+      tail = failed ? (st.error || r.stderr.trim().split("\n").slice(-15).join("\n")).slice(-4000) : "";
+      quota = failed && (adapter.isQuotaError ? adapter.isQuotaError(tail, st) : quotaLike(tail));
+      const status = r.cancelled ? "cancelled" : r.timedOut ? "timeout" : failed ? "failed" : "ok";
+      log("info", { event: "call", agent: adapter.id, job: job.id, status, quota, ms: r.ms, waitedMs: waited, code: r.code,
+        timedOut: r.timedOut, cancelled: r.cancelled, write: p.write, mode: job.mode, webSearch: p.webSearch, model: job.model, effort: job.effort, level: p.level,
+        resumed: !!o.sessionId, background: p.background, changed: nChanged, usage: st.usage }, cfg.log_level);
+
+      if (!p.expect || failed || r.cancelled || r.timedOut || job.cancelRequested) break;
+      saveOutput(job.id, answer); // a slow or cancelled check never loses the answer
+      onProgress("checking the expected result");
+      ({ checks, by: checkedBy } = await checkResult(p, job, { answer, diff: diffForPrompt(p, iso, ch, snap), ch, cwd: workCwd, leftMs: left() }));
+      const missing = checks.filter((c) => c.verdict !== "PASS");
+      if (!missing.length || missing.every((c) => c.verdict === "NOT CHECKED") || tries >= p.maxTries || !st.sessionId || left() < 60_000 || job.cancelRequested) break;
+      onProgress(`${missing.length} of ${checks.length} criteria not met, try ${tries + 1} of ${p.maxTries}`);
+      Object.assign(o, { sessionId: st.sessionId, newSessionId: undefined, prompt: retryPrompt(checks), images: [], timeLimitS: left() / 1000 - 5 });
+      rmSync(outFile, { force: true });
+    }
+    if (iso && ch) {
+      if (iso.keep && !ch.patch) {
         discard(iso);
         try { git(iso.root, ["branch", "-D", iso.branch]); } catch { /* best effort */ }
         changedText = "Files changed: none (worktree removed).";
-      } else if (ch) changedText = formatIsolated(iso, ch);
-    } else if (snap) {
-      try { ch = changes(snap); changedText = unsaved || formatChanges(ch); }
-      catch (e) {
-        const undo = undoOf(snap);
-        changedText = `The list of changed files could not be read (${e.message}).${undo ? `\nUndo: ${undo}` : ""}`;
-      }
+      } else changedText = formatIsolated(iso, ch);
     }
     // What a later review_job needs: where the snapshot or patch is and which files changed (no prompt text).
-    if (iso && ch?.patchFile) job.review = { cwd: iso.keep ? iso.agentCwd : p.cwd, snap: { kind: "patch", patchFile: ch.patchFile }, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } };
+    if (iso && ch?.patchFile) job.review = { cwd: iso.keep ? iso.agentCwd : p.cwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile }, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } };
     else if (snap && snap.kind !== "none" && ch) job.review = { cwd: lockTarget, snap: snap.kind === "git" ? { kind: "git", root: snap.root, sha: snap.sha, tree: snap.tree, prefix: snap.prefix, cwd: snap.cwd } : { kind: "fs" }, changes: ch };
-    const nChanged = ch ? ch.added.length + ch.modified.length + ch.deleted.length : 0;
     if (p.write && !isolated && st.sessionId && (!p.sessionId || !writeSessionDir(adapter.id, p.sessionId))) recordWriteSession(adapter.id, st.sessionId, p.cwd);
     if (!p.write && !p.sessionId && st.sessionId && adapter.resumeKeepsWrite) recordWriteSession(`${adapter.id}:read`, st.sessionId, p.cwd);
     job.sessionId = st.sessionId;
-
-    // An error counts even when the agent had started to answer: a quota message or half an
-    // answer must not pass for the result.
-    const failed = !!st.error || r.code !== 0;
-    const tail = failed ? (st.error || r.stderr.trim().split("\n").slice(-15).join("\n")).slice(-4000) : "";
-    const quota = failed && (adapter.isQuotaError ? adapter.isQuotaError(tail, st) : quotaLike(tail));
-    const status = r.cancelled ? "cancelled" : r.timedOut ? "timeout" : failed ? "failed" : "ok";
-    log("info", { event: "call", agent: adapter.id, job: job.id, status, quota, ms: Date.now() - t0, waitedMs: waited, code: r.code,
-      timedOut: r.timedOut, cancelled: r.cancelled, write: p.write, mode: job.mode, webSearch: p.webSearch, model: job.model, effort: job.effort, level: p.level,
-      resumed: !!p.sessionId, background: p.background, changed: nChanged, usage: st.usage }, cfg.log_level);
 
     const ids = `job_id: ${job.id}\n[session_id: ${st.sessionId ?? "unknown"}]`;
     // What the agent had written when the run stopped, and how to go on from there.
@@ -446,14 +504,17 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     }
 
     let full = answer || `(${adapter.label} returned no final message)`;
+    if (checks) {
+      job.expect = { met: checks.filter((c) => c.verdict === "PASS").length, total: checks.length, tries };
+      full = `${formatExpect(checks, { by: checkedBy, tries })}\n\n${full}`;
+      log("info", { event: "expect", agent: adapter.id, model: job.model, job: job.id, ...job.expect }, cfg.log_level);
+    }
     const footer = [changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
     job.footer = footer;
     saveOutput(job.id, full); // before the review: a cancelled or slow review never loses the answer
     if (p.reviewBy && nChanged > 0 && !job.cancelRequested) {
       onProgress(`review by ${BY_ID[p.reviewBy].label}`);
-      const cut = Math.min(200_000, Math.floor(promptLimit() / 2) - Math.min(p.prompt.length, 20_000));
-      const whole = iso ? ch.patch : diffText(snap, cut);
-      const diff = whole && whole.length > cut ? `${whole.slice(0, cut)}\n[diff truncated: read the files for the rest]` : whole;
+      const diff = diffForPrompt(p, iso, ch, snap);
       const files = [...ch.added, ...ch.modified, ...ch.deleted];
       const reviewCwd = iso ? (iso.keep ? iso.agentCwd : p.cwd) : p.cwd;
       full += `\n\n${await runReview(p, job, { diff, files, cwd: reviewCwd, leftMs: p.timeoutMs - (Date.now() - t0) })}`;
@@ -461,12 +522,88 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     }
     job.chars = full.length;
     saveOutput(job.id, full);
-    return page(full, 0, cfg.output_max_chars, job.id, footer);
+    return p.short ? shortPage(full, job.id, footer) : page(full, 0, cfg.output_max_chars, job.id, footer);
   } finally {
     release();
     if (iso && !iso.keep) discard(iso);
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+// One run of the CLI. o.sessionId continues a session.
+async function callCli(p, o, caps, job, { budget, onProgress, setProc, onPid }) {
+  const { adapter, cfg } = p;
+  const args = adapter.build(o, caps);
+  // Shown while it runs as it was asked, then as the CLI reports it. null: the CLI's own default.
+  job.level = p.level;
+  job.askedModel = p.model;
+  job.model = p.model || adapter.defaultModel?.() || null;
+  job.effort = adapter.effortUsed ? adapter.effortUsed(o, caps) : caps.effort === false ? null : p.effort;
+  saveMeta(job);
+  const toArchive = o.sessionId ? !!adapter.beforeResume?.(p.bin, o.sessionId, caps) : cfg.archive_sessions;
+  const env = { ...process.env, ...(adapter.env?.(o) || {}), BRIGHELLA_DEPTH: String(p.depth + 1), BRIGHELLA_JOB: job.id };
+  delete env.CLAUDECODE; // a nested `claude -p` refuses to start otherwise
+
+  const t0 = Date.now();
+  const st = { sessionId: o.newSessionId || o.sessionId || null, final: "", usage: null, error: null, write: o.write, outDir: o.outDir };
+  const proc = runProcess(p.bin, args, {
+    cwd: o.cwd, env, timeoutMs: budget,
+    onLine: (line) => { const m = adapter.parse(line, st); if (m) onProgress(m); },
+  });
+  setProc(proc);
+  onPid(proc.pid);
+  const r = await proc.done;
+  r.ms = Date.now() - t0;
+  adapter.afterRun?.(st, r);
+  if (st.model) job.model = st.model;
+  if (st.effort) job.effort = st.effort;
+  if (toArchive && st.sessionId) adapter.archive?.(p.bin, st.sessionId, caps);
+  return { st, r };
+}
+
+// The changes of a call as a diff that fits in the prompt of another agent.
+function diffForPrompt(p, iso, ch, snap) {
+  if (!ch) return null;
+  const cut = Math.min(200_000, Math.floor(promptLimit() / 2) - Math.min(p.prompt.length, 20_000));
+  const whole = iso ? ch.patch : diffText(snap, cut);
+  return whole && whole.length > cut ? `${whole.slice(0, cut)}\n[diff truncated: read the files for the rest]` : whole;
+}
+
+// The first other agent that is installed and turned on, or `avoid` itself when it is alone.
+export function otherAgent(avoid, wanted) {
+  const ok = (id) => BY_ID[id] && effective(id).values.enabled && agentBin(BY_ID[id]);
+  if (wanted) return BY_ID[wanted];
+  return BY_ID[[...AGENTS.filter((x) => x !== avoid), avoid].find(ok)] || null;
+}
+
+// expect: a second agent reads the work, this code reads its verdicts.
+async function checkResult(p, job, { answer, diff, ch, cwd, leftMs }) {
+  const checker = otherAgent(p.adapter.id, p.reviewBy);
+  const none = (why) => ({ by: checker?.label || "nobody", checks: p.expect.map((criterion) => ({ criterion, verdict: "NOT CHECKED", why })) });
+  if (!checker) return none("no agent to check it");
+  if (leftMs < 30_000) return none("no time left in this call");
+  let child;
+  try {
+    const files = ch ? [...ch.added, ...ch.modified, ...ch.deleted] : [];
+    const prompt = checkPrompt({ label: p.adapter.label, task: p.task, criteria: p.expect, answer, diff, files });
+    child = start(prepare(checker, { ...PLAIN, prompt, cwd, level: p.level, timeout_s: leftMs / 1000 }), { group: job.id });
+    job.reviewer = child;
+    return { by: checker.label, checks: readVerdicts(bareAnswer(await child.done), p.expect) };
+  } catch (e) { return none(`the check failed: ${String(e.message).split("\n")[0].slice(0, 200)}`); }
+  finally { job.reviewer = null; }
+}
+
+// Arguments of the calls Brighella makes itself: none of the user's defaults that would start others.
+export const PLAIN = { fallback: [], review_by: "", short: false };
+// An answer without the footer Brighella adds.
+export const bareAnswer = (text) => { const i = text.lastIndexOf("\n\n---\n"); return (i < 0 ? text : text.slice(0, i)).trim(); };
+
+const SHORT = "\n\nWrite your final answer in two parts. First a line with only SUMMARY, then what matters most in at most 8 lines. Then a line with only DETAILS, then everything else.";
+function shortPage(full, id, footer) {
+  const m = full.match(/^([\s\S]*?)^[#*\s]*SUMMARY[*:\s]*$([\s\S]*?)^[#*\s]*DETAILS[*:\s]*$/m);
+  const text = (m ? `${m[1].trim()}\n\n${m[2].trim()}` : full).trim();
+  const cut = text.length > 3000 ? `${text.slice(0, 3000)} [cut]` : text;
+  return `${cut}${cut.length < full.length ? `\n\n[Short version. Full answer, ${full.length} characters: get_job job_id="${id}"]` : ""}\n\n---\n${footer}`;
 }
 
 export const modelText = (j) => `model: ${j.model || "CLI default"}, effort: ${j.effort || "CLI default"}${j.level ? `, level: ${j.level}` : ""}`;
@@ -582,7 +719,7 @@ export function reviewPrompt(id, focus) {
   let diff = null;
   if (snap.kind === "git") diff = diffText(snap);
   else if (snap.kind === "patch") { try { diff = readFileSync(snap.patchFile, "utf8").slice(0, 200_000); } catch { /* pruned */ } }
-  const author = meta.agent;
+  const author = meta.author || meta.agent;
   const parts = [
     `You are reviewing changes that another AI agent (${author}) just made in ${cwd}. Do not edit anything.`,
     focus ? `Focus: ${focus}` : "",
@@ -591,5 +728,5 @@ export function reviewPrompt(id, focus) {
     "Look for bugs, security problems, broken behaviour and anything that does not belong. Read the files around the changes when you need context.",
     "Answer with: 1) a verdict on the first line: KEEP, FIX or DISCARD; 2) the problems found, each with file:line and a concrete fix; 3) nothing else.",
   ];
-  return { prompt: parts.filter(Boolean).join("\n\n"), cwd, author };
+  return { prompt: parts.filter(Boolean).join("\n\n"), cwd, author, model: meta.model };
 }

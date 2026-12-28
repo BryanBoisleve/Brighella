@@ -129,6 +129,8 @@ export default {
     model: { type: "string", description: "Vibe model alias." },
   },
 
+  images: "cwd",
+
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
     const r = spawnSyncBin(bin, ["--help"], { encoding: "utf8", timeout: 20_000 });

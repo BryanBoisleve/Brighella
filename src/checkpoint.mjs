@@ -159,6 +159,18 @@ export function formatChanges(c) {
     (c.undo ? `Undo: ${c.undo}` : "No git repo: no automatic undo.") + ig;
 }
 
+// The uncommitted changes of a repository (new files included) as { root, tree, text }, without the
+// files denied by name. null outside git or when nothing changed.
+export function workingDiff(cwd, denyPaths = [], maxChars = 200_000) {
+  let root;
+  try { root = git(cwd, ["rev-parse", "--show-toplevel"]); } catch { return null; }
+  const { tree, head } = gitTree(root);
+  const base = head || git(root, ["hash-object", "-t", "tree", devNull]);
+  const hide = denyPaths.filter((p) => !p.startsWith("~/") && !p.startsWith("/") && !/^[A-Za-z]:/.test(p)).map((p) => `:(top,exclude,glob)${p.startsWith("**/") ? p : `**/${p}`}`);
+  const d = git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, tree, "--", ":/", ...hide], {}, { raw: true });
+  return d ? { root, tree, text: d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d } : null;
+}
+
 // Unified diff between the snapshot and the folder now (new files included), for a review.
 // Raw output: trailing spaces on the last line matter.
 export function diffText(snap, maxChars = 200_000) {

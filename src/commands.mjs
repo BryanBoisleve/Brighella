@@ -20,6 +20,8 @@ export const COMMANDS = {
     `Have another agent do this task as a patch: call the Brighella tool ask_<agent> with patch=true. Use the agent I name first, or else the one you judge best. ${CWD} Read the diff, tell me what you think of it, and wait for my yes before applying it.`],
   split: ["Split a job between the agents", "<tasks>",
     `Split this work into independent tasks and call the Brighella tool ask_swarm, one agent per task, with worktree=true for those that edit files. ${CWD} Show me the split in one line per task first. When they finish, sum up each result and how to take the changes. The work:`],
+  recipe: ["Run a saved recipe", "[name] <what it is about>",
+    `Call the Brighella tool run_recipe with the recipe I name first and the rest as input. Without a name, pick the one that fits best among those the tool lists, and say which. ${CWD} Then sum up the result and check its main claims against the code. My request:`],
   jobs: ["What the agents are doing", "", "Call the Brighella tool list_jobs, and tell me briefly what is running, what finished lately and what failed."],
 };
 

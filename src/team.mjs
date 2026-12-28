@@ -1,28 +1,34 @@
 // ask_team: several agents on one question, together.
 //   race    everyone starts at once, the first good answer (or patch) wins, the others are stopped;
-//   debate  everyone answers, then reads the others' answers and says what it keeps or changes.
-import { start, prepare, promptLimit, UserError } from "./run.mjs";
+//   debate  everyone answers, then reads the others' answers and says what it keeps or changes;
+//   jury    everyone answers, then marks the answers without their authors (jury.mjs);
+//   relay   steps one after the other: plan, code, review (relay.mjs).
+import { start, prepare, promptLimit, bareAnswer as bare, PLAIN, UserError } from "./run.mjs";
 import { openGroup, closeGroup, pickAgents, fitEffort } from "./group.mjs";
 import { effective } from "./config.mjs";
+import { jury } from "./jury.mjs";
+import { relay } from "./relay.mjs";
+import { log } from "./log.mjs";
 
-export const MODES = ["race", "debate"];
+export const MODES = ["race", "debate", "jury", "relay"];
 const MAX_DEBATERS = 4, MAX_ROUNDS = 3;
 
-// The answer without the footer Brighella adds.
-const bare = (text) => { const i = text.lastIndexOf("\n\n---\n"); return (i < 0 ? text : text.slice(0, i)).trim(); };
 const firstLine = (e) => String(e.message || e).split("\n")[0].slice(0, 300);
 
 export function team(exposed, a, { onProgress } = {}) {
   if (!MODES.includes(a.mode)) throw new UserError(`mode must be one of ${MODES.join(", ")}`);
   if (typeof a.prompt !== "string" || !a.prompt.trim()) throw new UserError("prompt is required");
-  if (a.write || a.worktree) throw new UserError("ask_team never edits your folder. A race can use patch=true; otherwise use ask_<agent>.");
-  if (a.patch && a.mode !== "race") throw new UserError("patch=true is for mode=race only");
+  if (a.write || a.worktree) throw new UserError("ask_team never edits your folder. A race or a jury can use patch=true; otherwise use ask_<agent>.");
+  if (a.patch && !["race", "jury"].includes(a.mode)) throw new UserError("patch=true is for mode=race and mode=jury only");
+  const ctx = { base, title: title(a), onProgress };
+  if (a.mode === "relay") return relay(exposed, a, ctx);
   const adapters = pickAgents(exposed, a.agents, "ask_team");
   if (adapters.length < 2) throw new UserError(`ask_team needs at least two agents (available here: ${adapters.map((x) => x.id).join(", ") || "none"}).`);
+  if (a.mode === "jury") return jury(adapters.slice(0, MAX_DEBATERS), a, ctx);
   return (a.mode === "race" ? race : debate)(adapters, a, onProgress);
 }
 
-const base = (ad, a) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background, fallback: [], review_by: "" }); // no fallback, no review: only the agents asked for
+const base = (ad, a) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background, images: a.images, ...PLAIN }); // no fallback, no review: only the agents asked for
 const title = (a) => a.prompt.replace(/\s+/g, " ").slice(0, 120);
 
 function race(all, a, onProgress) {
@@ -42,6 +48,7 @@ function race(all, a, onProgress) {
       else {
         winner = { ad, job, text, s: Math.round((Date.now() - job.started) / 1000) };
         group.stopOthers(job);
+        log("info", { event: "contest", kind: "race", winner: ad.id, winnerModel: job.model, entrants: adapters.map((x) => ({ agent: x.id })) });
       }
     } catch (e) {
       lost.push(winner && job?.cancelRequested ? `${ad.label}: stopped, too late (job ${job.id})` : `${ad.label}: failed, ${firstLine(e)}`);

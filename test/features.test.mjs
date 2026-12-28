@@ -410,7 +410,7 @@ test("setup without a terminal keeps the settings and says how to choose them", 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /security: current settings kept \(no terminal to ask; choose them with `brighella config security`\)/);
   const toml = readFileSync(join(s.home, ".codex", "config.toml"), "utf8");
-  for (const t of ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs", "get_job"]) assert.match(toml, new RegExp(`tools\\.${t}\\]\\napproval_mode = "approve"`));
+  for (const t of ["ask_all", "ask_swarm", "ask_team", "run_recipe", "review_job", "list_jobs", "get_job"]) assert.match(toml, new RegExp(`tools\\.${t}\\]\\napproval_mode = "approve"`));
 });
 
 test("old worktrees are pruned at server start", async () => {

@@ -94,6 +94,8 @@ export default {
     subagents: { type: "boolean", description: "Let Codex start its own sub-agents (more quota). Default from settings." },
   },
 
+  images: "option",
+
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
     const r = spawnSyncBin(bin, ["exec", "--help"], { encoding: "utf8", timeout: 20_000 });
@@ -119,6 +121,7 @@ export default {
 
   build(o, caps) {
     const common = [];
+    for (const f of o.images || []) common.push("-i", f); // before another option: -i takes every value that follows
     if (caps.effort) common.push("--effort", o.effort);
     if (caps.webSearch) common.push("--web-search", o.webSearch ? "live" : "disabled");
     if (caps.skipGitCheck) common.push("--skip-git-repo-check");

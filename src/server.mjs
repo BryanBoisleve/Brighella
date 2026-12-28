@@ -4,9 +4,10 @@ import { createInterface } from "node:readline";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BY_TOOL } from "./agents/index.mjs";
-import { prepare, start, getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, UserError, agentBin, reviewPrompt, LEVELS } from "./run.mjs";
-import { panel, swarm } from "./group.mjs";
-import { team, MODES } from "./team.mjs";
+import { getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, UserError, agentBin, LEVELS } from "./run.mjs";
+import { MODES } from "./team.mjs";
+import { launch } from "./dispatch.mjs";
+import { BUILT_IN } from "./recipes.mjs";
 import { pruneWorktrees } from "./worktree.mjs";
 import { effective, AGENTS } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
@@ -16,87 +17,77 @@ import { log } from "./log.mjs";
 
 export const ADAPTERS = BY_TOOL;
 // Tools every server adds to the agent tools it exposes.
-export const GROUP_TOOLS = ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs", "get_job"];
+export const GROUP_TOOLS = ["ask_all", "ask_swarm", "ask_team", "run_recipe", "review_job", "list_jobs", "get_job"];
 
-const isolation = {
-  patch: { type: "boolean", description: "Edit a throwaway copy and return the diff, saved as a patch file. Your folder is never touched." },
-  worktree: { type: "boolean", description: "Git repos only: edit a separate worktree on branch brighella/<job>." },
-  review_by: { type: "string", enum: AGENTS, description: "Have this agent review the diff, read-only." },
-  fallback: { type: "array", items: { type: "string", enum: AGENTS }, description: "Agents to try, in order, on a quota error." },
+// Definitions are sent to the model at each conversation: kept short, the explanations are in
+// INSTRUCTIONS once, not in every tool.
+const str = (description) => ({ type: "string", ...(description ? { description } : {}) });
+const bool = (description) => ({ type: "boolean", ...(description ? { description } : {}) });
+const num = (description) => ({ type: "number", ...(description ? { description } : {}) });
+const list = (description, items = { type: "string" }) => ({ type: "array", items, ...(description ? { description } : {}) });
+const CWD = str("Absolute path of the working folder.");
+const BACKGROUND = bool("Return a job_id at once; read the result with get_job.");
+const role = str("reviewer, security, tester, skeptic, architect, simplifier, debugger, teacher, or the user's own.");
+const level = { type: "string", enum: LEVELS };
+const agentId = { type: "string", enum: AGENTS };
+const common = {
+  expect: list("What the result must satisfy; another agent checks it."),
+  images: list("Absolute paths."),
+  short: bool("Return a summary only."),
+  preview: bool("Show what would be sent, send nothing."),
 };
-const role = { type: "string", description: "Ready-made brief: reviewer, security, tester, skeptic, architect, simplifier, debugger, teacher, or the user's own." };
-const level = { type: "string", enum: LEVELS, description: "How hard the task is; sets the model and effort. See the server instructions." };
+
 function agentTool(adapter) {
   return {
-      name: adapter.tool,
-      description: adapter.description,
-      inputSchema: {
-        type: "object",
-        properties: {
-          prompt: { type: "string", description: `Full instructions for ${adapter.label}.` },
-          cwd: { type: "string", description: "Absolute path of the working folder." },
-          write: { type: "boolean", description: "Allow editing files inside cwd (default false, also when continuing a session)." },
-          level, role,
-          web_search: { type: "boolean", description: "Allow web search (default false)." },
-          session_id: { type: "string", description: `Continue an earlier ${adapter.label} session.` },
-          timeout_s: { type: "number", description: "Time limit in seconds, lock wait included (default and cap from settings)." },
-          background: { type: "boolean", description: "Return a job_id at once and run in the background; read the result with get_job." },
-          ...isolation,
-          ...adapter.extraSchema,
-        },
-        required: ["prompt", "cwd", "level"],
-      },
-  };
-}
-
-function reviewTool(adapters) {
-  return {
-    name: "review_job",
-    description: "Have an agent review, read-only, the changes a write call made (its diff against the checkpoint taken before it), before you keep them. " +
-      "By default the reviewer is a different agent from the author, when there is one. The answer starts with KEEP, FIX or DISCARD, then the problems with file:line.",
+    name: adapter.tool,
+    description: adapter.description,
     inputSchema: {
       type: "object",
       properties: {
-        job_id: { type: "string", description: "job_id of the write call to review (from its answer footer)." },
-        reviewer: { type: "string", enum: adapters.map((a) => a.tool), description: "Which agent reviews (default: one that is not the author)." },
-        focus: { type: "string", description: "What to look at first, e.g. security, tests, the API contract." },
-        timeout_s: { type: "number", description: "Time limit in seconds." },
+        prompt: str("Full instructions."),
+        cwd: CWD,
+        level, role,
+        write: bool("Edit files inside cwd (default false, also when continuing a session)."),
+        patch: bool("Edit a throwaway copy, return the diff."),
+        worktree: bool("Edit a separate git worktree and branch."),
+        web_search: bool(),
+        session_id: str("Continue an earlier session."),
+        timeout_s: num(),
+        background: BACKGROUND,
+        ...(adapter.images ? common : { ...common, images: undefined }),
+        review_by: agentId,
+        fallback: list("Agents to try on a quota error."),
+        wait_on_quota: bool(),
+        ...adapter.extraSchema,
       },
-      required: ["job_id"],
+      required: ["prompt", "cwd", "level"],
     },
   };
 }
 
 function toolList(adapters) {
   const labels = adapters.map((a) => a.label).join(", ");
-  const ids = adapters.map((a) => a.id);
+  const agent = { type: "string", enum: adapters.map((a) => a.id) };
   return [
     ...adapters.map(agentTool),
     {
       name: "ask_all",
-      description: `Second opinions in parallel: the same question to several agents at once (${labels}), read-only. ` +
-        "Answers come back side by side, one section per agent, with their session ids. Use it for reviews, design questions and " +
-        "anything where a second model family helps; then compare the answers and check each claim against the code.",
+      description: `The same question to several agents in parallel (${labels}), read-only. Use it for second opinions, then compare the answers and check each claim against the code.`,
       inputSchema: {
         type: "object",
         properties: {
-          prompt: { type: "string", description: "The question, the same for every agent." },
-          cwd: { type: "string", description: "Absolute path of the working folder." },
-          agents: { type: "array", items: { type: "string", enum: [...ids, ...adapters.map((a) => a.tool)] }, description: `Agents to ask, by id or tool name (default: every available one, ${ids.join(", ")}).` },
-          level, role,
-          effort: { type: "string", description: "Reasoning effort, used by the agents that accept it." },
-          web_search: { type: "boolean", description: "Allow web search (default false)." },
-          timeout_s: { type: "number", description: "Time limit per agent, in seconds." },
-          background: { type: "boolean", description: "Return a job_id at once; read the result with get_job." },
+          prompt: str(), cwd: CWD,
+          agents: list("Default: every available one.", agent),
+          level, role, effort: str(), web_search: bool(), images: list(), short: bool(), preview: bool(),
+          timeout_s: num("Per agent."), background: BACKGROUND,
         },
         required: ["prompt", "cwd", "level"],
       },
     },
     {
       name: "ask_swarm",
-      description: `Run several tasks in parallel, each with its own agent (${ids.join(", ")}), folder and prompt, at most max_parallel at once. ` +
-        "Read-only unless a task sets write, patch or worktree. Write tasks in the same git repo get their own worktree so they never wait for each other. " +
-        "Returns one section per task. Runs in the background when there are more tasks than max_parallel: read it with get_job.",
+      description: "Several independent tasks in parallel, each with its own agent, folder and prompt. Read-only unless a task sets write, patch or worktree; " +
+        "write tasks in the same git repo each get their own worktree. Runs in the background when tasks outnumber max_parallel.",
       inputSchema: {
         type: "object",
         properties: {
@@ -105,62 +96,63 @@ function toolList(adapters) {
             items: {
               type: "object",
               properties: {
-                agent: { type: "string", enum: ids },
-                prompt: { type: "string" },
-                cwd: { type: "string", description: "Absolute path." },
-                label: { type: "string", description: "Short name for the task." },
-                level: { type: "string", enum: LEVELS }, role: { type: "string" }, model: { type: "string" },
-                write: { type: "boolean" }, patch: { type: "boolean" }, worktree: { type: "boolean" },
-                review_by: { type: "string", enum: AGENTS },
-                effort: { type: "string" }, web_search: { type: "boolean" }, timeout_s: { type: "number" },
+                agent, prompt: str(), cwd: str(), label: str("Short name."), level, role: str(), model: str(),
+                write: bool(), patch: bool(), worktree: bool(), review_by: agentId, expect: list(),
+                effort: str(), web_search: bool(), timeout_s: num(),
               },
               required: ["agent", "prompt", "cwd", "level"],
             },
           },
-          max_parallel: { type: "number", description: "Most tasks at once (capped by the max_parallel setting)." },
-          timeout_s: { type: "number", description: "Default time limit per task, in seconds." },
-          background: { type: "boolean", description: "Return a job_id at once (default: when tasks outnumber max_parallel)." },
+          max_parallel: num(), timeout_s: num("Per task."), short: bool(), preview: bool(), background: bool(),
         },
         required: ["tasks"],
       },
     },
     {
       name: "ask_team",
-      description: "Several agents on the same question, together. mode=race: all start at once, the first good answer wins and the others are stopped (with patch=true, the first diff). " +
-        "mode=debate: each answers, then reads the others and says what it keeps or changes; for hard decisions, costs agents x rounds calls. Never edits your folder. For separate answers side by side, use ask_all.",
+      description: "Agents on one task, together, never editing your folder. race: the first good answer wins. debate: they answer each other. " +
+        "jury: all answer, then mark each other's answers blind. relay: steps in order, plan, code, review, in a git worktree.",
       inputSchema: {
         type: "object",
         properties: {
           mode: { type: "string", enum: MODES },
-          prompt: { type: "string", description: "The question or task, the same for every agent." },
-          cwd: { type: "string", description: "Absolute path of the working folder." },
-          agents: { type: "array", items: { type: "string", enum: ids }, description: "At least two (default: every available one)." },
-          rounds: { type: "number", description: "debate: 2 (default) or 3." },
-          patch: { type: "boolean", description: "race: each agent edits its own throwaway copy." },
-          level, role, effort: { type: "string" }, web_search: { type: "boolean" },
-          timeout_s: { type: "number", description: "Time limit of each call, in seconds." },
-          background: { type: "boolean", description: "Return a job_id at once; read the result with get_job." },
+          prompt: str(), cwd: CWD,
+          agents: list("Default: every available one.", agent),
+          rounds: num("debate: 2 (default) or 3."),
+          patch: bool("race, jury: each agent edits its own copy."),
+          steps: list("relay: your own steps, 2 to 6 (default: plan, code, review).", {
+            type: "object", properties: { agent, prompt: str(), role: str(), level, write: bool() }, required: ["agent", "prompt"],
+          }),
+          level, role, effort: str(), web_search: bool(), images: list(), timeout_s: num("Per call."), background: BACKGROUND,
         },
         required: ["mode", "prompt", "cwd", "level"],
       },
     },
-    reviewTool(adapters),
+    {
+      name: "run_recipe",
+      description: `Run a saved recipe: ${Object.keys(BUILT_IN).join(", ")}, or one of the user's.`,
+      inputSchema: { type: "object", properties: { name: str(), input: str("What it is about."), cwd: CWD, level, background: BACKGROUND }, required: ["name", "cwd"] },
+    },
+    {
+      name: "review_job",
+      description: "Have another agent review, read-only, what an earlier job changed. The answer starts with KEEP, FIX or DISCARD, then the problems with file:line.",
+      inputSchema: {
+        type: "object",
+        properties: { job_id: str(), reviewer: { type: "string", enum: adapters.map((a) => a.tool) }, focus: str("What to look at first."), level, timeout_s: num() },
+        required: ["job_id"],
+      },
+    },
     {
       name: "list_jobs",
-      description: "Recent and running Brighella jobs of every conversation on this machine: id, status, agent, mode, duration, last step. Use get_job to read or cancel one.",
-      inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many jobs (default 20)." } } },
+      description: "Running and recent jobs of every conversation on this machine.",
+      inputSchema: { type: "object", properties: { limit: num("Default 20.") } },
     },
     {
       name: "get_job",
-      description: `Status or result of a job (${labels}, ask_all, ask_team or swarm): wait for a background job (wait_s), read the rest of a long answer (offset), or cancel a running job (cancel=true).`,
+      description: "Status or result of a job: wait for it (wait_s), read the rest of a long answer (offset), or cancel it.",
       inputSchema: {
         type: "object",
-        properties: {
-          job_id: { type: "string", description: "The job_id returned by the call." },
-          wait_s: { type: "number", description: "Wait up to this many seconds for a running job (max 540)." },
-          offset: { type: "number", description: "Character offset to read the answer from." },
-          cancel: { type: "boolean", description: "Cancel the running job." },
-        },
+        properties: { job_id: str(), wait_s: num("At most 540."), offset: num("Character to read from."), cancel: bool() },
         required: ["job_id"],
       },
     },
@@ -169,18 +161,23 @@ function toolList(adapters) {
 
 const INSTRUCTIONS = [
   "Brighella lets you hand work to other coding agents (other model families) on the user's own logins.",
+  "Which tool:",
   "- ask_<agent>: one task or question. Read-only by default. write=true edits the folder (locked, checkpointed, undo command returned);",
   "  patch=true edits a throwaway copy and returns a diff to apply; worktree=true edits a separate git worktree and branch.",
-  "  review_by=<agent> sends the resulting diff to another agent for review; fallback=[...] retries elsewhere on quota errors.",
-  "- ask_all: the same question to several agents at once, for second opinions. Weigh the answers against the code yourself.",
-  "- ask_team: mode=race for the fastest good answer, mode=debate when agents should answer each other.",
-  "- level, on every call, picks the model and effort. Choose it for each task, do not use the same one everywhere:",
-  "  quick = lookups, simple questions, mechanical edits; standard = ordinary coding, tests, everyday reviews;",
-  "  deep = hard bugs, security, architecture, reviews before a release (uses more of the user's quota). model or effort override it: only when the user asks for one.",
-  "- role=<name> on any ask tool puts a ready-made brief before the prompt (reviewer, security, tester, skeptic...).",
-  "- review_job: have another agent review, read-only, what an earlier write, patch or worktree job changed (verdict KEEP, FIX or DISCARD).",
-  "- ask_swarm: several independent tasks in parallel. Long swarms run in the background: poll get_job with wait_s.",
-  "- list_jobs / get_job: follow, read and cancel jobs. The user can also watch them with `brighella watch`.",
+  "- ask_all: the same question to several agents, for second opinions. Weigh the answers against the code yourself.",
+  "- ask_team: race for the fastest good answer; debate when agents should answer each other; jury to pick the best of several answers or patches;",
+  "  relay for a plan, the code and a review by different agents.",
+  "- ask_swarm: several independent tasks in parallel. run_recipe: a ready-made call, when the user names one or it fits.",
+  "- review_job: have another agent review what an earlier job changed. list_jobs / get_job: follow, read and cancel jobs.",
+  "On every call, level picks the model and effort. Choose it for each task, do not use the same one everywhere:",
+  "- quick = lookups, simple questions, mechanical edits; standard = ordinary coding, tests, everyday reviews;",
+  "- deep = hard bugs, security, architecture, reviews before a release (uses more of the user's quota). model or effort override it: only when the user asks for one.",
+  "Options:",
+  "- expect=[\"...\"]: criteria that can be checked in the files. Another agent checks each one and the author gets another try at what is missing. Tell the user which ones are not met.",
+  "- role=<name>: a ready-made brief before the prompt. review_by=<agent>: the diff goes to another agent for review. images=[paths]: screenshots or mockups.",
+  "- fallback=[...]: other agents to try on a quota error; wait_on_quota=true (with background=true): wait for the quota instead.",
+  "- short=true: a summary, the rest with get_job. preview=true: what would be sent, for the user to approve.",
+  "Long work: background=true, then get_job with wait_s. The user can follow, replay and apply jobs with `brighella watch`.",
   "Prefer patch=true or review_by when the change matters; never pass secrets in prompts.",
 ].join("\n");
 
@@ -217,7 +214,6 @@ export function serve(opts = {}) {
     process.stderr.write(`usage: brighella serve --self claude|codex|gemini, or --expose <tools> from ${Object.keys(ADAPTERS).join(", ")}\n`);
     process.exit(2);
   }
-  const byTool = Object.fromEntries(adapters.map((a) => [a.tool, a]));
   // Read on every tools/list: an agent turned off in the settings disappears at the next start.
   const enabledAdapters = () => adapters.filter((a) => effective(a.id).values.enabled);
   const currentTools = () => toolList(enabledAdapters());
@@ -259,40 +255,12 @@ export function serve(opts = {}) {
       const { values } = effective(null);
       return getJob(a, values.output_max_chars);
     }
-    if (params.name === "review_job") {
-      const { prompt, cwd, author } = reviewPrompt(a.job_id, a.focus);
-      const live = enabledAdapters();
-      const reviewer = a.reviewer ? (byTool[a.reviewer] || adapters.find((x) => x.id === a.reviewer)) : (live.find((x) => x.id !== author) || live[0]);
-      if (!reviewer) throw new UserError(`review_job: unknown reviewer ${a.reviewer} (available: ${live.map((x) => x.tool).join(", ")})`);
-      const p = prepare(reviewer, { prompt, cwd, level: a.level, timeout_s: a.timeout_s });
-      const job = start(p, { onProgress });
-      inflight.set(id, job);
-      try { return `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n${await job.done}`; } finally { inflight.delete(id); }
-    }
     if (params.name === "list_jobs") return formatJobList(listJobs({ limit: Math.min(Math.max(Number(a.limit) || 20, 1), 200) }));
-    if (params.name === "ask_team") {
-      const g = team(adapters, a, { onProgress: a.background ? undefined : onProgress });
-      if (a.background) return `Started ${a.mode} job ${g.id} in the background. Read it with get_job job_id="${g.id}" (wait_s to wait, cancel=true to stop), or follow it with \`brighella watch\`.`;
-      inflight.set(id, g);
-      try { return await g.done; } finally { inflight.delete(id); }
-    }
-    if (params.name === "ask_all" || params.name === "ask_swarm") {
-      const isSwarm = params.name === "ask_swarm";
-      if (!isSwarm && a.write) throw new UserError("ask_all is read-only: use ask_<agent> with write=true (or patch=true) to let one agent edit files.");
-      const { values } = effective(null);
-      const bg = a.background ?? (isSwarm && Array.isArray(a.tasks) && a.tasks.length > Math.min(Number(a.max_parallel) || values.max_parallel, values.max_parallel));
-      const g = (isSwarm ? swarm : panel)(adapters, { ...a, background: bg }, { onProgress: bg ? undefined : onProgress });
-      if (bg) return `Started ${isSwarm ? "swarm" : "ask_all"} job ${g.id} in the background${isSwarm ? ` (${a.tasks.length} tasks)` : ""}. Read it with get_job job_id="${g.id}" (wait_s to wait, cancel=true to stop), or follow it with \`brighella watch\`.`;
-      inflight.set(id, g);
-      try { return await g.done; } finally { inflight.delete(id); }
-    }
-    const adapter = byTool[params.name];
-    if (!effective(adapter.id).values.enabled) throw new UserError(`${adapter.label} is turned off (enabled=false). Turn it on with \`brighella config set ${adapter.id}.enabled true\`.`);
-    const p = prepare(adapter, a);
-    const job = start(p, { onProgress: p.background ? undefined : onProgress });
-    if (p.background) return `Started ${adapter.label} job ${job.id} in the background. Read it with get_job job_id="${job.id}" (wait_s to wait, cancel=true to stop).`;
-    inflight.set(id, job);
-    try { return await job.done; } finally { inflight.delete(id); }
+    const r = launch(adapters, params.name, a, { onProgress });
+    if (r.text !== undefined) return r.text;
+    if (r.background) return `Started ${r.what} job ${r.job.id} in the background${r.detail}. Read it with get_job job_id="${r.job.id}" (wait_s to wait, cancel=true to stop), or follow it with \`brighella watch\`.`;
+    inflight.set(id, r.job);
+    try { return r.prefix + await r.job.done; } finally { inflight.delete(id); }
   }
 
   async function handle(msg) {

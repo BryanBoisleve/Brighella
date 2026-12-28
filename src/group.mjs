@@ -1,6 +1,9 @@
 // Groups of agent jobs: ask_all (one question, several agents) and ask_swarm (several tasks).
 // A group is a job like the others (get_job, cancel, watch), whose answer gathers its tasks'.
 import { resolve } from "node:path";
+import { recordEvent, forgetEvents } from "./events.mjs";
+import { finished } from "./notify.mjs";
+import { previewText } from "./dispatch.mjs";
 import { prepare, start, jobs, saveMeta, saveOutput, newJobId, watchCancelFile, page, UserError } from "./run.mjs";
 import { effective } from "./config.mjs";
 import { BY_ID, BY_TOOL } from "./agents/index.mjs";
@@ -19,7 +22,7 @@ export function openGroup({ kind, background, title, cwd }) {
   method("add", (job) => { group.children.push(job.id); running.add(job); if (group.cancelRequested) job.cancel(); saveMeta(group); });
   method("remove", (job) => running.delete(job));
   method("stopOthers", (job) => { for (const j of running) if (j !== job) j.cancel(); });
-  method("note", (text) => { group.progress = text; saveMeta(group); });
+  method("note", (text) => { group.progress = text; recordEvent(id, text); saveMeta(group); });
   group.cancel = () => { group.cancelRequested = true; for (const j of running) j.cancel(); };
   jobs.set(id, group);
   saveMeta(group);
@@ -39,7 +42,7 @@ export function closeGroup(group, result) {
     group.status = "done";
     return text;
   }).catch((e) => { if (group.status === "running") { group.status = "failed"; group.error = e.message; } throw e; })
-    .finally(() => { group.ended = Date.now(); saveMeta(group); });
+    .finally(() => { group.ended = Date.now(); saveMeta(group); recordEvent(group.id, group.status); forgetEvents(group.id); finished(group); });
   group.done.catch(() => {});
   return group;
 }
@@ -106,8 +109,9 @@ export function panel(exposed, a, { onProgress } = {}) {
   if (!adapters.length) throw new UserError("ask_all: no agent is available (all turned off?).");
   const items = adapters.map((ad) => ({
     label: ad.label, adapter: ad,
-    args: { prompt: a.prompt, cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background },
+    args: { prompt: a.prompt, cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background, images: a.images, short: a.short },
   }));
+  if (a.preview) return previewText(items);
   const header = `ask_all: the same question went to ${adapters.map((x) => x.label).join(", ")}, read-only. ` +
     "Compare the answers, check each claim against the code, and say where they disagree.";
   return startGroup({ kind: "ask_all", items, maxParallel: Math.min(items.length, effective(null).values.max_parallel), background: !!a.background, onProgress,
@@ -138,10 +142,11 @@ export function swarm(exposed, a, { onProgress } = {}) {
       args: {
         prompt: t.prompt, cwd: t.cwd, role: t.role, level: t.level, model: t.model, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
         effort: fitEffort(ad, t.effort), web_search: !!t.web_search, review_by: t.review_by, timeout_s: t.timeout_s ?? a.timeout_s,
-        background: !!a.background,
+        background: !!a.background, expect: t.expect, short: t.short ?? a.short,
       },
     };
   });
+  if (a.preview) return previewText(items);
   return startGroup({ kind: "swarm", items, maxParallel, background: !!a.background, onProgress,
     title: `${tasks.length} tasks`, cwd: tasks[0]?.cwd, header: null });
 }

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { sandbox, server, cli, special } from "./helpers.mjs";
 
 const prompts = (f, name) => readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => name !== "claude" || x.includes("-p")).map((x) => x.join("\n"));
-const listed = (s) => JSON.parse(JSON.stringify(readdirSync(join(s.state, "jobs")).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(s.state, "jobs", f), "utf8")))));
+const listed = (s) => JSON.parse(JSON.stringify(readdirSync(join(s.state, "jobs")).filter((f) => /^[0-9a-f]{8}\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(s.state, "jobs", f), "utf8")))));
 
 test("roles: built-in, the user's own, unknown; the title stays the task", async () => {
   const s = sandbox(), argsFile = join(s.root, "args.jsonl");
@@ -76,7 +76,7 @@ test("debate: everyone answers, then reads the others in the same session", asyn
     assert.match(c[1], /<answer from="Codex">\n[\s\S]*<\/answer>/);
     assert.doesNotMatch(c[1], /from="Claude"|job_id/);
     assert.match(c[1], /--resume/);
-    for (const [extra, re] of [[{ write: true }, /never edits/], [{ patch: true }, /race only/], [{ rounds: 9 }, /rounds must be/], [{ agents: ["codex"] }, /at least two/]]) {
+    for (const [extra, re] of [[{ write: true }, /never edits/], [{ patch: true }, /race and mode=jury only/], [{ rounds: 9 }, /rounds must be/], [{ agents: ["codex"] }, /at least two/]]) {
       const no = await srv.call("ask_team", { mode: "debate", prompt: "x", cwd: s.work, ...extra });
       assert.ok(no.isError && re.test(no.text), no.text);
     }
