@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- `setup`, `config` and `config security` show what you type: answers were read but not displayed in a terminal.
+
 ## 0.4.0
 
 - `ask_all`: the same question to several agents in parallel, read-only. One section per agent; failures are shown per agent.

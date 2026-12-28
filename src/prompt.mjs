@@ -2,7 +2,9 @@
 import { createInterface } from "node:readline";
 
 export function prompter() {
-  const rl = createInterface({ input: process.stdin, terminal: process.stdin.isTTY });
+  // terminal: false leaves echo and line editing to the terminal itself. With true and no output,
+  // readline switches the echo off and the user types blind.
+  const rl = createInterface({ input: process.stdin, terminal: false });
   const lines = [], waiters = [];
   let closed = false;
   rl.on("line", (l) => (waiters.length ? waiters.shift()(l) : lines.push(l)));
