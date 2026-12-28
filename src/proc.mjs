@@ -148,19 +148,29 @@ export function depth() {
   return Math.max(Number.isFinite(env) ? env : 0, treeDepth);
 }
 
+// What is still alive of an agent started by a process that died: a pid, or null. The agent may be
+// gone and what it started not: they share a process group, except on Windows.
+export function alivePart(pid) {
+  if (!isWin()) { try { process.kill(-pid, 0); return pid; } catch (e) { return e.code === "EPERM" ? pid : null; } }
+  try { process.kill(pid, 0); return pid; } catch (e) { if (e.code === "EPERM") return pid; }
+  for (const [p, parent] of windowsParents()) if (parent === pid) return p;
+  return null;
+}
+
 // pid -> parent pid for the whole machine, in one call.
-function parentTable() {
-  if (isWin()) {
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
-    { encoding: "utf8", windowsHide: true, timeout: 20_000 });
-    const map = new Map();
-    for (const line of (r.stdout || "").split(/\r?\n/)) {
-      const [p, pp] = line.trim().split(/\s+/).map(Number);
-      if (p) map.set(p, pp);
-    }
-    return (pid) => map.get(pid);
+function windowsParents() {
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
+  { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  const map = new Map();
+  for (const line of (r.stdout || "").split(/\r?\n/)) {
+    const [p, pp] = line.trim().split(/\s+/).map(Number);
+    if (p) map.set(p, pp);
   }
+  return map;
+}
+function parentTable() {
+  if (isWin()) { const map = windowsParents(); return (pid) => map.get(pid); }
   return (pid) => Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
 }
 

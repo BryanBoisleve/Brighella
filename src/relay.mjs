@@ -14,6 +14,7 @@ import { openGroup, closeGroup, pickAgent, pickAgents } from "./group.mjs";
 import { jobsDir, shellQuote as q } from "./paths.mjs";
 import { withMutexSync } from "./mutex.mjs";
 import { activeLocks, overlaps, pidAlive } from "./lock.mjs";
+import { alivePart } from "./proc.mjs";
 import { readJob } from "./apply.mjs";
 import { effective, LABELS } from "./config.mjs";
 import { BY_ID } from "./agents/index.mjs";
@@ -89,7 +90,9 @@ function survivor(m) {
   for (const child of (m.children || []).slice(-1)) {
     let c;
     try { c = readJob(child); } catch { continue; }
-    if (c.status === "running" && c.agentPid && c.started > Date.now() - Math.min(86_400, uptime()) * 1000 && pidAlive(c.agentPid)) return { agent: LABELS[c.agent] || c.agent, agentPid: c.agentPid };
+    if (c.status !== "running" || !c.agentPid || c.started < Date.now() - Math.min(86_400, uptime()) * 1000) continue;
+    const agentPid = alivePart(c.agentPid);
+    if (agentPid) return { agent: LABELS[c.agent] || c.agent, agentPid };
   }
 }
 
@@ -100,7 +103,7 @@ function rewind(state, id, lost, m, check = false) {
   if (!iso) return null;
   if (!existsSync(iso.wt)) throw new UserError(`The worktree of relay ${id} is gone (${iso.wt}): it cannot go on.`);
   // An agent can outlive the process that started it: it would write over the next step.
-  const busy = activeLocks().find((l) => overlaps(l.cwd, iso.wt)) || survivor(m);
+  const busy = survivor(m) || activeLocks().find((l) => overlaps(l.cwd, iso.wt));
   if (busy) throw new UserError(`An agent (${busy.agent}${busy.agentPid ? `, process ${busy.agentPid}` : ""}) of relay ${id} is still working in its worktree. Wait for it to end, or stop it, then resume.`);
   let on = "";
   try { on = git(iso.wt, ["symbolic-ref", "-q", "--short", "HEAD"]); } catch { /* no branch */ }
@@ -213,7 +216,7 @@ function go(group, state, { base, onProgress, background }) {
   const keep = effective(null).values.keep_prompts;
   // On disk as long as the relay is not over. Without keep_prompts, a relay that failed is over.
   const save = () => saveState(id, state);
-  let over = true;
+  let over = false, empty = false; // empty: a worktree without any change, removed at the end
   return closeGroup(group, (async () => {
     let failed = null, waiting = false;
     try {
@@ -235,7 +238,7 @@ function go(group, state, { base, onProgress, background }) {
           if (iso) { state.prev = state.head; state.head = mark(iso, id, i + 1); }
           done.push({ agent: s.agent, role: s.role, write: !!s.write, job: job.id, model: job.model, text });
           save();
-          if (iso) git(iso.wt, ["reset", "-q", "--soft", state.head]);
+          if (iso) { git(iso.wt, ["reset", "-q", "--soft", state.head]); state.prev = null; save(); }
         } catch (e) { failed = `${what} (${ad.label}) failed: ${String(e.message).split("\n")[0].slice(0, 300)}`; break; }
         finally { if (job) group.remove(job); group.note(`${what} finished, ${ad.label}`); }
         if (s.pause) { waiting = true; break; }
@@ -252,8 +255,7 @@ function go(group, state, { base, onProgress, background }) {
             review: { cwd: iso.agentCwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile, prefix: iso.prefix }, rootId: iso.rootId, blobs: ch.blobs, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } } });
           state.left = ch.commit;
         } else if (!failed || !keep) {
-          discard(iso);
-          try { git(iso.root, ["branch", "-D", iso.branch]); } catch { /* best effort */ }
+          empty = true;
           change = "Files changed: none (worktree removed).";
         } else state.left = head(iso);
       }
@@ -270,10 +272,14 @@ function go(group, state, { base, onProgress, background }) {
     } catch (e) {
       const iso = state.iso;
       if (iso && !gitClean(iso)) throw new Error(`${e.message}. The work so far is in ${iso.wt} (branch ${iso.branch}).`);
-      if (iso) discard(iso);
+      over = true;
+      empty = !!iso;
       throw e;
     }
-  })(), { after: () => { if (over) forget(id); } }); // once the answer is written, not before
+  })(), { after: () => { // once the answer is written, not before
+    if (empty) { discard(state.iso); try { git(state.iso.root, ["branch", "-D", state.iso.branch]); } catch { /* best effort */ } }
+    if (over) forget(id);
+  } });
 }
 
 function gitClean(iso) { try { return !diffOf(iso); } catch { return false; } }

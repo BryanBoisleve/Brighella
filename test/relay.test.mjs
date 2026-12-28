@@ -1,9 +1,9 @@
 // A relay that waits for the user, that stops half way, that goes on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cli, jobId, sandbox, server, sleep, special } from "./helpers.mjs";
 
 // Codex plans and reviews, Claude writes. CLAUDE_DO: "ok", "fail" (after half the work) or "hang".
@@ -12,12 +12,13 @@ if (a[0] !== "exec" || a.includes("--help")) real();
 else { fs.appendFileSync(process.env.CALLS, JSON.stringify({ agent: "codex", prompt }) + "\\n");
   fs.writeFileSync(a[a.indexOf("-o") + 1], prompt.includes("Review the change") ? "KEEP" : "THE PLAN");
   console.log(JSON.stringify({ type: "thread.started", thread_id: "00000000-0000-4000-8000-000000000001" })); console.log(JSON.stringify({ type: "turn.completed", usage: {} })); }`;
-const CLAUDE = `const prompt = a.at(-1), how = process.env.CLAUDE_DO || "ok";
+const CLAUDE = `import { spawn } from "node:child_process"; const prompt = a.at(-1), how = process.env.CLAUDE_DO || "ok";
 if (a[0] !== "-p") real();
 else { fs.appendFileSync(process.env.CALLS, JSON.stringify({ agent: "claude", prompt }) + "\\n");
   if (how !== "ok") fs.writeFileSync("half.txt", "half");
   if (how === "fail") { console.error("429 usage limit"); process.exit(1); }
-  if (how === "hang") setTimeout(() => {}, 60000);
+  if (how === "hang") { // with a program of its own, which on Windows outlives it
+    spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", detached: process.platform === "win32" }); setTimeout(() => {}, 60000); }
   else { fs.writeFileSync("b.txt", "done\\n"); console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "c1", model: "claude-x" })); console.log(JSON.stringify({ type: "result", is_error: false, result: "coded", session_id: "c1", usage: {} })); } }`;
 const git = (cwd, ...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 function lab(extra = {}) {
@@ -77,9 +78,10 @@ test("relay: it goes on after its process was killed; one window at a time", asy
   srv.proc.kill("SIGKILL");
   await sleep(300);
   // The agent outlived its server and could still write.
-  assert.match((await s.ask({ resume: id })).text, /is still working in its worktree/);
-  const locks = join(s.env.BRIGHELLA_STATE_DIR, "locks");
-  for (const f of readdirSync(locks).filter((x) => x.endsWith(".lock"))) { const { agentPid } = JSON.parse(readFileSync(join(locks, f), "utf8")); if (agentPid) process.kill(process.platform === "win32" ? agentPid : -agentPid, "SIGKILL"); }
+  const { text } = await s.ask({ resume: id });
+  assert.match(text, /process \d+\) of relay \w+ is still working in its worktree/);
+  const agentPid = Number(text.match(/process (\d+)/)[1]);
+  process.kill(process.platform === "win32" ? agentPid : -agentPid, "SIGKILL");
   await sleep(500);
   const two = await Promise.all([s.ask({ resume: id }), s.ask({ resume: id })]);
   assert.equal(two.filter((r) => !r.isError).length, 1, two.map((r) => r.text).join("\n=====\n"));
@@ -133,9 +135,12 @@ test("relay: cut between the state and the commit, or while the result is put to
   // The state names the commit of step 2, the branch has not moved yet, the files are there.
   let id = jobId((await s.ask({ steps })).text);
   let st = JSON.parse(readFileSync(s.state(id), "utf8"));
-  assert.notEqual(st.prev, st.head);
-  git(s.wt(id), "reset", "-q", "--soft", st.prev);
-  cut(s, id);
+  const prev = git(s.wt(id), "rev-parse", "HEAD~1");
+  git(s.wt(id), "reset", "-q", "--hard", prev);
+  assert.match((await s.ask({ resume: id })).text, /has changed since it stopped/, "the user went back: not undone in silence");
+  git(s.wt(id), "reset", "-q", "--hard", st.head);
+  git(s.wt(id), "reset", "-q", "--soft", prev);
+  cut(s, id, { prev });
   let r = await s.ask({ resume: id });
   assert.match(r.text, /added \(1\): b\.txt[\s\S]*3\/3 steps/);
   assert.equal(s.calls().filter((c) => c.prompt.includes("Code it")).length, 1, "the code is not written twice");
@@ -152,6 +157,16 @@ test("relay: cut between the state and the commit, or while the result is put to
     assert.match(r.text, /added \(1\): b\.txt[\s\S]*3\/3 steps/, r.text);
     assert.equal(readFileSync(join(s.wt(id), "b.txt"), "utf8"), "done\n");
   }
+});
+
+test("relay: an error while the result is put together leaves it resumable", async () => {
+  const s = lab();
+  const id = jobId((await s.ask({ steps: [STEPS[0], { ...STEPS[1], pause: true }, STEPS[2]] })).text), patch = join(s.env.BRIGHELLA_STATE_DIR, "jobs", `${id}.patch`);
+  mkdirSync(patch);
+  assert.ok((await s.ask({ resume: id })).isError);
+  rmSync(patch, { recursive: true });
+  assert.match((await s.ask({ resume: id })).text, /added \(1\): b\.txt[\s\S]*3\/3 steps/);
+  assert.equal(s.calls().filter((c) => c.prompt.includes("Review the change")).length, 1);
 });
 
 test("relay: after a failure, the user's edits, branch and earlier leftovers are kept", async () => {
@@ -175,11 +190,13 @@ test("relay: an agent that outlived its server is seen without any lock; backgro
   const s = lab();
   const id = (await s.ask({ steps: STEPS }, { CLAUDE_DO: "fail" })).text.match(/resume="([0-9a-f]{8})"/)[1];
   const child = s.meta(id).children.at(-1), f = join(s.env.BRIGHELLA_STATE_DIR, "jobs", `${child}.json`), was = readFileSync(f, "utf8");
-  writeFileSync(f, JSON.stringify({ ...JSON.parse(was), status: "running", agentPid: process.pid, started: Date.now() }));
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", detached: true });
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(was), status: "running", agentPid: other.pid, started: Date.now() }));
   assert.match((await s.ask({ resume: id })).text, /is still working in its worktree/);
-  writeFileSync(f, JSON.stringify({ ...JSON.parse(was), status: "running", agentPid: process.pid, started: Date.now() - 2 * 86_400_000 }));
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(was), status: "running", agentPid: other.pid, started: Date.now() - 2 * 86_400_000 }));
   s.env.BRIGHELLA_ALLOW_BACKGROUND = "false";
   assert.match((await s.ask({ resume: id, background: true })).text, /allow_background is off/);
   assert.equal(s.meta(id).status, "failed", "not reopened");
   assert.match(cli(s.env, "resume", id).stdout, /relay: 3\/3 steps/);
+  other.kill("SIGKILL");
 });

@@ -7,7 +7,7 @@
 // bench_commands=true, only the exact command the user approved, never one an agent proposed.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { configDir, stateDir, privateState } from "./paths.mjs";
 import { git, gitTree, GIT_IDENTITY } from "./checkpoint.mjs";
 import { isolate, discard, diffOf, gitRoot } from "./worktree.mjs";
@@ -118,7 +118,7 @@ export function removeTask(name) {
   let cwd = null;
   try { cwd = JSON.parse(readFileSync(taskFile(name), "utf8")).cwd; } catch { /* broken file: only removed */ }
   rmSync(taskFile(name));
-  if (approvals()[name]) changeApprovals((l) => { delete l[name]; });
+  if (approvals()[name]) changeApprovals(({ [name]: _, ...l }) => l);
   try { git(cwd, ["update-ref", "-d", refOf(name)]); } catch { /* the repository is gone */ }
 }
 
@@ -126,14 +126,12 @@ export function removeTask(name) {
 
 const approvals = () => { try { return JSON.parse(readFileSync(stateFile("approved.json"), "utf8")); } catch { return {}; } };
 export const isApproved = (t) => approvals()[t.name] === commandHash(t);
-export const approve = (t) => changeApprovals((l) => { l[t.name] = commandHash(t); });
+export const approve = (t) => changeApprovals((l) => ({ ...l, [t.name]: commandHash(t) }));
 function changeApprovals(change) {
   privateState();
   mkdirSync(dirname(stateFile("x")), { recursive: true });
   const f = stateFile("approved.json"), tmp = `${f}.${process.pid}.tmp`;
-  const l = approvals();
-  change(l);
-  writeFileSync(tmp, JSON.stringify(l), { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify(change(approvals())), { mode: 0o600 });
   renameSync(tmp, f);
 }
 
@@ -153,8 +151,9 @@ export const testEnv = (env = process.env) => Object.fromEntries(Object.entries(
 // cmd.exe answers 1 for a command it does not know, as a test that fails does.
 const CMD_WORDS = new Set("assoc break call cd chdir cls color copy date del dir echo endlocal erase exit for ftype goto if md mkdir mklink move path pause popd prompt pushd rd rem ren rename rmdir set setlocal shift start time title type ver verify vol".split(" "));
 export function unknownOnWindows(command, cwd, platform = process.platform) {
-  const word = command.trim().match(/^[\w.-]+(?=\s|$)/)?.[0];
-  return platform === "win32" && !!word && !CMD_WORDS.has(word.toLowerCase()) && !which(word) && !which(join(cwd, word));
+  if (platform !== "win32") return false;
+  const m = command.trim().match(/^"([^"]+)"|^([^\s"&|<>()%^]+)(?=\s|$)/), word = m?.[1] || m?.[2];
+  return !!word && !CMD_WORDS.has(word.toLowerCase()) && !which(word) && !which(resolve(cwd, word));
 }
 
 async function runTest(t, iso, { onProc } = {}) {
@@ -198,7 +197,9 @@ export function planBench(adapters, { names, agents, level } = {}) {
 }
 
 export function runBench(adapters, opts = {}, { onProgress } = {}) {
-  const plan = opts.plan || planBench(adapters, opts); // the plan the user said yes to, when there is one
+  // The tasks and agents the user said yes to, with the settings and approvals as they are now.
+  const yes = opts.plan;
+  const plan = planBench(adapters, yes ? { names: yes.tasks.map((t) => t.name), agents: yes.agents.map((x) => x.id), level: yes.level } : opts);
   if (depth() > 0) throw new UserError("Refused: an agent cannot start a bench.");
   if (!plan.tasks.length) throw new UserError(`Nothing to run:\n${plan.skipped.map((s) => `- ${s.name}: ${s.why}`).join("\n")}`);
   if (plan.over) throw new UserError(`This run needs up to ${plan.calls + plan.checks} calls, above bench_max_calls (${plan.cap}). Name fewer tasks or agents, or raise the setting.`);

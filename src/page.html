@@ -387,13 +387,14 @@ $("job").addEventListener("close", () => { open = null; playing++; });
 $("find").addEventListener("input", () => S && render());
 $("days").addEventListener("change", () => refresh());
 
-let asked = 0, quiet = 0; // quiet: until when a message stays in place of the time
+let asked = 0, shown = 0, quiet = 0; // quiet: until when a message stays in place of the time
 async function refresh() {
   const mine = ++asked;
   try {
     const was = open && current()?.status;
     const got = await api("state", { days: $("days").value });
-    if (mine !== asked) return; // a later one was asked for
+    if (mine < shown) return; // a later answer is already there
+    shown = mine;
     S = got;
     // Drawn again every time: the keyboard focus goes back to the same button.
     const f = document.activeElement?.closest?.("#recent, #running") && document.activeElement.dataset;

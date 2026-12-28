@@ -182,7 +182,8 @@ test("bench: a test too slow on the starting code costs no call; its time limit 
 test("bench: an unknown command is recognised on Windows, where it only answers 1", () => {
   assert.equal(unknownOnWindows("no-such-program-here --x", process.cwd(), "win32"), true);
   assert.equal(unknownOnWindows("echo hello", process.cwd(), "win32"), false);
-  assert.equal(unknownOnWindows('"C:\\a b\\x.exe" y', process.cwd(), "win32"), false);
+  assert.equal(unknownOnWindows('"C:\\a b\\no-such.exe" y', process.cwd(), "win32"), true);
+  assert.equal(unknownOnWindows(`"${process.execPath}" x.mjs`, process.cwd(), "win32"), false);
   assert.equal(unknownOnWindows("no-such-program-here", process.cwd(), "linux"), false);
 });
 
