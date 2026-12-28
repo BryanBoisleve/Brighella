@@ -125,8 +125,8 @@ export default {
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["low", "medium", "high"], description: "Thinking level when the installed Vibe supports it (default from settings, capped by max_effort)." },
-    model: { type: "string", description: "Vibe model alias, e.g. mistral-medium-latest. Default from settings or your Vibe config." },
+    effort: { type: "string", enum: ["low", "medium", "high"] },
+    model: { type: "string", description: "Vibe model alias." },
   },
 
   capabilities(bin) {
@@ -212,6 +212,12 @@ export default {
     }
     return null;
   },
+
+  // Not in the output: the model of the user's Vibe config.
+  defaultModel() {
+    try { return readFileSync(join(userVibeHome(), "config.toml"), "utf8").match(/^active_model\s*=\s*"([^"]+)"/m)?.[1] || null; } catch { return null; }
+  },
+  effortUsed: (o, caps) => (o.sessionId || o.effort === "medium" || !caps.thinkingLevels.includes(o.effort) ? null : o.effort),
 
   afterRun(st, r) {
     // export.json (with --output-dir) has the usage and the outcome.

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MARK = "<!-- Written by Brighella setup. Your edits are lost at the next setup: copy this file under another name to change it. -->";
-const CWD = "Use the absolute path of the current project as cwd.";
+const CWD = "Use the absolute path of the current project as cwd, and pick level (quick, standard or deep) from how hard the work is.";
 
 export const COMMANDS = {
   ask: ["Ask the other agents and compare their answers", "<question>",

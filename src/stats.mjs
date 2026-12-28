@@ -47,10 +47,11 @@ export function computeStats(days = 30) {
     if (e.event !== "call") continue;
     if (!e.agent) continue;
     const s = (by[e.agent] ||= { agent: e.agent, calls: 0, ok: 0, failed: 0, timeout: 0, cancelled: 0, quota: 0, writes: 0, ms: [], totalMs: 0,
-      tokensIn: 0, tokensOut: 0, cached: 0, thinking: 0, cost: 0, withCost: 0 });
+      tokensIn: 0, tokensOut: 0, cached: 0, thinking: 0, cost: 0, withCost: 0, models: {} });
     s.calls++;
     const st = statusOf(e);
     s[st in s ? st : "failed"]++;
+    if (e.level) { const k = `${e.model || "CLI default"} · ${e.effort || "default effort"}`; s.models[k] = (s.models[k] || 0) + 1; }
     if (e.quota) s.quota++;
     if (e.write || (e.mode && e.mode !== "read")) s.writes++;
     if (Number.isFinite(e.ms)) { s.ms.push(e.ms); s.totalMs += e.ms; }
@@ -83,7 +84,8 @@ export function formatStats(s) {
     a.withCost ? `$${a.cost.toFixed(2)}` : "-"].map(String));
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const line = (r) => r.map((c, i) => (i === 0 ? c.padEnd(w[i]) : c.padStart(w[i]))).join("  ");
+  const models = s.agents.flatMap((a) => Object.entries(a.models).sort((x, y) => y[1] - x[1]).map(([k, c]) => `  ${a.agent.padEnd(8)} ${k}  x${c}`));
   return [`Brighella usage, last ${s.days} days (${s.total.calls} calls, ${s.total.calls ? Math.round(100 * s.total.ok / s.total.calls) : 0}% ok` +
-    `${s.fallbacks ? `, ${s.fallbacks} fallbacks` : ""})`, "", line(head), ...rows.map(line), "",
+    `${s.fallbacks ? `, ${s.fallbacks} fallbacks` : ""})`, "", line(head), ...rows.map(line), "", ...(models.length ? ["Models and effort used:", ...models, ""] : []),
     "Cost is shown only where the CLI reports it (Claude). Subscription plans bill by quota, not by these numbers."].join("\n");
 }

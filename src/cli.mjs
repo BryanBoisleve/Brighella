@@ -19,6 +19,8 @@ Usage: brighella <command>
                      Calls, failures, timeouts, quota errors, durations, tokens and cost per agent, from the local log (default: 30 days).
   watch [--port N] [--no-open]
                      Local page with every job (all conversations), their last step, answers, usage and a stop button.
+  open <job> [--write]
+                     Go on by hand with the session of a call, in the agent's own CLI (Codex: read-only unless --write).
   roles [name]       The briefs usable as role=<name>, yours included.
   uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
@@ -152,6 +154,11 @@ export async function main(argv) {
         const only = opt(args, "--only");
         if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
         return uninstall({ only });
+      }
+      case "open": {
+        const { open } = await import("./open.mjs");
+        process.exitCode = await open(args.find((x) => !x.startsWith("-")), { write: flag(args, "--write") });
+        return;
       }
       case "roles": {
         const { listRoles, roleText } = await import("./roles.mjs");

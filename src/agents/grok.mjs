@@ -82,8 +82,8 @@ export default {
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["low", "medium", "high"], description: "Reasoning effort (default from settings, capped by max_effort)." },
-    model: { type: "string", description: "Grok model, see `grok models`. Default from settings." },
+    effort: { type: "string", enum: ["low", "medium", "high"] },
+    model: { type: "string", description: "See `grok models`." },
   },
 
   capabilities(bin) {
@@ -165,12 +165,16 @@ export default {
     if (ev.type === "error") st.error = ev.message || "error";
     if (ev.type === "end") {
       if (ev.sessionId) st.sessionId = ev.sessionId;
+      const [model] = Object.keys(ev.modelUsage || {});
+      if (model) st.model = model;
       if (ev.usage) st.usage = { ...ev.usage, cost: ev.total_cost_usd };
       if (/^cancel/i.test(ev.stopReason || "")) st.error ||= "stopped by its CLI: it asked for something Brighella does not allow, most often a file outside cwd. Set cwd to a folder that holds every file it needs.";
       else if (ev.stopReason && ev.stopReason !== "end_turn") st.error ||= `stopped before the end (${ev.stopReason})`;
     }
     return null;
   },
+
+  effortUsed: (o, caps) => (caps.effort && o.effort !== "medium" ? o.effort : null),
 
   finalText(st) { return st.final || ""; },
 

@@ -60,11 +60,12 @@ Dis-le simplement. Ton agent choisit le bon outil.
 - **N'importe lequel des trois peut diriger.** Claude Code, Codex et Antigravity reçoivent chacun les autres comme outils, et les sessions peuvent être reprises.
 - **Avis groupés et tâches parallèles :** `ask_all` pour une question à tout le monde, `ask_swarm` pour plusieurs tâches à la fois.
 - **Courses et débats :** `ask_team` pour la bonne réponse la plus rapide, ou pour des agents qui se répondent.
+- **Le bon modèle pour chaque tâche :** `quick`, `standard` ou `deep` fixe le modèle et l'effort, et chaque réponse indique ce qui a servi.
 - **Rôles :** `reviewer`, `security`, `tester`, `skeptic` et d'autres, ou les tiens dans un fichier texte.
 - **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split`, `/brighella:jobs`.
 - **Trois façons de modifier :** dans ton dossier avec une commande d'annulation, en patch, ou sur une branche git à part.
 - **Relecture croisée :** à la demande, ou automatiquement après chaque modification.
-- **Suivi en direct et chiffres :** `brighella watch` pour suivre et arrêter les jobs, `brighella usage` pour les appels, échecs, durées et tokens par agent.
+- **Suivi en direct et chiffres :** `brighella watch` pour suivre et arrêter les jobs, `brighella usage` pour les appels, échecs, durées, tokens et modèles par agent.
 - **Tes limites :** appels par heure et par jour, effort de réflexion, tâches simultanées, chemins interdits.
 - **Léger :** aucune dépendance, aucun serveur à héberger, aucun compte à créer.
 

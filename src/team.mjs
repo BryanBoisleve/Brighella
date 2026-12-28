@@ -22,7 +22,7 @@ export function team(exposed, a, { onProgress } = {}) {
   return (a.mode === "race" ? race : debate)(adapters, a, onProgress);
 }
 
-const base = (ad, a) => ({ cwd: a.cwd, role: a.role, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background, fallback: [], review_by: "" }); // no fallback, no review: only the agents asked for
+const base = (ad, a) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background, fallback: [], review_by: "" }); // no fallback, no review: only the agents asked for
 const title = (a) => a.prompt.replace(/\s+/g, " ").slice(0, 120);
 
 function race(all, a, onProgress) {

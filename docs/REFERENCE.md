@@ -89,8 +89,9 @@ Tool parameters (same in both directions):
 | `role` | A brief put before the prompt: see [Roles](#roles). |
 | `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
 | `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). Read-only again unless `write=true`; a Codex session started with `write=true` needs it again. A write session continues in its own folder. |
-| `effort` | Reasoning effort, capped by your `max_effort` setting. |
-| `model` | Claude and Gemini: e.g. `sonnet` or `haiku`; for Gemini, a name from `agy models`. |
+| `level` | How hard the task is: `quick`, `standard` or `deep`. Sets the model and effort: see [Levels](#levels). |
+| `effort` | Reasoning effort, in place of the level's. Capped by your `max_effort` setting. |
+| `model` | Model, in place of the level's: e.g. `sonnet` or `haiku` for Claude, a name from `agy models` for Gemini. |
 | `subagents` | Codex only: let Codex start its own sub-agents. |
 | `timeout_s` | Time limit, capped by your settings. |
 | `background` | Return a `job_id` at once; get the result later with `get_job`. |
@@ -109,6 +110,21 @@ More tools, in every server:
 - `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, what an earlier write, patch or worktree job changed, and answers KEEP, FIX or DISCARD with the problems at file:line. By default the reviewer is not the author. `review_by` does the same automatically, right after the write.
 - `list_jobs`: running and recent jobs of every conversation.
 - `get_job(job_id, wait_s?, offset?, cancel?)`: waits for a background job (single, ask_all or swarm), reads the rest of a long answer, or cancels a job, even one started by another conversation.
+
+### Levels
+
+The agent that leads picks a `level` for each task. Without one, a call is `standard`.
+
+| Level | For | Effort | Claude | Codex | Others |
+|---|---|---|---|---|---|
+| `quick` | Lookups, simple questions, mechanical edits | `low` | `haiku` | newest `luna` model of your account | default model |
+| `standard` | Ordinary coding, tests, everyday reviews | your `effort` setting | default model | default model | default model |
+| `deep` | Hard bugs, security, architecture | `high`, or `max_effort` if lower | `opus` | newest `astra` model of your account | default model |
+
+- `max_effort` is `medium` by default, so `deep` uses a stronger model but no more than medium effort. To allow more: `brighella config set max_effort high`.
+- To choose the models yourself: `brighella config set claude.model_deep sonnet`, or `model_quick`. When `model` is set and these are not, `model` is used at every level.
+- A continued session keeps its first model.
+- The footer, `brighella watch` and `brighella usage` show what was used. Claude, Codex, Grok and Copilot report their model; for Gemini and Mistral it is the one asked for, or the one in their settings. The effort is the one asked for, except for Codex, which reports it.
 
 ### Roles
 
@@ -131,11 +147,14 @@ More tools, in every server:
 Watch and measure:
 
 ```sh
-brighella watch          # local page (127.0.0.1, random token): running jobs, last step, swarm tasks, answers, stats, stop button
-brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, per agent (--days N, --json)
+brighella watch          # local page (127.0.0.1, random token): running jobs, model and effort, last step, swarm tasks, answers, stats, stop button
+brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, models, per agent (--days N, --json)
+brighella open <job_id>  # go on by hand with the session of a call, in the agent's own CLI
 ```
 
-Each answer ends with a footer: files changed (for write calls), tokens or cost, `job_id`, `session_id`.
+`brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
+
+Each answer ends with a footer: files changed (for write calls), model, effort and level, tokens or cost, `job_id`, `session_id`.
 
 ## What the called agent may do
 
@@ -216,6 +235,8 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `subagents` | `false` | Codex only: sub-agents by default. |
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
 | `model` | CLI default | Default model. |
+| `model_quick`, `model_deep` | see [Levels](#levels) | Models of `quick` and `deep` calls. |
+| `archive_sessions` | `true` | Codex only: archive the sessions Brighella starts, so that they stay out of your Codex list. |
 | `max_calls_per_hour`, `max_calls_per_day` | none | Cap per agent, all conversations together. |
 | `max_parallel` | `3` | Most agent calls an `ask_all`, `ask_swarm` or `ask_team` runs at once. |
 | `swarm_worktree` | `true` | Swarm write tasks in the same repo get their own worktree. |

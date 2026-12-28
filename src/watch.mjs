@@ -85,7 +85,7 @@ h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(-
 .st-running { color:var(--run); } .st-done { color:var(--ok); } .st-failed, .st-lost { color:var(--bad); } .st-cancelled, .st-timeout { color:var(--acc); }
 .title { margin:6px 0 4px; font-weight:600; word-break:break-word; }
 .step { color:var(--mute); font-size:13px; word-break:break-word; }
-.kids { margin-top:8px; display:grid; gap:4px; font-size:13px; }
+.kids { margin-top:8px; display:grid; gap:4px; font-size:13px; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
 button { font:inherit; border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:7px; padding:3px 10px; cursor:pointer; }
 button:hover { border-color:var(--acc); color:var(--acc); }
 table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
@@ -98,7 +98,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:var(--card); borde
 <header><h1>Brighella</h1><span>watch, v__VERSION__</span><span id="clock"></span></header>
 <main>
   <section><h2>Running</h2><div id="running" class="cards"></div></section>
-  <section><h2>Recent</h2><table><thead><tr><th>Job</th><th>Status</th><th>Agent</th><th>Mode</th><th>Task</th><th class="n">Duration</th><th class="n">Started</th></tr></thead><tbody id="recent"></tbody></table></section>
+  <section><h2>Recent</h2><table><thead><tr><th>Job</th><th>Status</th><th>Agent</th><th>Model, effort</th><th>Mode</th><th>Task</th><th class="n">Duration</th><th class="n">Started</th></tr></thead><tbody id="recent"></tbody></table></section>
   <section id="answerBox" hidden><h2 id="answerTitle">Answer</h2><pre id="answer"></pre></section>
   <section><h2>Usage, last 7 days</h2><div id="stats"></div></section>
 </main>
@@ -114,6 +114,7 @@ async function show(id) {
   catch (e) { $("answer").textContent = "(" + e.message + ")"; }
   $("answerTitle").textContent = "Answer of job " + id; $("answerBox").hidden = false; $("answerBox").scrollIntoView({ behavior: "smooth" });
 }
+const used = (j) => j.level ? esc(j.model || "CLI default") + ' <span class="tag" title="reasoning effort">' + esc(j.effort || "default") + '</span>' : "";
 function render(s) {
   const byId = Object.fromEntries(s.jobs.map((j) => [j.id, j]));
   const top = s.jobs.filter((j) => !j.group || !byId[j.group]);
@@ -122,19 +123,19 @@ function render(s) {
     const kids = (j.children || []).map((c) => byId[c]).filter(Boolean);
     return '<div class="card"><div class="top"><span><b>' + esc(j.agent) + '</b> <span class="tag">' + esc(j.mode || j.kind) + '</span></span>' +
       '<span class="st-running">' + dur(s.now - j.started) + '</span></div>' +
-      '<div class="title">' + esc(j.title) + '</div><div class="step">' + esc(j.progress || "starting") + '</div>' +
+      (used(j) ? '<div class="step">' + used(j) + ' <span class="tag" title="level">' + esc(j.level) + '</span></div>' : "") + '<div class="title">' + esc(j.title) + '</div><div class="step">' + esc(j.progress || "starting") + '</div>' +
       (j.cwd ? '<div class="step">' + esc(j.cwd) + '</div>' : "") +
-      (kids.length ? '<div class="kids">' + kids.map((k) => '<div><span class="st-' + esc(k.status) + '">' + esc(k.status) + '</span> ' + esc(k.agent) + ': ' + esc(k.progress || k.title) + '</div>').join("") + '</div>' : "") +
+      (kids.length ? '<div class="kids">' + kids.map((k) => '<div><span class="st-' + esc(k.status) + '">' + esc(k.status) + '</span> ' + esc(k.agent) + ' ' + used(k) + ': ' + esc(k.progress || k.title) + '</div>').join("") + '</div>' : "") +
       '<div style="margin-top:10px"><button onclick="stop(\\'' + j.id + '\\')">Stop</button></div></div>';
   }).join("") : '<div class="empty">Nothing running.</div>';
   const recent = top.filter((j) => j.status !== "running").slice(0, 40);
   $("recent").innerHTML = recent.length ? recent.map((j) =>
-    '<tr class="click" onclick="show(\\'' + j.id + '\\')"><td>' + esc(j.id) + '</td><td class="st-' + esc(j.status) + '">' + esc(j.status) + '</td><td>' + esc(j.agent) + '</td><td>' + esc(j.mode || j.kind) +
+    '<tr class="click" onclick="show(\\'' + j.id + '\\')"><td>' + esc(j.id) + '</td><td class="st-' + esc(j.status) + '">' + esc(j.status) + '</td><td>' + esc(j.agent) + '</td><td>' + (used(j) || (j.children || []).map((c) => byId[c]).filter((k) => k && k.level).map((k) => '<div>' + esc(k.agent) + ': ' + used(k) + '</div>').join("") || "-") + '</td><td>' + esc(j.mode || j.kind) +
     '</td><td>' + esc(j.title) + (j.error ? '<div class="step">' + esc(String(j.error).slice(0, 200)) + '</div>' : "") + '</td><td class="n">' + (j.ended ? dur(j.ended - j.started) : "-") +
-    '</td><td class="n">' + dur(s.now - j.started) + ' ago</td></tr>').join("") : '<tr><td colspan="7" class="empty">No jobs yet.</td></tr>';
+    '</td><td class="n">' + dur(s.now - j.started) + ' ago</td></tr>').join("") : '<tr><td colspan="8" class="empty">No jobs yet.</td></tr>';
   const a = s.stats.agents;
-  $("stats").innerHTML = a.length ? '<table><thead><tr><th>Agent</th><th class="n">Calls</th><th class="n">OK</th><th class="n">Failed</th><th class="n">Timeouts</th><th class="n">Quota</th><th class="n">Median</th><th class="n">p90</th><th class="n">Tokens in</th><th class="n">Tokens out</th></tr></thead><tbody>' +
-    a.map((x) => '<tr><td>' + esc(x.label) + '</td><td class="n">' + x.calls + '</td><td class="n">' + Math.round(100 * x.successRate) + '%</td><td class="n">' + x.failed + '</td><td class="n">' + x.timeout +
+  $("stats").innerHTML = a.length ? '<table><thead><tr><th>Agent</th><th>Models, effort</th><th class="n">Calls</th><th class="n">OK</th><th class="n">Failed</th><th class="n">Timeouts</th><th class="n">Quota</th><th class="n">Median</th><th class="n">p90</th><th class="n">Tokens in</th><th class="n">Tokens out</th></tr></thead><tbody>' +
+    a.map((x) => '<tr><td>' + esc(x.label) + '</td><td>' + (Object.entries(x.models).sort((p, q) => q[1] - p[1]).slice(0, 4).map(([k, c]) => '<div>' + esc(k) + ' <span class="step">x' + c + '</span></div>').join("") || "-") + '</td><td class="n">' + x.calls + '</td><td class="n">' + Math.round(100 * x.successRate) + '%</td><td class="n">' + x.failed + '</td><td class="n">' + x.timeout +
       '</td><td class="n">' + x.quota + '</td><td class="n">' + (x.medianMs == null ? "-" : dur(x.medianMs)) + '</td><td class="n">' + (x.p90Ms == null ? "-" : dur(x.p90Ms)) +
       '</td><td class="n">' + x.tokensIn.toLocaleString() + '</td><td class="n">' + x.tokensOut.toLocaleString() + '</td></tr>').join("") + '</tbody></table>' : '<div class="empty">No calls in the last 7 days.</div>';
   $("clock").textContent = new Date(s.now).toLocaleTimeString();

@@ -66,11 +66,12 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 - **Any of the three can lead.** Claude Code, Codex and Antigravity each get the others as tools, and sessions can be continued.
 - **Panels and swarms:** `ask_all` for one question to everyone, `ask_swarm` for many tasks at once.
 - **Races and debates:** `ask_team` for the fastest good answer, or for agents that answer each other.
+- **The right model for each task:** `quick`, `standard` or `deep` sets the model and effort, and every answer shows what was used.
 - **Roles:** `reviewer`, `security`, `tester`, `skeptic` and more, or your own in a text file.
 - **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split`, `/brighella:jobs`.
 - **Three ways to edit:** in your folder with an undo command, as a patch, or on a separate git branch.
 - **Cross review:** on demand, or automatically after every change.
-- **Live page and numbers:** `brighella watch` to follow and stop jobs, `brighella usage` for calls, failures, time and tokens per agent.
+- **Live page and numbers:** `brighella watch` to follow and stop jobs, `brighella usage` for calls, failures, time, tokens and models per agent.
 - **Your limits:** calls per hour and per day, reasoning effort, tasks at once, forbidden paths.
 - **Light:** no dependencies, no server to host, no account to create.
 

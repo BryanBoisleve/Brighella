@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BY_TOOL } from "./agents/index.mjs";
-import { prepare, start, getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, UserError, agentBin, reviewPrompt } from "./run.mjs";
+import { prepare, start, getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, UserError, agentBin, reviewPrompt, LEVELS } from "./run.mjs";
 import { panel, swarm } from "./group.mjs";
 import { team, MODES } from "./team.mjs";
 import { pruneWorktrees } from "./worktree.mjs";
@@ -19,12 +19,13 @@ export const ADAPTERS = BY_TOOL;
 export const GROUP_TOOLS = ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs", "get_job"];
 
 const isolation = {
-  patch: { type: "boolean", description: "Edit a throwaway copy instead of your folder and return the diff, saved as a patch file to apply with git apply. Your folder is never touched." },
-  worktree: { type: "boolean", description: "Git repos only: edit a separate git worktree on branch brighella/<job>, no folder lock, the branch and patch are returned." },
-  review_by: { type: "string", enum: AGENTS, description: "After a write, patch or worktree call that changed files, send the diff to this agent for a read-only review, appended to the answer." },
-  fallback: { type: "array", items: { type: "string", enum: AGENTS }, description: "If this agent fails for quota or rate limit and changed nothing, try these agents in order." },
+  patch: { type: "boolean", description: "Edit a throwaway copy and return the diff, saved as a patch file. Your folder is never touched." },
+  worktree: { type: "boolean", description: "Git repos only: edit a separate worktree on branch brighella/<job>." },
+  review_by: { type: "string", enum: AGENTS, description: "Have this agent review the diff, read-only." },
+  fallback: { type: "array", items: { type: "string", enum: AGENTS }, description: "Agents to try, in order, on a quota error." },
 };
-const role = { type: "string", description: "Brief put before the prompt: reviewer, security, tester, skeptic, architect, simplifier, debugger, teacher, or a role of the user." };
+const role = { type: "string", description: "Ready-made brief: reviewer, security, tester, skeptic, architect, simplifier, debugger, teacher, or the user's own." };
+const level = { type: "string", enum: LEVELS, description: "How hard the task is; sets the model and effort. See the server instructions." };
 function agentTool(adapter) {
   return {
       name: adapter.tool,
@@ -35,7 +36,7 @@ function agentTool(adapter) {
           prompt: { type: "string", description: `Full instructions for ${adapter.label}.` },
           cwd: { type: "string", description: "Absolute path of the working folder." },
           write: { type: "boolean", description: "Allow editing files inside cwd (default false, also when continuing a session)." },
-          role,
+          level, role,
           web_search: { type: "boolean", description: "Allow web search (default false)." },
           session_id: { type: "string", description: `Continue an earlier ${adapter.label} session.` },
           timeout_s: { type: "number", description: "Time limit in seconds, lock wait included (default and cap from settings)." },
@@ -43,7 +44,7 @@ function agentTool(adapter) {
           ...isolation,
           ...adapter.extraSchema,
         },
-        required: ["prompt", "cwd"],
+        required: ["prompt", "cwd", "level"],
       },
   };
 }
@@ -82,13 +83,13 @@ function toolList(adapters) {
           prompt: { type: "string", description: "The question, the same for every agent." },
           cwd: { type: "string", description: "Absolute path of the working folder." },
           agents: { type: "array", items: { type: "string", enum: [...ids, ...adapters.map((a) => a.tool)] }, description: `Agents to ask, by id or tool name (default: every available one, ${ids.join(", ")}).` },
-          role,
+          level, role,
           effort: { type: "string", description: "Reasoning effort, used by the agents that accept it." },
           web_search: { type: "boolean", description: "Allow web search (default false)." },
           timeout_s: { type: "number", description: "Time limit per agent, in seconds." },
           background: { type: "boolean", description: "Return a job_id at once; read the result with get_job." },
         },
-        required: ["prompt", "cwd"],
+        required: ["prompt", "cwd", "level"],
       },
     },
     {
@@ -108,12 +109,12 @@ function toolList(adapters) {
                 prompt: { type: "string" },
                 cwd: { type: "string", description: "Absolute path." },
                 label: { type: "string", description: "Short name for the task." },
-                role: { type: "string" },
+                level: { type: "string", enum: LEVELS }, role: { type: "string" }, model: { type: "string" },
                 write: { type: "boolean" }, patch: { type: "boolean" }, worktree: { type: "boolean" },
                 review_by: { type: "string", enum: AGENTS },
                 effort: { type: "string" }, web_search: { type: "boolean" }, timeout_s: { type: "number" },
               },
-              required: ["agent", "prompt", "cwd"],
+              required: ["agent", "prompt", "cwd", "level"],
             },
           },
           max_parallel: { type: "number", description: "Most tasks at once (capped by the max_parallel setting)." },
@@ -136,11 +137,11 @@ function toolList(adapters) {
           agents: { type: "array", items: { type: "string", enum: ids }, description: "At least two (default: every available one)." },
           rounds: { type: "number", description: "debate: 2 (default) or 3." },
           patch: { type: "boolean", description: "race: each agent edits its own throwaway copy." },
-          role, effort: { type: "string" }, web_search: { type: "boolean" },
+          level, role, effort: { type: "string" }, web_search: { type: "boolean" },
           timeout_s: { type: "number", description: "Time limit of each call, in seconds." },
           background: { type: "boolean", description: "Return a job_id at once; read the result with get_job." },
         },
-        required: ["mode", "prompt", "cwd"],
+        required: ["mode", "prompt", "cwd", "level"],
       },
     },
     reviewTool(adapters),
@@ -173,6 +174,9 @@ const INSTRUCTIONS = [
   "  review_by=<agent> sends the resulting diff to another agent for review; fallback=[...] retries elsewhere on quota errors.",
   "- ask_all: the same question to several agents at once, for second opinions. Weigh the answers against the code yourself.",
   "- ask_team: mode=race for the fastest good answer, mode=debate when agents should answer each other.",
+  "- level, on every call, picks the model and effort. Choose it for each task, do not use the same one everywhere:",
+  "  quick = lookups, simple questions, mechanical edits; standard = ordinary coding, tests, everyday reviews;",
+  "  deep = hard bugs, security, architecture, reviews before a release (uses more of the user's quota). model or effort override it: only when the user asks for one.",
   "- role=<name> on any ask tool puts a ready-made brief before the prompt (reviewer, security, tester, skeptic...).",
   "- review_job: have another agent review, read-only, what an earlier write, patch or worktree job changed (verdict KEEP, FIX or DISCARD).",
   "- ask_swarm: several independent tasks in parallel. Long swarms run in the background: poll get_job with wait_s.",
@@ -260,7 +264,7 @@ export function serve(opts = {}) {
       const live = enabledAdapters();
       const reviewer = a.reviewer ? (byTool[a.reviewer] || adapters.find((x) => x.id === a.reviewer)) : (live.find((x) => x.id !== author) || live[0]);
       if (!reviewer) throw new UserError(`review_job: unknown reviewer ${a.reviewer} (available: ${live.map((x) => x.tool).join(", ")})`);
-      const p = prepare(reviewer, { prompt, cwd, timeout_s: a.timeout_s });
+      const p = prepare(reviewer, { prompt, cwd, level: a.level, timeout_s: a.timeout_s });
       const job = start(p, { onProgress });
       inflight.set(id, job);
       try { return `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n${await job.done}`; } finally { inflight.delete(id); }

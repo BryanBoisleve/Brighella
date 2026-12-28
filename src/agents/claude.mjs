@@ -26,8 +26,8 @@ export default {
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Effort level (default from settings, capped by max_effort)." },
-    model: { type: "string", description: "Claude model, e.g. sonnet to save quota. Default from settings." },
+    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+    model: { type: "string", description: "e.g. haiku, sonnet, opus." },
   },
 
   capabilities(bin) {
@@ -85,6 +85,7 @@ export default {
     let ev;
     try { ev = JSON.parse(line); } catch { return null; }
     if (ev.session_id && !st.sessionId) st.sessionId = ev.session_id;
+    if (ev.type === "system" && ev.subtype === "init" && ev.model) st.model = ev.model;
     if (ev.type === "result") {
       st.final = typeof ev.result === "string" ? ev.result : st.final;
       st.usage = { ...(ev.usage || {}), cost: ev.total_cost_usd, turns: ev.num_turns };
@@ -105,6 +106,9 @@ export default {
     }
     return null;
   },
+
+  levelModel: (level) => (level === "quick" ? "haiku" : "opus"),
+  openArgs: (o) => ["--resume", o.sessionId],
 
   finalText(st) { return st.final || ""; },
 

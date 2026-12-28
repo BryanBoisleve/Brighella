@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fake Codex CLI for tests. Behaviour from env: FAKE_MS, FAKE_WRITE, FAKE_OUT_CHARS, FAKE_FAIL,
 // FAKE_ARGS_FILE (appends argv as JSON), FAKE_CHILD_PID_FILE (spawns a long-lived child).
-import { writeFileSync, appendFileSync } from "node:fs";
+import { writeFileSync, appendFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -27,12 +27,29 @@ if (args[0] === "app-server" && process.env.FAKE_HOOK_TRUST) {
   }
   process.exit(0);
 }
+// Sessions as Codex keeps them: sessions/Y/M/D, or archived_sessions. An archived one cannot be resumed.
+const H = process.env.CODEX_HOME || ".", DAY = join(H, "sessions", "2026", "12", "28"), ARCH = join(H, "archived_sessions");
+const file = (id) => `rollout-${id}.jsonl`;
+if (args[0] === "archive" || args[0] === "unarchive") {
+  if (args.includes("--help")) { console.log(`${args[0] === "archive" ? "Archive" : "Unarchive"} a saved session by id or session name`); process.exit(0); }
+  const [from, to] = args[0] === "archive" ? [DAY, ARCH] : [ARCH, DAY];
+  if (!existsSync(join(from, file(args[1])))) process.exit(1);
+  mkdirSync(to, { recursive: true });
+  renameSync(join(from, file(args[1])), join(to, file(args[1])));
+  process.exit(0);
+}
 if (args[0] !== "exec") process.exit(0);
 const out = args[args.indexOf("-o") + 1];
 const resumed = args[1] === "resume" ? args[2] : null;
 const cdIdx = args.indexOf("-C");
 const cwd = cdIdx > -1 ? args[cdIdx + 1] : process.cwd();
 const id = resumed || randomUUID();
+if (resumed && existsSync(join(ARCH, file(id)))) { console.error(`session ${id} is archived`); process.exit(1); }
+if (process.env.CODEX_HOME) {
+  mkdirSync(DAY, { recursive: true });
+  const opt = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : null);
+  appendFileSync(join(DAY, file(id)), JSON.stringify({ type: "turn_context", payload: { model: opt("-m") || "gpt-default", effort: opt("--effort") } }) + "\n");
+}
 console.log(JSON.stringify({ type: "thread.started", thread_id: id }));
 console.log(JSON.stringify({ type: "item.started", item: { type: "command_execution", command: "ls -la" } }));
 if (process.env.FAKE_CHILD_PID_FILE) {

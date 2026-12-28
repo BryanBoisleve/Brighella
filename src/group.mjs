@@ -106,7 +106,7 @@ export function panel(exposed, a, { onProgress } = {}) {
   if (!adapters.length) throw new UserError("ask_all: no agent is available (all turned off?).");
   const items = adapters.map((ad) => ({
     label: ad.label, adapter: ad,
-    args: { prompt: a.prompt, cwd: a.cwd, role: a.role, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background },
+    args: { prompt: a.prompt, cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background },
   }));
   const header = `ask_all: the same question went to ${adapters.map((x) => x.label).join(", ")}, read-only. ` +
     "Compare the answers, check each claim against the code, and say where they disagree.";
@@ -136,7 +136,7 @@ export function swarm(exposed, a, { onProgress } = {}) {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
       adapter: ad,
       args: {
-        prompt: t.prompt, cwd: t.cwd, role: t.role, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
+        prompt: t.prompt, cwd: t.cwd, role: t.role, level: t.level, model: t.model, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
         effort: fitEffort(ad, t.effort), web_search: !!t.web_search, review_by: t.review_by, timeout_s: t.timeout_s ?? a.timeout_s,
         background: !!a.background,
       },

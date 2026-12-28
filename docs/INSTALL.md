@@ -186,6 +186,7 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 | Codex: `/hooks` shows 0 installed under `PreToolUse` | That Codex window was opened before `setup`, or `setup` ran without `--hook`. Quit Codex, reopen it, look again. Still 0: an old Codex daemon may be running. `codex app-server daemon restart` restarts it (it may interrupt running Codex work, so ask first), then reopen Codex. |
 | `doctor`: `lock hook installed but not active` | The user has not trusted the hook, or it changed with an update: `/hooks` in Codex (step 6). |
 | `setup` reports an older bridge (`codex-bridge`, `claude-bridge`) | A previous, unrelated bridge is registered. Ask the user before removing it (`claude mcp remove -s user codex-bridge`, `codex mcp remove claude-bridge`). |
+| Codex: `Could not load saved permission profile brighella` | That session was started by Brighella and opened from the Codex list. Open it with `brighella open <job_id or session_id>`. Since 0.5.1 these sessions stay out of the list. |
 | A call returns `Folder busy` | Another conversation has an agent writing in that folder. Wait, or work in another folder. |
 | A Gemini call returns `Gemini stopped before finishing` | Gemini tried something Brighella does not allow in that mode (a write in a read-only call, or outside `cwd`). Retry with `write=true`, or narrow the task. |
 | A call returns `Refused: this is a nested call` | An agent called by Brighella tried to call another agent. Intended: only the master calls agents. |

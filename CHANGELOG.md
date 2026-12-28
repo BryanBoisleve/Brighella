@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.1
+
+**The right model and effort for each task**
+- `level` on every ask tool: `quick`, `standard` or `deep`. The agent that leads picks it for each task, and it sets the model and effort of the called agent. Your own `model` setting is kept, and `max_effort` still caps the effort.
+- New settings `model_quick` and `model_deep`, to choose these models yourself.
+- `brighella watch`, `brighella usage`, `list_jobs` and the footer of every answer show the model, effort and level.
+- A continued session keeps the model it was started with. It used to go back to the CLI's default model.
+- `model` now also works for Codex.
+
+**Codex sessions**
+- Codex sessions started by Brighella no longer fill the Codex session list: they are archived after each call, and can still be continued. Turn it off with `archive_sessions`. Your own sessions are never archived.
+- `brighella open <job_id>` goes on by hand with the session of a call. Opening one from the Codex list failed with "Could not load saved permission profile `brighella`".
+
 ## 0.5.0
 
 **Two more agents to call**

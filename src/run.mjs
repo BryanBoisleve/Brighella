@@ -34,11 +34,11 @@ export const cancelFileOf = (id) => join(jobsDir(), `${id}.cancel`);
 export function saveMeta(job) {
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review } = job;
+    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel } = job;
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, pid: process.pid, footer: job.footer }));
+      mode, group, children, progress, review, model, effort, level, askedModel, pid: process.pid, footer: job.footer }));
     renameSync(t, f);
   } catch { /* best effort */ }
 }
@@ -164,7 +164,9 @@ export function prepare(adapter, a) {
 
   // The cap applies to what the master asks for; the user's own default is trusted.
   const allowedEfforts = adapter.extraSchema.effort.enum;
-  let effort = a.effort ?? cfg.effort;
+  const level = a.level ?? "standard";
+  if (!LEVELS.includes(level)) throw new UserError(`level must be one of ${LEVELS.join(", ")}`);
+  let effort = a.effort ?? levelEffort(level, cfg);
   if (a.effort === undefined && !allowedEfforts.includes(effort)) {
     // e.g. "max" -> Codex "xhigh", "xhigh" -> Mistral "high"
     effort = [...allowedEfforts].reverse().find((e) => EFFORTS.indexOf(e) <= EFFORTS.indexOf(effort)) || allowedEfforts[0];
@@ -204,9 +206,28 @@ export function prepare(adapter, a) {
     sessionId: a.session_id || null,
     prompt, task: a.prompt,
     subagents: a.subagents ?? cfg.subagents,
-    model: a.model ?? cfg.model,
+    model: pickLevelModel(adapter, level, cfg, a), level,
     args: a,
   };
+}
+
+// quick, standard or deep: how much model and effort a task deserves. An explicit model or effort
+// wins, and max_effort still caps the effort. A model the user chose in the settings is kept.
+export const LEVELS = ["quick", "standard", "deep"];
+function levelEffort(level, cfg) {
+  const i = (e) => EFFORTS.indexOf(e);
+  if (level === "quick") return i(cfg.effort) < i("low") ? cfg.effort : "low";
+  if (level === "standard") return cfg.effort;
+  const top = i(cfg.max_effort) < i("high") ? cfg.max_effort : "high"; // as far as max_effort allows
+  return i(cfg.effort) > i(top) ? cfg.effort : top;
+}
+function pickLevelModel(adapter, level, cfg, a) {
+  if (a.model) return a.model;
+  // The CLIs go back to their default model when a session is continued: ask again for the first one.
+  const before = a.session_id && listJobs({ limit: Infinity, all: true }).find((j) => j.agent === adapter.id && j.sessionId === a.session_id && j.level);
+  if (before) return before.askedModel ?? null;
+  if (level === "standard" || a.session_id) return cfg.model;
+  return cfg[`model_${level}`] ?? cfg.model ?? adapter.levelModel?.(level) ?? null;
 }
 
 // Starts a job. Returns the job; job.done resolves to the result text or rejects with an Error.
@@ -290,7 +311,7 @@ async function runReview(p, job, { diff, files, cwd, leftMs }) {
   if (leftMs < 30_000) return `## Review by ${reviewer.label}\n(not run: no time left in this call. Ask for it with review_job job_id="${job.id}")`;
   let rp;
   try {
-    rp = prepare(reviewer, { prompt: autoReviewPrompt(p.adapter.label, p.task, diff, files), cwd, write: false, timeout_s: leftMs / 1000 });
+    rp = prepare(reviewer, { prompt: autoReviewPrompt(p.adapter.label, p.task, diff, files), cwd, write: false, level: p.level, timeout_s: leftMs / 1000 });
   } catch (e) { return `## Review by ${reviewer.label}\n(not run: ${e.message})`; }
   const child = start(rp, { group: job.id });
   job.reviewer = child; // not job.review, which holds what review_job needs
@@ -345,6 +366,13 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     };
     const caps = adapter.capabilities(p.bin);
     const args = adapter.build(o, caps);
+    // Shown while it runs as it was asked, then as the CLI reports it. null: the CLI's own default.
+    job.level = p.level;
+    job.askedModel = p.model;
+    job.model = p.model || adapter.defaultModel?.() || null;
+    job.effort = adapter.effortUsed ? adapter.effortUsed(o, caps) : caps.effort === false ? null : p.effort;
+    saveMeta(job);
+    const toArchive = p.sessionId ? !!adapter.beforeResume?.(p.bin, p.sessionId, caps) : cfg.archive_sessions;
     const env = { ...process.env, ...(adapter.env?.(o) || {}), BRIGHELLA_DEPTH: String(p.depth + 1), BRIGHELLA_JOB: job.id };
     delete env.CLAUDECODE; // a nested `claude -p` refuses to start otherwise
 
@@ -357,6 +385,9 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     release.setAgent?.(proc.pid);
     const r = await proc.done;
     adapter.afterRun?.(st, r);
+    if (st.model) job.model = st.model;
+    if (st.effort) job.effort = st.effort;
+    if (toArchive && st.sessionId) adapter.archive?.(p.bin, st.sessionId, caps);
     const answer = adapter.finalText(st, outFile).trim();
 
     let ch = null, changedText = "";
@@ -393,7 +424,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     const quota = failed && (adapter.isQuotaError ? adapter.isQuotaError(tail, st) : quotaLike(tail));
     const status = r.cancelled ? "cancelled" : r.timedOut ? "timeout" : failed ? "failed" : "ok";
     log("info", { event: "call", agent: adapter.id, job: job.id, status, quota, ms: Date.now() - t0, waitedMs: waited, code: r.code,
-      timedOut: r.timedOut, cancelled: r.cancelled, write: p.write, mode: job.mode, webSearch: p.webSearch, effort: p.effort,
+      timedOut: r.timedOut, cancelled: r.cancelled, write: p.write, mode: job.mode, webSearch: p.webSearch, model: job.model, effort: job.effort, level: p.level,
       resumed: !!p.sessionId, background: p.background, changed: nChanged, usage: st.usage }, cfg.log_level);
 
     const ids = `job_id: ${job.id}\n[session_id: ${st.sessionId ?? "unknown"}]`;
@@ -415,7 +446,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     }
 
     let full = answer || `(${adapter.label} returned no final message)`;
-    const footer = [changedText, adapter.usageText(st), ids].filter(Boolean).join("\n");
+    const footer = [changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
     job.footer = footer;
     saveOutput(job.id, full); // before the review: a cancelled or slow review never loses the answer
     if (p.reviewBy && nChanged > 0 && !job.cancelRequested) {
@@ -437,6 +468,8 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
+
+export const modelText = (j) => `model: ${j.model || "CLI default"}, effort: ${j.effort || "CLI default"}${j.level ? `, level: ${j.level}` : ""}`;
 
 export function page(full, offset, max, id, footer) {
   const part = full.slice(offset, offset + max);
@@ -514,6 +547,7 @@ export function formatJobList(list) {
     const dur = m.ended ? `${Math.round((m.ended - m.started) / 1000)} s` : `running ${ago(m.started)}`;
     const kids = m.children?.length ? `, ${m.children.length} tasks` : "";
     return `${m.id}  ${String(m.status).padEnd(9)} ${String(m.agent).padEnd(8)} ${String(m.mode || m.kind || "").padEnd(8)} ${dur}${kids}, started ${ago(m.started)} ago` +
+      (m.level ? `, ${modelText(m)}` : "") +
       `\n          ${m.title || ""}${m.cwd ? `  [${m.cwd}]` : ""}${m.progress && m.status === "running" ? `\n          last step: ${m.progress}` : ""}`;
   }).join("\n");
 }

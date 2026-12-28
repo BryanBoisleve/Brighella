@@ -76,7 +76,7 @@ Il suffit de demander, dans l'un ou l'autre :
 
 > Utilise ask_claude pour écrire les tests de parser.py, avec l'écriture autorisée.
 
-Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `write` (écriture dans `cwd`, défaut false) ; `web_search` (défaut false) ; `session_id` pour reprendre une session ; `effort`, plafonné par `max_effort` ; `model` (Claude, Gemini, Mistral) ; `subagents` (Codex) ; `timeout_s` ; `background` pour obtenir un `job_id` tout de suite et lire le résultat avec `get_job`.
+Paramètres (identiques dans les deux sens) : `prompt` et `cwd` obligatoires ; `write` (écriture dans `cwd`, défaut false) ; `web_search` (défaut false) ; `session_id` pour reprendre une session ; `level`, `effort` et `model` (voir plus bas) ; `subagents` (Codex) ; `timeout_s` ; `background` pour obtenir un `job_id` tout de suite et lire le résultat avec `get_job`.
 
 Nouveaux paramètres :
 
@@ -96,6 +96,16 @@ Outils en plus, dans chaque serveur :
 - `list_jobs` : les jobs en cours et récents de toutes les conversations.
 - `get_job(job_id, wait_s?, offset?, cancel?)` : attend un job (simple, ask_all ou swarm), lit la suite d'une longue réponse, ou l'annule, même lancé par une autre conversation.
 
+Niveaux : l'agent qui dirige choisit un `level` pour chaque tâche, qui fixe le modèle et l'effort de l'agent appelé.
+
+| Niveau | Pour | Effort | Claude | Codex | Autres |
+|---|---|---|---|---|---|
+| `quick` | Recherches, questions simples, modifications mécaniques | `low` | `haiku` | le `luna` le plus récent de ton compte | modèle par défaut |
+| `standard` (défaut) | Code courant, tests, relectures ordinaires | ton réglage `effort` | modèle par défaut | modèle par défaut | modèle par défaut |
+| `deep` | Bugs difficiles, sécurité, architecture | `high`, ou `max_effort` s'il est plus bas | `opus` | l'`astra` le plus récent de ton compte | modèle par défaut |
+
+`max_effort` vaut `medium` au départ : pour aller plus haut, `brighella config set max_effort high`. `effort` et `model` remplacent le choix du niveau pour un appel. Pour choisir les modèles toi-même : `model_quick` et `model_deep` ; si seul `model` est réglé, il sert à tous les niveaux. Une session reprise garde son premier modèle. Pour Gemini et Mistral, le modèle affiché est celui demandé ou celui de leurs réglages, car leur CLI ne l'indique pas.
+
 Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
 
 Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:patch`, `/brighella:split` et `/brighella:jobs`.
@@ -103,9 +113,12 @@ Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : 
 Suivre et mesurer :
 
 ```sh
-brighella watch   # page locale (127.0.0.1, jeton aléatoire) : jobs en cours, dernière étape, tâches, réponses, stats, bouton stop
-brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens et coût, par agent (--days N, --json ; alias : stats)
+brighella watch   # page locale (127.0.0.1, jeton aléatoire) : jobs en cours, modèle et effort, dernière étape, tâches, réponses, stats, bouton stop
+brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens, coût et modèles, par agent (--days N, --json ; alias : stats)
+brighella open <job_id>   # reprend à la main la session d'un appel, dans la CLI de l'agent
 ```
+
+Les sessions Codex lancées par Brighella sont archivées après chaque appel, pour ne pas remplir ta liste Codex (réglage `archive_sessions`). Elles peuvent toujours être reprises. `brighella open` les rouvre avec les bons droits, en lecture seule sauf avec `--write`. Ouvertes depuis la liste de Codex, elles échouent avec « Could not load saved permission profile `brighella` ».
 
 ## Ce que l'agent appelé peut faire
 
