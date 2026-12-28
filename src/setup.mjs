@@ -17,7 +17,7 @@ import { AGENT_LIST as ALL, BY_ID, MASTERS } from "./agents/index.mjs";
 // Masters first (the order setup reports them in), then called-only agents.
 const AGENT_LIST = [BY_ID.claude, BY_ID.codex, BY_ID.gemini, ...ALL.filter((a) => !MASTERS.includes(a.id))];
 const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)", grok: "Grok (Grok Build CLI)", copilot: "GitHub Copilot (Copilot CLI)" };
-const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "run_recipe", "review_job", "list_jobs"];
+const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "ask_auto", "run_recipe", "review_job", "list_jobs"];
 
 export const SERVER = "brighella";
 const REVIEW_CMD = "review-hook";

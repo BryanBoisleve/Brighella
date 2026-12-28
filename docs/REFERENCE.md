@@ -27,7 +27,7 @@ npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
 npx brighella@latest doctor    # check that everything is in place
 ```
 
-`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.0.1`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.1.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -113,17 +113,18 @@ Tool parameters (same in both directions):
 | `images` | Up to 5 images (png, jpg, gif, webp), as absolute paths. `deny_paths` applies. |
 | `short` | The answer comes back as a summary; `get_job` gives the whole of it. |
 | `preview` | Sends nothing: shows the agent, model, effort, rights and size, and warns when the prompt looks like it holds a key. |
-| `wait_on_quota` | With `background`: if the quota is used up, wait for it to come back and go on, `quota_wait_max_h` at most. The job stops waiting if its CLI is closed; replay it from `brighella watch`. |
+| `wait_on_quota` | With `background`: if the quota is used up, wait for it to come back and go on, `quota_wait_max_h` at most. Your `fallback` setting is then not used; agents named in the call with `fallback` still go first. The job stops waiting if its CLI is closed; replay it from `brighella watch`. |
 
 More tools, in every server:
 
 - `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the others.
-- `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when `allow_background` is on and there are more tasks than that.
+- `ask_auto(prompt, cwd, level, kind, ...)`: one task for the agent that did best on your own work: see [Bench and automatic choice](#bench-and-automatic-choice). `kind` is `fix`, `feature`, `review`, `test`, `docs` or `question`. It also takes `role`, `write`, `patch`, `worktree`, `expect`, `preview` and `background`.
+- `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. `agent` can be `"auto"`. It runs in the background when `allow_background` is on and there are more tasks than that.
 - `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder. Without `background=true`, the whole of it must fit in `max_timeout_s`. `preview` works here too.
   - `mode="race"`: all start at once (at most `max_parallel`), the first good answer wins, the others are stopped. With `patch=true`, the first diff wins. The stopped agents still used some quota.
   - `mode="debate"`: 2 to 4 agents answer, then each reads the others' answers and says what it keeps or changes. `rounds` is 2 (default) or 3. It costs agents x rounds calls.
   - `mode="jury"`: 2 to 4 agents answer (or make a patch, with `patch=true`), then mark each other's answers from 0 to 10 for being correct, complete and simple, without knowing who wrote what. An agent's mark for itself is not counted. Brighella computes the ranking and says when it is a tie. It costs agents x 2 calls.
-  - `mode="relay"`: steps in order, each one reading the results before it. By default plan, code, review; or give `steps`, 2 to 6 of `{ agent, prompt, role?, level?, write? }`. In a git repo the steps share a worktree on a branch of its own. A failed step stops the relay and keeps what was done.
+  - `mode="relay"`: steps in order, each one reading the results before it. By default plan, code, review; or give `steps`, 2 to 6 of `{ agent, prompt, role?, level?, write?, pause? }`, where `agent` can be `"auto"`. In a git repo the steps share a worktree on a branch of its own. A failed step stops the relay and keeps what was done. To approve the plan, or to go on after a stop: see [Relays that wait](#relays-that-wait).
 - `run_recipe(name, input?, cwd)`: see [Recipes](#recipes).
 - `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, what an earlier write, patch or worktree job changed, and answers KEEP, FIX or DISCARD with the problems at file:line. By default the reviewer is not the author. `review_by` does the same automatically, right after the write.
 - `list_jobs`: running and recent jobs of every conversation.
@@ -149,6 +150,50 @@ The agent that leads picks a `level` for each task. Without one, a call is `stan
 `expect` takes a list of points, such as `["parse('') returns null", "no new dependency"]`. When the agent is done, another one checks each point against the answer and the diff, read-only, and gives `PASS` or `FAIL` with a reason. A point without a clear verdict counts as `NOT CHECKED`, never as met. If a point fails, the agent gets the list and continues its session, `max_tries` times in all. The answer starts with the table, including what is still not met. The checker is `review_by` if you set it, or else the first other agent installed.
 
 It is the opinion of a second model, not a proof: it runs no test.
+
+### Bench and automatic choice
+
+Which agent is best at *your* work? Give each of them the same tasks, from the same code, and count.
+
+```sh
+brighella bench add <job_id> --name fix-dates --expect "parse('') returns null"
+brighella bench add <job_id> --test "npm test" --protect test      # judged by a command of yours
+brighella bench add --prompt "Where is the cache cleared?" --kind question --expect "names src/cache.mjs"
+brighella bench run                       # every task, on every agent: the number of calls is shown first
+brighella bench run fix-dates --agents codex,gemini --level deep
+brighella bench                           # tasks and results. Also: show, remove, results --json
+```
+
+- `add` takes the request of an earlier job and the code it started from (its commit is kept until `remove`). For a read-only job, whose code is not recorded, that is the folder as it is now: name another start with `--commit`. **Keep as a test** on the watch page does the same, without a test command.
+- With `--test`, the command decides: exit code 0 passes. It runs on the starting code first: when it already passes there, cannot run or hits its time limit, the task is left out and no call is made. `--protect` puts files back as they were before the test, so that no agent passes by changing them. A test command needs `bench_commands=true` and your approval in the terminal: read [SECURITY.md](../SECURITY.md#the-bench-and-its-test-commands) first.
+- Without `--test`, another agent checks each `--expect` point. A point it could not check is not a pass.
+- An agent that runs out of time or changes nothing fails the task. One that is out of quota is not counted.
+- One result counts per agent and task, the last one. Changing a task drops its old results. A run makes at most `bench_max_calls` calls (30), checks included.
+- No agent can start the bench: it is only in the terminal and on the watch page.
+
+`ask_auto` leaves out the agents that are off, that lead, that cannot do the task, or that are known to be out of quota. It then compares the others on the bench tasks of this `kind`, or on the whole bench, or on reviews and `expect` points of the last 90 days. It uses the first of these where two agents have at least 3 results each (for the bench: on the same tasks), and prefers the faster one when they are equal. An agent with fewer results ranks in the middle: after a good one, before one that mostly fails. Without enough results it keeps the usual order and says so. The next agents take over on a quota error. No model is called to choose, and `preview` shows the choice. A handful of results is a hint, not a proof: the counts are always given.
+
+### Relays that wait
+
+With `approve_plan=true`, or `pause: true` on a step (which stops *before* the next one), a relay stops, shows what was done and waits. You then go on in one of these ways:
+
+- tell your agent, which calls `ask_team` with `mode="relay"`, `resume=<job_id>` and what you said as `note`;
+- `brighella resume <job_id> "keep it small"`, with `--plan file` to replace the last step by your version;
+- the watch page, where the plan can be edited.
+
+A relay that was cut (terminal closed, computer switched off, quota used up, failed step) goes on the same way, from its last finished step. What a step had written when it was cut is taken out of the worktree and kept under `refs/brighella/<job>-interrupted`. It cannot go on when its worktree is gone or was changed since, or while it is still running. With `keep_prompts=false`, only a relay that waits for you or that was cut can go on, not one whose step failed.
+
+### Project memory
+
+A short text (4,000 bytes at most) that every agent gets with each call on the project: how to run the tests, what not to touch, the conventions.
+
+```sh
+cd my-project
+brighella memory add "Tests run with npm test. Never edit dist/."
+brighella memory            # show. Also: edit, forget <line>, forget --all
+```
+
+It is kept in `~/.config/brighella/memory/`, outside the repository, and is shared by the project's worktrees. Agents that mark answers in a jury do not get it. With `memory_suggest=true`, an agent can end its answer with a suggestion. It waits, unused, until you say `brighella memory accept <id>` or `reject <id>`, or press the button on the watch page.
 
 ### Recipes
 
@@ -198,7 +243,8 @@ Yours go in `~/.config/brighella/recipes/<name>.json` (Windows: `%APPDATA%\brigh
 | `/brighella:debate <question>` | Debate between the agents. |
 | `/brighella:race <question>` | The first good answer wins. |
 | `/brighella:jury <question>` | The agents mark each other's answers, best one first. |
-| `/brighella:relay <task>` | Plan, code, review, in a worktree of its own. |
+| `/brighella:relay <task>` | Plan, code, review, in a worktree of its own. Ask to approve the plan first if you want. |
+| `/brighella:auto <task>` | The agent that did best on your own work does it. |
 | `/brighella:recipe [name] <text>` | Runs a recipe. |
 | `/brighella:patch [agent] <task>` | A change as a diff, applied only after your yes. |
 | `/brighella:split <tasks>` | Splits the work between the agents. |
@@ -209,16 +255,21 @@ Watch and measure:
 ```sh
 brighella watch          # local page (127.0.0.1, random token): see below
 brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, models, per agent (--days N, --json)
+brighella digest         # what worked, what failed and why, against the period before (--days 7, --json)
+brighella resume <job_id> # go on with a relay
 brighella open <job_id>  # go on by hand with the session of a call, in the agent's own CLI
 ```
 
-On the page of `brighella watch`, open a job to see its answer, its changes, its steps (**Play** runs through them) and what it was asked. From there:
+On the page of `brighella watch`, **Show charts** draws the calls per day, the success, speed and tokens of each agent, and the bench. Point at a bar, or reach it with the Tab key, for its numbers. Relays that wait for you are at the top; the bench and the project memory are at the bottom.
+
+Open a job to see its answer, its changes, its steps (**Play** runs through them) and what it was asked. From there:
 
 - **Apply the change** of a patch or worktree job, and **Undo the change**. Both are refused, without touching any file, when these files have changed since.
 - **Replay** it with the same agent or another one, at another level. You see the preview first. A call that edited files is replayed as a patch.
-- **Agents on your own tasks** counts, per agent and model, races and juries won, reviews that ended with KEEP, FIX or DISCARD, points of `expect` met, and changes applied. With few cases it says little: the counts are always shown.
+- **Keep as a test** adds the job to the [bench](#bench-and-automatic-choice).
+- **On your own tasks** counts, per agent and model, races and juries won, reviews that ended with KEEP, FIX or DISCARD, points of `expect` met, and changes applied. With few cases it says little: the counts are always shown.
 
-A replayed job runs inside `brighella watch`: closing it stops the job.
+A job started from the page runs inside `brighella watch`: closing it stops the job.
 
 `brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
 
@@ -317,6 +368,9 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `auto_review_per_day` | `20` | Most automatic reviews in a day. |
 | `keep_prompts` | `true` | Keep what each job was asked, to replay it. Deleted after `retention_days`. |
 | `notify` | `false` | A desktop notification when a job of more than a minute ends (Windows: as a toast; Linux: needs `notify-send`). |
+| `bench_commands` | `false` | Let `brighella bench` run the test commands you wrote and approved. |
+| `bench_max_calls` | `30` | Most calls of one bench run, checks included. |
+| `memory_suggest` | `false` | Let agents suggest a line for the [project memory](#project-memory). |
 | `max_turns` | `40` | Mistral and Grok: most turns of a run. |
 | `max_budget_usd` | none | Claude only, API billing: cap per call. |
 | `timeout_s` / `max_timeout_s` | `600` / `600` | Default and highest time limit of a call, lock wait included. |
@@ -345,7 +399,8 @@ It reads Brighella's own log (metadata only). Cost appears where the CLI reports
 | | |
 |---|---|
 | `~/.config/brighella/config.json` | settings (`$XDG_CONFIG_HOME`, or `BRIGHELLA_CONFIG_DIR`); Windows: `%APPDATA%\brighella\config.json` |
-| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job requests, steps, outputs and patches, `worktrees/`, `vibe-home/` (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`); Windows: `%LOCALAPPDATA%\brighella\state` |
+| `~/.config/brighella/bench/`, `memory/` | bench tasks, project memory |
+| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job requests, steps, outputs and patches, bench results (kept until you delete them), `worktrees/`, `vibe-home/` (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`); Windows: `%LOCALAPPDATA%\brighella\state` |
 | `~/.local/share/brighella/<version>/` | the copy started by the clients, when set up through npx (`$XDG_DATA_HOME`, or `BRIGHELLA_DATA_DIR`); Windows: `%LOCALAPPDATA%\brighella\versions\<version>` |
 
 The CLIs' own files are under your home folder on every system (`%USERPROFILE%` on Windows): `.claude\settings.json`, `.codex\config.toml`, `.gemini\...`.

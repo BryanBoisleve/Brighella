@@ -7,7 +7,7 @@ import { start, prepare, promptLimit, bareAnswer as bare, titleOf, PLAIN, UserEr
 import { openGroup, closeGroup, pickAgents, fitEffort, stepTime } from "./group.mjs";
 import { effective } from "./config.mjs";
 import { jury } from "./jury.mjs";
-import { relay, relaySteps, stepInstruction } from "./relay.mjs";
+import { relay, relaySteps, stepInstruction, previewResume } from "./relay.mjs";
 import { previewText } from "./dispatch.mjs";
 import { log } from "./log.mjs";
 
@@ -18,6 +18,8 @@ const firstLine = (e) => String(e.message || e).split("\n")[0].slice(0, 300);
 
 export function team(exposed, a, { onProgress } = {}) {
   if (!MODES.includes(a.mode)) throw new UserError(`mode must be one of ${MODES.join(", ")}`);
+  if (a.resume !== undefined && a.mode !== "relay") throw new UserError("resume is for mode=relay only");
+  if (a.mode === "relay" && a.resume) return a.preview ? previewResume(exposed, a) : relay(exposed, a, { base, onProgress });
   if (typeof a.prompt !== "string" || !a.prompt.trim()) throw new UserError("prompt is required");
   if (a.write || a.worktree) throw new UserError("ask_team never edits your folder. A race or a jury can use patch=true; otherwise use ask_<agent>.");
   if (a.patch && !["race", "jury"].includes(a.mode)) throw new UserError("patch=true is for mode=race and mode=jury only");

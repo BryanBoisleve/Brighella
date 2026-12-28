@@ -8,6 +8,7 @@ import { getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, User
 import { MODES } from "./team.mjs";
 import { launch } from "./dispatch.mjs";
 import { BUILT_IN } from "./recipes.mjs";
+import { KINDS } from "./bench.mjs";
 import { pruneWorktrees } from "./worktree.mjs";
 import { effective, AGENTS } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
@@ -17,7 +18,7 @@ import { log } from "./log.mjs";
 
 export const ADAPTERS = BY_TOOL;
 // Tools every server adds to the agent tools it exposes.
-export const GROUP_TOOLS = ["ask_all", "ask_swarm", "ask_team", "run_recipe", "review_job", "list_jobs", "get_job"];
+export const GROUP_TOOLS = ["ask_all", "ask_swarm", "ask_team", "ask_auto", "run_recipe", "review_job", "list_jobs", "get_job"];
 
 // Definitions are sent to the model at each conversation: kept short, the explanations are in
 // INSTRUCTIONS once, not in every tool.
@@ -69,6 +70,7 @@ function agentTool(adapter) {
 function toolList(adapters) {
   const labels = adapters.map((a) => a.label).join(", ");
   const agent = { type: "string", enum: adapters.map((a) => a.id) };
+  const orAuto = { type: "string", enum: [...agent.enum, "auto"] };
   return [
     ...adapters.map(agentTool),
     {
@@ -97,7 +99,7 @@ function toolList(adapters) {
             items: {
               type: "object",
               properties: {
-                agent, prompt: str(), cwd: str(), label: str("Short name."), level, role: str(), model: str(),
+                agent: orAuto, prompt: str(), cwd: str(), label: str("Short name."), level, role: str(), model: str(),
                 write: bool(), patch: bool(), worktree: bool(), review_by: agentId, expect: list(), max_tries: num(), short: bool(),
                 effort: str(), web_search: bool(), timeout_s: num(),
               },
@@ -122,11 +124,22 @@ function toolList(adapters) {
           rounds: num("debate: 2 (default) or 3."),
           patch: bool("race, jury: each agent edits its own copy."),
           steps: list("relay: your own steps, 2 to 6 (default: plan, code, review).", {
-            type: "object", properties: { agent, prompt: str(), role: str(), level, write: bool() }, required: ["agent", "prompt"],
+            type: "object", properties: { agent: orAuto, prompt: str(), role: str(), level, write: bool(), pause: bool() }, required: ["agent", "prompt"],
           }),
+          approve_plan: bool("relay: stop after the first step, for the user to approve it."),
+          resume: str("relay: job to go on with, once the user agreed."), note: str("With resume: what they said."),
           level, role, effort: str(), web_search: bool(), images: list(), preview: bool(), timeout_s: num("Per call."), background: BACKGROUND,
         },
         required: ["mode", "prompt", "cwd", "level"],
+      },
+    },
+    {
+      name: "ask_auto",
+      description: "One task for the agent that did best on the user's own work, by past results. Same options as ask_<agent>.",
+      inputSchema: {
+        type: "object",
+        properties: { prompt: str(), cwd: CWD, level, kind: { type: "string", enum: KINDS }, role: str(), write: bool(), patch: bool(), worktree: bool(), expect: list(), preview: bool(), background: BACKGROUND },
+        required: ["prompt", "cwd", "level", "kind"],
       },
     },
     {
@@ -165,9 +178,10 @@ const INSTRUCTIONS = [
   "Which tool:",
   "- ask_<agent>: one task or question. Read-only by default. write=true edits the folder (locked, checkpointed, undo command returned);",
   "  patch=true edits a throwaway copy and returns a diff to apply; worktree=true edits a separate git worktree and branch.",
+  "- ask_auto: the same as ask_<agent>, when the user names no agent: past results on their own work choose it, and the answer says why.",
   "- ask_all: the same question to several agents, for second opinions. Weigh the answers against the code yourself.",
   "- ask_team: race for the fastest good answer; debate when agents should answer each other; jury to pick the best of several answers or patches;",
-  "  relay for a plan, the code and a review by different agents.",
+  "  relay for a plan, the code and a review by different agents. approve_plan=true stops after the plan: show it, wait for the user's own answer, then resume.",
   "- ask_swarm: several independent tasks in parallel. run_recipe: a ready-made call, when the user names one or it fits.",
   "- review_job: have another agent review what an earlier job changed. list_jobs / get_job: follow, read and cancel jobs.",
   "On every call, level picks the model and effort. Choose it for each task, do not use the same one everywhere:",

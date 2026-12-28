@@ -22,7 +22,8 @@ export function replayCall(id, { agent, level } = {}) {
       for (const k of ["model", "effort", "subagents"]) delete args[k]; // names that belong to the first agent
     }
   } else {
-    if (agent) throw new UserError("Another agent can be chosen only for a call to a single agent.");
+    if (tool === "ask_auto") { args = safe(args); if (agent && BY_ID[agent]) { tool = BY_ID[agent].tool; delete args.kind; } }
+    else if (agent) throw new UserError("Another agent can be chosen only for a call to a single agent.");
     if (tool === "ask_swarm") args.tasks = args.tasks.map(safe);
   }
   if (level) args.level = level;

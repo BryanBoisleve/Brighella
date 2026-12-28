@@ -83,8 +83,9 @@ function killTree(child, sig) {
   try { process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch { /* gone */ } }
 }
 
-export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
-  const l = resolveLaunch(cmd, args);
+// shell: cmd is a command line the user wrote (bench tests), for sh or cmd.exe.
+export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine, shell = false } = {}) {
+  const l = shell ? { cmd, args: [], shell: true } : resolveLaunch(cmd, args);
   const child = spawn(l.cmd, l.args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: !isWin(), windowsHide: true, shell: l.shell });
   running.add(child);
   // Marker used to detect agent -> agent loops (see depth()).
@@ -119,6 +120,7 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine } = {}) {
     const finish = (code, err) => {
       if (timer) clearTimeout(timer);
       running.delete(child);
+      if (shell && !isWin() && child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch { /* nothing left behind */ } }
       if (marker) rmSync(marker, { force: true });
       if (buf.trim() && onLine) { try { onLine(buf); } catch { /* ignore */ } buf = ""; }
       resolve({ code, stderr: err ? stderr + String(err) : stderr, timedOut, cancelled });
@@ -146,19 +148,29 @@ export function depth() {
   return Math.max(Number.isFinite(env) ? env : 0, treeDepth);
 }
 
+// What is still alive of an agent started by a process that died: a pid, or null. The agent may be
+// gone and what it started not: they share a process group, except on Windows.
+export function alivePart(pid) {
+  if (!isWin()) { try { process.kill(-pid, 0); return pid; } catch (e) { return e.code === "EPERM" ? pid : null; } }
+  try { process.kill(pid, 0); return pid; } catch (e) { if (e.code === "EPERM") return pid; }
+  for (const [p, parent] of windowsParents()) if (parent === pid) return p;
+  return null;
+}
+
 // pid -> parent pid for the whole machine, in one call.
-function parentTable() {
-  if (isWin()) {
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
-    { encoding: "utf8", windowsHide: true, timeout: 20_000 });
-    const map = new Map();
-    for (const line of (r.stdout || "").split(/\r?\n/)) {
-      const [p, pp] = line.trim().split(/\s+/).map(Number);
-      if (p) map.set(p, pp);
-    }
-    return (pid) => map.get(pid);
+function windowsParents() {
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
+  { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  const map = new Map();
+  for (const line of (r.stdout || "").split(/\r?\n/)) {
+    const [p, pp] = line.trim().split(/\s+/).map(Number);
+    if (p) map.set(p, pp);
   }
+  return map;
+}
+function parentTable() {
+  if (isWin()) { const map = windowsParents(); return (pid) => map.get(pid); }
   return (pid) => Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
 }
 

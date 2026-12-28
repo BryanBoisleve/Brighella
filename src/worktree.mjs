@@ -64,17 +64,24 @@ function copyFolder(src, dest, denyPaths) {
 
 // Returns { kind, root, wt, agentCwd, base, branch, prefix }.
 // keep=true: a branch brighella/<job> that stays after the call (worktree=true).
-export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
+// from: a commit to start from, instead of the folder as it is (bench).
+export function isolate(cwd, job, { keep = false, denyPaths = [], from = null } = {}) {
   mkdirSync(worktreesDir(), { recursive: true });
   const wt = join(worktreesDir(), job);
   const root = gitRoot(cwd);
   const rootId = folderId(root || cwd);
   if (root) {
-    const { tree, head } = gitTree(root);
+    const { tree, head } = from ? { tree: `${from}^{tree}`, head: from } : gitTree(root);
     // The agent's own rules name these folders where they are, not in a copy.
     const hidden = deniedInside(root, denyPaths).filter((p) => git(root, ["--literal-pathspecs", "ls-tree", "-r", "--name-only", tree, "--", p]));
     if (hidden.length) throw new Error(`the copy would hold files of a denied path (${hidden.join(", ")}). Use write=true, where the path stays denied, or add it to .gitignore`);
-    const base = git(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `brighella base ${job}`], GIT_IDENTITY);
+    // An old commit can hold a file that is ignored today.
+    if (from) {
+      const held = git(root, ["ls-tree", "-r", "--name-only", "-z", from], {}, { raw: true }).split("\0").filter((p) => p && deniedName(p, denyPaths));
+      if (held.length) throw new Error(`that commit holds files of a denied path (${held.slice(0, 5).join(", ")})`);
+    }
+    const base = from || git(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `brighella base ${job}`], GIT_IDENTITY);
+    if (!from) git(root, ["update-ref", `refs/brighella/${job}-base`, base]); // not the name of the branch, which git would then confuse; kept as long as a checkpoint: the job can be benched, a relay resumed
     let prefix = "";
     try { prefix = git(cwd, ["rev-parse", "--show-prefix"]).replace(/\/$/, ""); } catch { /* root */ }
     const branch = keep ? `brighella/${job}` : null;
@@ -85,6 +92,7 @@ export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
     if (branch) refuseEscapingBranch(iso); else refuseEscaping(iso);
     return iso;
   }
+  if (from) throw new Error("starting from a commit needs a git repository");
   if (keep) throw new Error("worktree=true needs a git repository (use patch=true outside git)");
   copyFolder(cwd, wt, denyPaths);
   git(wt, ["init", "-q"]);
@@ -182,6 +190,7 @@ export function pruneWorktrees(retentionDays) {
       const m = JSON.parse(readFileSync(join(worktreesDir(), f), "utf8"));
       // A patch copy whose call was interrupted is of no use after a day.
       if (!m.keep) { if (m.created < Date.now() - 86_400_000) discard(m); continue; }
+      if (existsSync(join(jobsDir(), `${m.job}.relay.json`))) continue; // a relay that can still go on; its state expires by itself
       if (Math.max(m.created, lastUse(m.wt)) >= min) continue;
       if (existsSync(m.wt) && git(m.wt, ["status", "--porcelain"])) continue; // uncommitted work: never deleted
       discard(m);
