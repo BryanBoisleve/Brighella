@@ -230,7 +230,7 @@ test("wait_on_quota: waits, tries again, and gives up when it would take too lon
     const r = await call("ask_codex", { prompt: "x", wait_on_quota: true, background: true });
     const done = await call("get_job", { job_id: jobId(r.text), wait_s: 20 });
     assert.match(done.text, /^back[\s\S]*Waited /);
-  }, { BRIGHELLA_QUOTA_WAIT_MS: "300" });
+  }, { BRIGHELLA_QUOTA_WAIT_MS: "300", BRIGHELLA_FALLBACK: '["claude"]' }); // the usual fallback does not take over
   await withServer(s, async (call) => {
     const r = await call("ask_claude", { prompt: "x", wait_on_quota: true, background: true });
     const done = await call("get_job", { job_id: jobId(r.text), wait_s: 20 });

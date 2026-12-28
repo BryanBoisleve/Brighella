@@ -16,7 +16,7 @@ async function watching(s, f) {
     const [, base, t] = out.match(/(http:\/\/127\.0\.0\.1:\d+)\/\?t=(\w+)/);
     const raw = (path, o) => fetch(`${base}/api/${path}`, o);
     const get = async (path) => (await raw(path, { headers: { "x-brighella-token": t } })).json();
-    const post = async (path) => (await raw(path, { method: "POST", headers: { origin: base, "x-brighella-token": t } })).json();
+    const post = async (path, body) => (await raw(path, { method: "POST", headers: { origin: base, "x-brighella-token": t }, body: body && JSON.stringify(body) })).json();
     return await f({ base, t, raw, get, post });
   } finally { w.kill(); }
 }
@@ -85,6 +85,49 @@ test("replay: previewed, then run with another agent, never writing in the folde
     const off = jobId((await srv.call("ask_codex", { prompt: "secret plan", cwd: s.work })).text);
     assert.ok(!readdirSync(join(s.state, "jobs")).includes(`${off}.req.json`));
     await watching(s, async ({ post }) => assert.match((await post(`replay?id=${off}`)).error, /not on this machine/));
+  } finally { srv.kill(); }
+});
+
+test("bench, memory and relay from the page; a test command cannot come from it", async () => {
+  const s = sandbox();
+  commit(s.work);
+  const srv = server("ask_codex,ask_claude", s.env);
+  try {
+    const id = jobId((await srv.call("ask_codex", { prompt: "Where is the cache?", cwd: s.work })).text);
+    const relay = jobId((await srv.call("ask_team", { mode: "relay", prompt: "Add a search box", cwd: s.work, approve_plan: true })).text);
+    await watching(s, async ({ base, t, raw, get, post }) => {
+      for (const path of ["resume", "bench/add", "bench/run", "bench/remove", "memory", "memory/decide"])
+        for (const headers of [{ "x-brighella-token": t }, { origin: base }, { origin: "http://evil.example", "x-brighella-token": t }])
+          assert.equal((await raw(`${path}?id=${id}&t=${t}`, { method: "POST", headers, body: "{}" })).status, 403, path);
+      assert.match((await post("bench/run", "x".repeat(400_000))).error, /too long/);
+      assert.match((await raw("memory", { method: "POST", headers: { origin: base, "x-brighella-token": t }, body: "{" }).then((r) => r.json())).error, /bad request/);
+
+      assert.match((await post(`bench/add?id=${id}`, { name: "cache", expect: ["names a file"], test: "touch pwned", protect: ["x"] })).result, /Kept as "cache"/);
+      const task = JSON.parse(readFileSync(join(s.config, "bench", "cache.json"), "utf8"));
+      assert.equal(task.test, undefined);
+      assert.deepEqual(task.expect, ["names a file"]);
+      const plan = await post("bench/plan", { agents: ["codex"] });
+      assert.deepEqual([plan.tasks, plan.agents, plan.calls], [["cache"], ["Codex"], 1]);
+      assert.match((await post("bench/plan", { agents: ["nobody"] })).error, /nobody/);
+      const run = await post("bench/run", { agents: ["codex"] });
+      const ended = async (x) => { for (let i = 0; i < 200; i++) { const j = (await get("state")).jobs.find((y) => y.id === x); if (j && j.status !== "running") return j.status; await sleep(50); } };
+      assert.equal(await ended(run.id), "done");
+
+      const { key, dir } = (await get("state")).projects[0];
+      assert.equal((await post("memory", { project: key, text: "Run npm test." })).text, "Run npm test.");
+      assert.equal((await get(`memory?project=${key}`)).dir, dir);
+      assert.match((await post("memory", { project: key, text: `sk-${"a".repeat(30)}` })).error, /key or a token/);
+      assert.match((await post("memory", { project: "../../x", text: "no" })).error, /unknown project/);
+
+      assert.equal((await get("state")).jobs.find((j) => j.id === relay).resumable, true);
+      const r = await get(`relay?id=${relay}`);
+      assert.equal(r.next.n, 2);
+      assert.equal((await post(`resume?id=${relay}`, { note: "small", plan: "My own plan" })).id, relay);
+      assert.equal(await ended(relay), "done");
+      assert.match((await post(`resume?id=${relay}`, {})).error, /./);
+      assert.equal((await post("bench/remove", { name: "cache" })).ok, true);
+      assert.equal(existsSync(join(s.config, "bench", "cache.json")), false);
+    });
   } finally { srv.kill(); }
 });
 

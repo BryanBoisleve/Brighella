@@ -8,15 +8,16 @@ import { prepare, start, jobs, saveMeta, saveOutput, newJobId, watchCancelFile, 
 import { effective } from "./config.mjs";
 import { BY_ID, BY_TOOL } from "./agents/index.mjs";
 import { gitRoot } from "./worktree.mjs";
+import { choose } from "./pick.mjs";
 
 const MAX_TASKS = 50;
 
 // A group is opened, its jobs are added and removed as they run, and it is closed with a promise of
 // { ok, body, footer, error }. group.done then resolves to the text of the answer.
-export function openGroup({ kind, background, title, cwd }) {
-  const id = newJobId();
+// id, children, started: a relay that goes on.
+export function openGroup({ kind, background, title, cwd, id = newJobId(), children = [], started = Date.now() }) {
   const running = new Set();
-  const group = { id, agent: kind, kind, mode: kind, status: "running", started: Date.now(), background, cwd, title, children: [], cancelRequested: false };
+  const group = { id, agent: kind, kind, mode: kind, status: "running", started, background, cwd, title, children: [...children], cancelRequested: false };
   // Not enumerable: these are not part of the job file.
   const method = (name, value) => Object.defineProperty(group, name, { value });
   // The CLI that waits for a foreground group stops waiting a minute after max_timeout_s.
@@ -39,8 +40,9 @@ export function stepTime(group, timeoutS, agentId) {
   return Math.min(timeoutS ?? effective(agentId).values.timeout_s, left);
 }
 
-export function closeGroup(group, result) {
-  group.done = result.then(({ ok, body, footer, error }) => {
+// after: called once everything about the job is on disk.
+export function closeGroup(group, result, { after } = {}) {
+  group.done = result.then(({ ok, body, footer, error, waiting }) => {
     const foot = `${footer}${group.cancelRequested ? ", cancelled" : ""}\njob_id: ${group.id}`;
     group.chars = body.length;
     group.footer = foot;
@@ -48,10 +50,10 @@ export function closeGroup(group, result) {
     const text = page(body, 0, effective(null).values.output_max_chars, group.id, foot);
     if (group.cancelRequested) { group.status = "cancelled"; throw new Error(`Cancelled.\n\n${text}`); }
     if (!ok) { group.status = "failed"; group.error = error; throw new Error(text); }
-    group.status = "done";
+    group.status = waiting ? "waiting" : "done"; // waiting: for the user, see relay.mjs
     return text;
   }).catch((e) => { if (group.status === "running") { group.status = "failed"; group.error = e.message; } throw e; })
-    .finally(() => { group.ended = Date.now(); saveMeta(group); recordEvent(group.id, group.status); forgetEvents(group.id); finished(group); });
+    .finally(() => { group.ended = Date.now(); saveMeta(group); recordEvent(group.id, group.status); forgetEvents(group.id); finished(group); after?.(); });
   group.done.catch(() => {});
   return group;
 }
@@ -66,6 +68,7 @@ export function startGroup({ kind, items, maxParallel, background, onProgress, t
     if (group.cancelRequested) { results[i] = { label: it.label, error: "cancelled before start" }; return; }
     let p;
     try { p = prepare(it.adapter, { ...it.args, timeout_s: stepTime(group, it.args.timeout_s, it.adapter.id) }); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
+    p.chosen = it.why;
     const job = start(p, { group: group.id, onProgress: (m) => onProgress?.(`${it.label}: ${m}`) });
     group.add(job);
     try { results[i] = { label: it.label, id: job.id, text: await job.done }; }
@@ -103,6 +106,13 @@ function pick(exposed, id, where) {
   const ok = available(exposed);
   if (!ad || !ok.includes(ad)) throw new UserError(`${where}: agent "${id}" is not available here (available: ${ok.map((a) => a.id).join(", ") || "none"}).`);
   return ad;
+}
+
+// "auto": the one the user's own results favour (pick.mjs).
+export function pickAgent(exposed, id, where, a = {}) {
+  if (id !== "auto") return { ad: pick(exposed, id, where) };
+  const { order: [ad], why } = choose(available(exposed), a);
+  return { ad, why };
 }
 
 // Agents named by the caller, or every available one.
@@ -143,11 +153,11 @@ export function swarm(exposed, a, { onProgress } = {}) {
 
   const items = tasks.map((t, i) => {
     if (!t || typeof t !== "object") throw new UserError(`tasks[${i}] must be an object`);
-    const ad = pick(exposed, t.agent, `tasks[${i}]`);
-    const auto = t.worktree === undefined && g.swarm_worktree && roots[i] && count[roots[i]] > 1;
+    const auto = !!(t.worktree === undefined && g.swarm_worktree && roots[i] && count[roots[i]] > 1);
+    const { ad, why } = pickAgent(exposed, t.agent, `tasks[${i}]`, { ...t, worktree: auto || t.worktree });
     return {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
-      adapter: ad,
+      adapter: ad, why,
       args: {
         prompt: t.prompt, cwd: t.cwd, role: t.role, level: t.level, model: t.model, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
         effort: fitEffort(ad, t.effort), web_search: !!t.web_search, review_by: t.review_by, timeout_s: t.timeout_s ?? a.timeout_s,

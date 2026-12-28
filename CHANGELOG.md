@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0
+
+**Which agent is best at your work**
+- `brighella bench`: keep tasks of your own whose good result you know, and give them again to each agent, from the same code. Another agent judges the points you listed, or a test command of yours does (off by default, approved by you, in a throwaway copy).
+- `ask_auto` and `/brighella:auto`: the task goes to the agent that did best on your own work, and the answer says why. With fewer than 3 results it says so and keeps the usual order. An agent known to be out of quota is left out until its quota is back. `agent: "auto"` works in `ask_swarm` and in the steps of a relay.
+- `brighella digest`: what worked, what failed and why, compared with the period before. Computed on your machine, no call.
+
+**Relays that wait for you**
+- `approve_plan`, or `pause` on a step: the relay stops for you to read and change the plan, then goes on.
+- A relay that was cut (computer switched off, quota used up) goes on from its last finished step.
+- `brighella resume <job>`, `resume` in `ask_team`, or the watch page.
+
+**Project memory**
+- `brighella memory`: a short text that every agent gets when it works on this project. It is kept outside the repository. Agents can suggest a line if you allow it (`memory_suggest`), and you accept it or not.
+
+**The watch page**
+- A **Show charts** button: calls per day, success, speed and tokens per agent, bench results. The tables stay one click away.
+- Relays that wait for you, the bench, the project memory and what is worth a look in your usage.
+
 ## 1.0.1
 
 - Windows: `notify` works there too.

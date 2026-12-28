@@ -9,8 +9,9 @@ Brighella runs locally. It sends nothing anywhere itself: it starts the official
 - When Gemini is called, the prompt and every file it reads go to Google.
 - When Mistral is called (off by default), the prompt and every file it reads go to Mistral.
 - When Grok is called (off by default), they go to xAI. When Copilot is called (off by default), they go to GitHub and the provider of the model it picks.
-- `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider. So do `expect`, a jury with `patch=true`, a relay, recipes that use `{{diff}}`, and the automatic review of `setup --auto-review`, which sends your uncommitted changes, without the files `deny_paths` names.
+- `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider. So do `expect`, a jury with `patch=true`, a relay, a bench task judged by `expect`, recipes that use `{{diff}}`, and the automatic review of `setup --auto-review`, which sends your uncommitted changes, without the files `deny_paths` names.
 - `images` sends the images you name.
+- The project memory you wrote goes with every call on that project, so to the provider of each agent called there. A text that looks like a key is refused, but that check only knows common formats: put no secret in it.
 
 So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
 
@@ -64,10 +65,26 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 - `review_by` and the automatic review: the reviewer is always called read-only.
 - `fallback`: a task moves to another agent only when the first one changed nothing, files ignored by git included (`node_modules` and the like are not looked at).
 - Brighella runs git itself, outside the agents' sandbox, for checkpoints, patches and worktrees. Hooks, `core.fsmonitor`, signing, external diff tools and the filters of the repository's own configuration are turned off. Filters of your global git configuration (git-lfs) still run.
+- A relay that waits for you, or that was cut, keeps its state (the request, the results of its steps) in the state folder until it ends, and at most `retention_days`, `keep_prompts=false` included. With `keep_prompts=false`, a relay whose step failed counts as ended: it cannot go on. `approve_plan` stops the relay, but the agent that leads is the one that passes on your answer: it is told to wait for you, and nothing proves that it did. Only `brighella resume` and the watch page come from you directly.
 - If your settings cannot be read, calls are refused instead of using the defaults.
 - Brighella never uses `--dangerously-bypass-approvals-and-sandbox`, `bypassPermissions` or `--dangerously-skip-permissions`.
 - `setup` asks the security questions (profile `careful`, `balanced` or `open`, then each setting if you want) and writes your answers to the settings file. Without a terminal it keeps your current settings and says so.
 - `setup` pre-approves Brighella's tools in Codex (`codex exec` has no human to approve them) and adds `mcp(brighella/*)` to Antigravity's allow rules. They run with the limits above.
+
+## The bench and its test commands
+
+`brighella bench` can judge an agent's work by running a command you wrote, such as `npm test`. **That command runs code an agent wrote, on your machine, outside the agent's sandbox**, with your rights and your network. So:
+
+- It is off by default (`bench_commands`). No MCP tool can start the bench, add a task or change this setting, and the watch page cannot add or approve a command.
+- You approve each command in a terminal, where it is shown: a piped answer is refused. If the command, its folder or its time limit changes, it does not run until you approve it again.
+- It runs in a throwaway copy of the project, with a time limit, and without the environment variables whose name looks like a key, token or password. The files you `--protect` are put back as they were first, so an agent cannot pass by editing the tests.
+- The copy is not a sandbox: the code can still read your files and reach the network. Use it on projects and tasks where you would run the agent's code yourself.
+
+An agent with write access to your settings folder could change all of this. Brighella gives none: agents write inside `cwd` only. Do not use your settings folder as `cwd`. The agent that leads is different: it has the rights you gave it in its own CLI, and Brighella cannot limit them. If it may run any command, it can also run `brighella`.
+
+## Project memory
+
+It is kept in your settings folder, not in the repository, so a project you clone cannot bring instructions of its own through it. With `memory_suggest` (off by default), an agent can propose a line. It is shown to you and sent to no agent before you accept it: read it first, since what an agent proposes can come from a file it read.
 
 ## Windows
 
@@ -79,7 +96,7 @@ File modes do not exist there: the state folder is private because it sits in `%
 
 - The automatic review (off by default) is a hook that runs when Claude Code ends a turn. What the reviewer writes is given to Claude, which may then edit files with the rights your session has. So text hidden in a repository could try to influence Claude through the reviewer, as it could directly. Nothing is reviewed inside an agent called by Brighella.
 - Loop guard: an agent started by Brighella cannot call back through Brighella (`max_depth`, checked through an environment variable and the process tree).
-- `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). Its buttons (stop, replay, apply, undo) also need the token in a header and the page's own `Origin`, so another site cannot press them. The page loads nothing from outside, and what agents wrote is shown as text. Anyone who has the full address of the page and can reach it, so a program running as you, can use it until you close it.
+- `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). Its actions (stop, replay, apply, undo, go on with a relay, bench, memory) also need the token in a header and the page's own `Origin`, so another site cannot press them. The page loads nothing from outside, and what agents wrote is shown as text. Anyone who has the full address of the page and can reach it, so a program running as you, can use it until you close it.
 - **Apply** runs `git apply` on the patch of that job in the folder it was made from, only when every file it touches is exactly as it was when the job started. **Undo** asks the same of the files it left. **Replay** never edits your folder: a call that did is replayed as a patch.
 - The log holds metadata only (time, duration, exit code, options, token usage), never prompts or answers. The state folder is readable by your user only. Full answers are stored there for `get_job`, with what each job was asked (`keep_prompts=false` turns this off) and its steps. All of it is deleted after `retention_days`.
 - Notifications (off by default) give the agent and the result, never the task. On Windows they go through Windows PowerShell, with a fixed script; the text is never part of it.

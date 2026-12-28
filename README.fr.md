@@ -54,6 +54,8 @@ Dis-le simplement. Ton agent choisit le bon outil.
 | *« Fais la course sur ce bug, en patch. »* | Tous partent en même temps. Le premier diff gagne, les autres sont arrêtés. |
 | *« Demande à tous, et qu'un jury choisisse la meilleure réponse. »* | Ils notent les réponses des autres sans savoir de qui elles viennent. Tu as les notes et le classement. |
 | *« En relais : plan, code, puis relecture de cette fonctionnalité. »* | Un agent après l'autre, dans un worktree à part. |
+| *« En relais, mais fais-moi approuver le plan. »* | Le relais s'arrête après le plan. Tu le modifies si tu veux, puis les autres continuent. |
+| *« Donne cette correction à celui qui s'en sort le mieux. »* | Tes propres résultats passés choisissent l'agent, et la réponse dit pourquoi. |
 | *« Que Codex le fasse, et exige que les tests couvrent l'entrée vide. »* | Un autre agent vérifie chaque point. S'il en manque un, Codex recommence, et tu vois ce qui n'est toujours pas rempli. |
 | *« Demande à Codex, et passe à Gemini s'il n'a plus de quota. »* | La tâche change d'agent toute seule si rien n'a été modifié, et la réponse le dit. |
 
@@ -63,14 +65,16 @@ Dis-le simplement. Ton agent choisit le bon outil.
 - **Avis groupés et tâches parallèles :** `ask_all` pour une question à tout le monde, `ask_swarm` pour plusieurs tâches à la fois.
 - **Courses, débats, jurys et relais :** `ask_team` pour la bonne réponse la plus rapide, pour des agents qui se répondent, pour un classement à l'aveugle, ou pour enchaîner plan, code et relecture.
 - **Résultats vérifiés :** `expect` liste ce qui doit être vrai à la fin, et un autre agent le contrôle.
+- **Le meilleur agent pour ton travail :** `brighella bench` redonne tes propres tâches à chaque agent et les compare, et `ask_auto` se sert des résultats.
+- **Mémoire de projet :** un court texte que chaque agent reçoit sur ce projet, écrit une fois avec `brighella memory`.
 - **Recettes :** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, ou les tiennes dans un petit fichier JSON.
 - **Le bon modèle pour chaque tâche :** `quick`, `standard` ou `deep` fixe le modèle et l'effort, et chaque réponse indique ce qui a servi.
 - **Rôles :** `reviewer`, `security`, `tester`, `skeptic` et d'autres, ou les tiens dans un fichier texte.
-- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`.
+- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`.
 - **Trois façons de modifier :** dans ton dossier avec une commande d'annulation, en patch, ou sur une branche git à part.
 - **Relecture croisée :** à la demande, après chaque modification d'un agent, ou après chaque tour de Claude Code lui-même (`setup --auto-review`).
 - **Images :** montre une capture ou une maquette à Codex, Claude, Mistral, Grok ou Copilot.
-- **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et classe les agents sur tes propres tâches.
+- **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et compare les agents sur tes propres tâches, en graphiques ou en tableaux. `brighella digest` résume la semaine.
 - **Quota ménagé :** un aperçu avant l'envoi, des réponses courtes, un agent de secours, ou un job qui attend le retour du quota.
 - **Tes limites :** appels par heure et par jour, effort de réflexion, tâches simultanées, chemins interdits.
 - **Léger :** aucune dépendance, aucun serveur à héberger, aucun compte à créer.

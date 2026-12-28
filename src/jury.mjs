@@ -78,7 +78,7 @@ export function jury(adapters, a, { base, title, onProgress }) {
       const ids = order.map((_, i) => letter(i));
       try {
         const cut = (t) => (t.length > room ? `${t.slice(0, room)}\n[cut here]` : t);
-        const { text } = await run(s.ad, { ...base(s.ad, a, group), role: undefined, prompt: juryPrompt(a.prompt, order.map((o, i) => ({ id: ids[i], text: cut(o.text) })), !!a.patch) }, "marks");
+        const { text } = await run(s.ad, { ...base(s.ad, a, group), role: undefined, memory: false, prompt: juryPrompt(a.prompt, order.map((o, i) => ({ id: ids[i], text: cut(o.text) })), !!a.patch) }, "marks");
         const marks = readMarks(bareAnswer(text), ids);
         let n = 0;
         order.forEach((o, i) => { if (o !== s && marks[ids[i]]) { o.marks.push({ by: s.label, ...marks[ids[i]] }); n++; } });

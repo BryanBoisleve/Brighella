@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { logFile } from "./paths.mjs";
 import { LABELS } from "./config.mjs";
 
-function events(days) {
-  const min = Date.now() - days * 86_400_000;
+function events(days, end = Date.now()) {
+  const min = end - days * 86_400_000;
   const out = [];
   for (const f of [`${logFile()}.3`, `${logFile()}.2`, `${logFile()}.1`, logFile()]) {
     let text;
@@ -15,7 +15,8 @@ function events(days) {
       if (!line) continue;
       let e;
       try { e = JSON.parse(line); } catch { continue; }
-      if (Date.parse(e.ts) >= min) out.push(e);
+      const t = Date.parse(e.ts);
+      if (t > min && t <= end) out.push(e);
     }
   }
   return out;
@@ -26,7 +27,7 @@ const quantile = (sorted, q) => (sorted.length ? sorted[Math.min(sorted.length -
 const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 // Token fields differ by CLI: Codex (input/cached_input/output), Claude (input/output, cost),
 // Antigravity (input/output/thinking/cache_read), Mistral (prompt/completion).
-function tokens(u) {
+export function tokens(u) {
   if (!u || typeof u !== "object") return { in: 0, out: 0, cached: 0, thinking: 0, cost: null };
   return {
     in: n(u.input_tokens ?? u.prompt_tokens), out: n(u.output_tokens ?? u.completion_tokens),
@@ -38,12 +39,13 @@ function tokens(u) {
 // Old log lines (before 0.4) have no status: work it out from the other fields.
 const statusOf = (e) => e.status || (e.cancelled ? "cancelled" : e.timedOut ? "timeout" : e.code === 0 ? "ok" : "failed");
 
-export function computeStats(days = 30) {
-  const ev = events(days);
+export function computeStats(days = 30, end = Date.now()) {
+  const ev = events(days, end);
   const by = {}, ranks = {};
-  const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0 });
+  const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0, checked: 0, allMet: 0 });
   const applied = new Map(); // job -> seat: applied, undone and applied again counts once
   let fallbacks = 0;
+  const daily = {}; // "2026-12-28": { codex: { ok, bad } }, in local time
   for (const e of ev) {
     if (e.event === "fallback") { fallbacks++; continue; }
     if (e.event === "contest" && Array.isArray(e.entrants)) {
@@ -52,13 +54,15 @@ export function computeStats(days = 30) {
     }
     if (e.event === "verdict" && ["KEEP", "FIX", "DISCARD"].includes(e.verdict)) { seat(e.agent, e.model)[e.verdict.toLowerCase()]++; continue; }
     if (e.event === "apply" || e.event === "undo") { if (e.event === "apply") applied.set(e.job, seat(e.agent, e.model)); else applied.delete(e.job); continue; }
-    if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); continue; }
+    if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); if (e.total) { r.checked++; if (e.met === e.total) r.allMet++; } continue; }
     if (e.event !== "call") continue;
     if (!e.agent) continue;
     const s = (by[e.agent] ||= { agent: e.agent, calls: 0, ok: 0, failed: 0, timeout: 0, cancelled: 0, quota: 0, writes: 0, ms: [], totalMs: 0,
       tokensIn: 0, tokensOut: 0, cached: 0, thinking: 0, cost: 0, withCost: 0, models: {} });
     s.calls++;
     const st = statusOf(e);
+    const d = new Date(e.ts), cell = ((daily[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`] ||= {})[e.agent] ||= { ok: 0, bad: 0 });
+    if (st === "ok") cell.ok++; else if (st !== "cancelled") cell.bad++;
     s[st in s ? st : "failed"]++;
     if (e.level) { const k = `${e.model || "CLI default"} · ${e.effort || "default effort"}`; s.models[k] = (s.models[k] || 0) + 1; }
     if (e.quota) s.quota++;
@@ -78,7 +82,7 @@ export function computeStats(days = 30) {
   const share = (a, b) => (b ? a / b : -1);
   const ranking = Object.values(ranks).sort((a, b) => share(b.wins, b.contests) - share(a.wins, a.contests) || share(b.keep, b.keep + b.fix + b.discard) - share(a.keep, a.keep + a.fix + a.discard) || b.applied - a.applied);
   const total = agents.reduce((t, a) => ({ calls: t.calls + a.calls, ok: t.ok + a.ok }), { calls: 0, ok: 0 });
-  return { days, since: new Date(Date.now() - days * 86_400_000).toISOString(), agents, total, fallbacks, ranking };
+  return { days, since: new Date(end - days * 86_400_000).toISOString(), agents, total, fallbacks, ranking, daily };
 }
 
 const secs = (ms) => (ms === null ? "-" : ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);

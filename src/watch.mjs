@@ -3,15 +3,21 @@
 // random token, with a Host check against DNS rebinding and an Origin check for the buttons.
 import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { listJobs, requestCancel, outFileOf } from "./run.mjs";
 import { computeStats } from "./stats.mjs";
-import { VERSION } from "./paths.mjs";
+import { VERSION, jobsDir } from "./paths.mjs";
 import { readEvents, readRequest } from "./events.mjs";
 import { applyJob, readJob, readPatch, patchOf } from "./apply.mjs";
 import { replay } from "./replay.mjs";
-import { installedAgents } from "./dispatch.mjs";
+import { installedAgents, launch } from "./dispatch.mjs";
+import { canResume, readState, nextStep } from "./relay.mjs";
+import { addTask, benchSummary, blocked, latestResults, listTasks, planBench, removeTask, runBench, KINDS } from "./bench.mjs";
+import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
+import { computeDigest } from "./digest.mjs";
+import { UserError } from "./errors.mjs";
 import { fileURLToPath } from "node:url";
 
 const PAGE = fileURLToPath(new URL("./page.html", import.meta.url));
@@ -21,6 +27,27 @@ function openBrowser(url) {
     : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
   try { spawn(cmd, args, { stdio: "ignore", detached: true }).unref(); } catch { /* print only */ }
 }
+
+// The page counts whole days, and whole months above 90 days, the current one included: the bars of
+// its charts then add up to its totals.
+export function pageDays(n, now = new Date()) {
+  const from = n > 90 ? new Date(now.getFullYear(), now.getMonth() - Math.round(n / 30.4) + 1, 1) : new Date(now.getFullYear(), now.getMonth(), now.getDate() - n + 1);
+  return (now - from) / 86_400_000;
+}
+
+// The JSON body of a button's request.
+async function readBody(req) {
+  let text = "";
+  req.setEncoding("utf8");
+  let size = 0;
+  for await (const d of req) if ((size += d.length) <= 300_000) text += d; // read to the end, so that the answer gets through
+  if (size > 300_000) throw new UserError("this text is too long");
+  if (!text) return {};
+  let b;
+  try { b = JSON.parse(text); } catch { throw new UserError("bad request"); }
+  return b && typeof b === "object" && !Array.isArray(b) ? b : {};
+}
+const words = (x) => (typeof x === "string" ? x : undefined);
 
 export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
   const token = randomBytes(16).toString("hex");
@@ -40,6 +67,19 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
     return kept.get(key).value;
   };
   const adapters = () => cached("agents", 15_000, installedAgents);
+  // The projects of recent jobs: the only folders whose memory the page can open.
+  const projects = () => cached("projects", 30_000, () => {
+    const out = new Map();
+    for (const cwd of new Set(listJobs({ limit: 200 }).map((j) => j.cwd).filter(Boolean))) { try { const p = projectOf(cwd); out.set(p.key, p.dir); } catch { /* gone */ } if (out.size >= 30) break; }
+    return [...out].map(([key, dir]) => ({ key, dir }));
+  });
+  const projectDir = (key) => projects().find((p) => p.key === key)?.dir || (() => { throw new UserError("unknown project"); })();
+  const memoryOf = (key) => { const dir = projectDir(key); return { key, dir, text: getMemory(dir).text, waiting: waitingFor(dir) }; };
+  const benchState = () => cached("bench", 5_000, () => {
+    const { tasks, problems } = listTasks();
+    return { tasks: tasks.map((t) => ({ name: t.name, kind: t.kind, mode: t.mode, prompt: t.prompt.slice(0, 300), test: t.test, expect: t.expect, blocked: blocked(t) })), problems, summary: benchSummary(), results: latestResults().map(({ task, agent, pass, job }) => ({ task, agent, pass, job })) };
+  });
+  const benchOpts = (b) => ({ names: Array.isArray(b.names) ? b.names.map(String) : [], agents: Array.isArray(b.agents) ? b.agents.map(String) : [], level: words(b.level) });
   // Cut texts say so.
   const upTo = (text, max) => (text.length > max ? `${text.slice(0, max)}\n[${text.length - max} more characters are not shown here]` : text);
 
@@ -65,7 +105,9 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
       if (get && u.pathname === "/") return send(200, "text/html; charset=utf-8", readFileSync(PAGE, "utf8").replaceAll("__NONCE__", nonce).replace("__TOKEN__", token).replace("__VERSION__", VERSION));
       if (get && u.pathname === "/api/state") {
         const days = Math.min(Math.max(Number(u.searchParams.get("days")) || 7, 1), 365);
-        return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }) })), stats: cached(`stats ${days}`, 5_000, () => computeStats(days)) });
+        return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), kinds: KINDS,
+          jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }), resumable: j.kind === "relay" && canResume(j) && existsSync(join(jobsDir(), `${j.id}.relay.json`)) })),
+          stats: cached(`stats ${days}`, 5_000, () => computeStats(pageDays(days))), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects() });
       }
       if (get && u.pathname === "/api/answer") {
         let text = "";
@@ -76,7 +118,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
         const m = readJob(id), r = readRequest(id);
         const events = [{ id, agent: null }, ...(m.children || []).map((c) => { try { return { id: c, agent: readJob(c).agent }; } catch { return { id: c, agent: "?" }; } })]
           .flatMap((x) => readEvents(x.id).map((e) => ({ ...e, who: x.agent }))).sort((a, b) => a.t - b.t).slice(-2000);
-        return json(200, { events, footer: m.footer || "", error: m.error || "", request: r && { tool: r.tool, prompt: String(r.args.prompt || JSON.stringify(r.args.tasks, null, 2) || "").slice(0, 100_000) } });
+        return json(200, { events, footer: m.footer || "", error: m.error || "", request: r && { tool: r.tool, expect: r.args.expect, prompt: String(r.args.prompt || JSON.stringify(r.args.tasks, null, 2) || "").slice(0, 100_000) } });
       }
       if (get && u.pathname === "/api/patch") return send(200, "text/plain; charset=utf-8", upTo(readPatch(id), 1_000_000));
       if (post && u.pathname === "/api/cancel") return json(200, { ok: true, result: requestCancel(id) });
@@ -85,6 +127,31 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
       if (post && u.pathname === "/api/replay") {
         const agent = u.searchParams.get("agent") || undefined, level = u.searchParams.get("level") || undefined;
         return json(200, { ok: true, ...replay(adapters(), id, { agent, level, preview: u.searchParams.get("preview") === "1" }) });
+      }
+      if (get && u.pathname === "/api/relay") {
+        const s = readState(id);
+        if (!s) throw new UserError(`Relay ${id} has nothing to go on with.`);
+        return json(200, { next: nextStep(s), plan: s.done.at(-1)?.text || "" });
+      }
+      if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
+      if (post) {
+        const b = await readBody(req);
+        const changed = (...keys) => keys.forEach((k) => kept.delete(k));
+        if (u.pathname === "/api/resume") return json(200, { ok: true, id: launch(adapters(), "ask_team", { mode: "relay", resume: id, note: words(b.note), plan: words(b.plan), background: true }).job.id });
+        if (u.pathname === "/api/bench/add") {
+          // No test command from here: a command is written and approved in a terminal.
+          const r = addTask({ job: id, name: words(b.name)?.trim() || undefined, kind: words(b.kind) || undefined, expect: Array.isArray(b.expect) && b.expect.length ? b.expect.map(String) : undefined });
+          changed("bench");
+          return json(200, { ok: true, result: [`Kept as "${r.task.name}".`, ...r.notes].join(" ") });
+        }
+        if (u.pathname === "/api/bench/remove") { removeTask(words(b.name)); changed("bench"); return json(200, { ok: true }); }
+        if (u.pathname === "/api/bench/plan") {
+          const p = planBench(adapters(), benchOpts(b));
+          return json(200, { tasks: p.tasks.map((t) => t.name), agents: p.agents.map((x) => x.label), calls: p.calls, checks: p.checks, cap: p.cap, over: p.over, skipped: p.skipped });
+        }
+        if (u.pathname === "/api/bench/run") return json(200, { ok: true, id: runBench(adapters(), benchOpts(b)).id });
+        if (u.pathname === "/api/memory") { const dir = projectDir(words(b.project)); if (typeof b.text !== "string") throw new UserError("bad request"); setMemory(dir, b.text); return json(200, memoryOf(b.project)); }
+        if (u.pathname === "/api/memory/decide") { const dir = projectDir(words(b.project)); decide(dir, words(b.id), b.accept === true); return json(200, memoryOf(b.project)); }
       }
       return send(404, "text/plain", "not found");
     } catch (e) { return json(400, { ok: false, error: e.message }); }

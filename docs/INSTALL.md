@@ -13,7 +13,7 @@ Brighella connects these CLIs so that they can call each other over MCP:
 | Grok Build CLI (optional, not on Windows) | `grok` | none: it is only ever called | `ask_grok` (off by default) |
 | GitHub Copilot CLI (optional) | `copilot` | none: it is only ever called | `ask_copilot` (off by default) |
 
-Each connected CLI also gets `ask_all`, `ask_swarm`, `ask_team`, `review_job`, `list_jobs` and `get_job`. At least two CLIs are needed, one of them Claude Code, Codex or Antigravity.
+Each connected CLI also gets `ask_all`, `ask_swarm`, `ask_team`, `ask_auto`, `run_recipe`, `review_job`, `list_jobs` and `get_job`. At least two CLIs are needed, one of them Claude Code, Codex or Antigravity.
 
 ## 0. Platform
 
