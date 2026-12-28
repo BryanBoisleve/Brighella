@@ -4,6 +4,7 @@
 
 - `setup` ends with a numbered list of what is left for the user: reopen the CLIs, trust the hook in Codex, run `doctor` (with the exact command). It tells an AI agent to pass the list on.
 - `doctor` asks Codex whether the lock hook is trusted, and ends with "Left for you to do" when it is not. Before, it said "All good" while Codex ignored the hook.
+- New README, shorter, with a picture of the watch page; the details moved to `docs/REFERENCE.md` (and `docs/REFERENCE.fr.md`).
 - Docs brought up to date with 0.4: steps after setup, updates, hooks for the three masters, Codex `strict_read`, CLIs added later, Mistral's limits and API key, adapter wiring.
 
 ## 0.4.1

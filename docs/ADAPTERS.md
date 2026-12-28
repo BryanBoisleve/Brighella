@@ -51,7 +51,7 @@ The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets 
 5. `src/doctor.mjs`: version, sign-in status and registration checks; add the tested version to `TESTED`.
 6. Tests: a fake CLI in `test/fakes/<binName>` (plus `<binName>.cmd` for Windows) that answers `--help`, `--version` and the headless mode with the same event format as the real one, and supports the `FAKE_*` variables the other fakes support. Add the tool to the loops in `test/protocol.test.mjs`, `test/lock.test.mjs` and `test/run.test.mjs`, and add a test for the arguments `build` produces in read-only and write mode.
 7. `test/live.mjs`: add the agent to the live pairs, including the "read-only call cannot write" and "sensitive files are denied" steps. Run `npm run test:live`: a new adapter is not done until these pass with the real CLI.
-8. Docs: README (requirements, the table of what the called agent may do), `docs/INSTALL.md`, `SECURITY.md`.
+8. Docs: README (which agents), `docs/REFERENCE.md` (requirements, the table of what the called agent may do), `docs/INSTALL.md`, `SECURITY.md`.
 
 ## Checking the safety rules
 
