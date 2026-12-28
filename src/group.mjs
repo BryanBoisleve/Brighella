@@ -14,10 +14,10 @@ const MAX_TASKS = 50;
 
 // A group is opened, its jobs are added and removed as they run, and it is closed with a promise of
 // { ok, body, footer, error }. group.done then resolves to the text of the answer.
-export function openGroup({ kind, background, title, cwd }) {
-  const id = newJobId();
+// id, children, started: a relay that goes on.
+export function openGroup({ kind, background, title, cwd, id = newJobId(), children = [], started = Date.now() }) {
   const running = new Set();
-  const group = { id, agent: kind, kind, mode: kind, status: "running", started: Date.now(), background, cwd, title, children: [], cancelRequested: false };
+  const group = { id, agent: kind, kind, mode: kind, status: "running", started, background, cwd, title, children: [...children], cancelRequested: false };
   // Not enumerable: these are not part of the job file.
   const method = (name, value) => Object.defineProperty(group, name, { value });
   // The CLI that waits for a foreground group stops waiting a minute after max_timeout_s.
@@ -41,7 +41,7 @@ export function stepTime(group, timeoutS, agentId) {
 }
 
 export function closeGroup(group, result) {
-  group.done = result.then(({ ok, body, footer, error }) => {
+  group.done = result.then(({ ok, body, footer, error, waiting }) => {
     const foot = `${footer}${group.cancelRequested ? ", cancelled" : ""}\njob_id: ${group.id}`;
     group.chars = body.length;
     group.footer = foot;
@@ -49,7 +49,7 @@ export function closeGroup(group, result) {
     const text = page(body, 0, effective(null).values.output_max_chars, group.id, foot);
     if (group.cancelRequested) { group.status = "cancelled"; throw new Error(`Cancelled.\n\n${text}`); }
     if (!ok) { group.status = "failed"; group.error = error; throw new Error(text); }
-    group.status = "done";
+    group.status = waiting ? "waiting" : "done"; // waiting: for the user, see relay.mjs
     return text;
   }).catch((e) => { if (group.status === "running") { group.status = "failed"; group.error = e.message; } throw e; })
     .finally(() => { group.ended = Date.now(); saveMeta(group); recordEvent(group.id, group.status); forgetEvents(group.id); finished(group); });

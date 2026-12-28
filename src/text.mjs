@@ -1,4 +1,7 @@
 // Cutting texts so that a prompt stays under the limit of a command line, counted in bytes.
+const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{30,})/;
+export const looksSecret = (t) => SECRET.test(String(t));
+
 const bytes = (t) => Buffer.byteLength(t);
 
 export function cutBytes(text, max, note = "\n[cut here]") {

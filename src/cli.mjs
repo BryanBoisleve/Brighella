@@ -25,6 +25,11 @@ Usage: brighella <command>
   run <recipe> ["what it is about"] [--level quick|standard|deep]
                      Run a recipe in the current folder and print the answer.
   bench              Your own tasks, given again to each agent: which one does them best. add, run, show, remove, results.
+  resume <job> ["what you say"] [--plan file]
+                     Go on with a relay that waits for you, or that stopped. --plan: your version of its last step.
+  memory             What every agent is told about the project of the current folder. add, edit, forget, accept, reject.
+  digest [--days N] [--json]
+                     What went well, what failed and why, compared with the days before (default: 7).
   recipes [name]     The recipes, yours included.
   roles [name]       The briefs usable as role=<name>, yours included.
   uninstall [--only claude|codex|gemini]
@@ -177,6 +182,21 @@ export async function main(argv) {
         console.log(await r.job.done);
         return;
       }
+      case "resume": {
+        const { parseArgs } = await import("./bench-cli.mjs");
+        const o = parseArgs(args, { one: ["plan"] });
+        const [id, ...words] = o._;
+        if (!id) throw new ConfigError('use: brighella resume <job> ["what you say"] [--plan file]');
+        const { launch, installedAgents } = await import("./dispatch.mjs");
+        const { cancelAll } = await import("./run.mjs");
+        const { readFileSync } = await import("node:fs");
+        const r = launch(installedAgents(), "ask_team", { mode: "relay", resume: id, note: words.join(" "), plan: o.plan && readFileSync(o.plan, "utf8"), background: true }, { onProgress: (m) => console.error(`  ${m}`) });
+        process.on("SIGINT", cancelAll);
+        console.log(await r.job.done);
+        return;
+      }
+      case "memory": { const { memory } = await import("./memory.mjs"); return await memory(args); }
+      case "digest": { const { digest } = await import("./digest.mjs"); return digest(args); }
       case "bench": { const { bench } = await import("./bench-cli.mjs"); return await bench(args); }
       case "recipes": {
         const { listRecipes, recipe } = await import("./recipes.mjs");

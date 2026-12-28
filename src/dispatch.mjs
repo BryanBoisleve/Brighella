@@ -8,6 +8,7 @@ import { team } from "./team.mjs";
 import { fillRecipe } from "./recipes.mjs";
 import { saveRequest } from "./events.mjs";
 import { choose } from "./pick.mjs";
+import { looksSecret } from "./text.mjs";
 
 // Agents that are installed and turned on, for the callers that are not a master CLI.
 export const installedAgents = () => AGENT_LIST.filter((a) => effective(a.id).values.enabled && agentBin(a));
@@ -22,7 +23,7 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
   }
   const live = adapters.filter((x) => effective(x.id).values.enabled);
   const keep = (job, background, what, prefix = "", detail = "") => {
-    if (effective(null).values.keep_prompts && tool !== "review_job") saveRequest(job.id, tool, a);
+    if (effective(null).values.keep_prompts && tool !== "review_job" && !a.resume) saveRequest(job.id, tool, a);
     return { job, background, what, prefix, detail };
   };
   if (tool === "review_job") {
@@ -63,8 +64,6 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
   return keep(start(p, { onProgress: p.background ? undefined : onProgress }), p.background, adapter.label);
 }
 
-const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{30,})/;
-
 // preview=true: what would be sent and with which rights. Nothing is started, no quota is used.
 export function previewText(items) {
   const lines = items.map(({ label, adapter, args }) => {
@@ -73,10 +72,10 @@ export function previewText(items) {
     const rights = p.patch ? "edits a throwaway copy, your folder is not touched" : p.worktree ? "edits a separate git worktree" : p.write ? "edits files in the folder" : "read-only";
     return [`## ${label}`, modelText({ model: p.model || adapter.defaultModel?.(), effort: p.effort, level: p.level }), `folder: ${p.cwd}`,
       `rights: ${rights}, web search ${p.webSearch ? "on" : "off"}`,
-      `prompt: ${p.prompt.length} characters${p.images.length ? `, ${p.images.length} image(s)` : ""}; time limit ${Math.round(p.timeoutMs / 1000)} s`,
+      `prompt: ${p.prompt.length} characters${p.images.length ? `, ${p.images.length} image(s)` : ""}${p.memory ? ", project memory included" : ""}; time limit ${Math.round(p.timeoutMs / 1000)} s`,
       ...(p.expect ? [`then checked against ${p.expect.length} criteria, at most ${p.maxTries} tries`] : []),
       ...(p.reviewBy && !p.expect ? [`changes reviewed by ${p.reviewBy}`] : []),
-      ...(SECRET.test(p.prompt) ? ["WARNING: the prompt seems to contain a key or token. Remove it before sending."] : []),
+      ...(looksSecret(p.prompt) ? ["WARNING: the prompt seems to contain a key or token. Remove it before sending."] : []),
     ].join("\n");
   });
   return `Preview: nothing was sent.\n\n${lines.join("\n\n")}`;

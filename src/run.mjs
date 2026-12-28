@@ -19,6 +19,7 @@ import { finished } from "./notify.mjs";
 import { resetDelayMs } from "./quota.mjs";
 import { quotaHit, quotaOk } from "./pick.mjs";
 import { tokens } from "./stats.mjs";
+import { memoryFor, SUGGEST, suggest, takeSuggestion } from "./memory.mjs";
 import { acquireWriteLock, recordWriteSession, writeSessionDir, pidAlive, normPath } from "./lock.mjs";
 import { snapshot, changes, formatChanges, diffText, undoOf, git } from "./checkpoint.mjs";
 import { isolate, collect, discard, formatIsolated } from "./worktree.mjs";
@@ -205,6 +206,11 @@ export function prepare(adapter, a, { inWorktree = false } = {}) {
     if (!brief) { const r = listRoles(); throw new UserError(`Unknown role "${a.role}". Roles: ${[...new Set([...r.own, ...r.builtIn])].join(", ")}. Add your own as a text file in ${r.dir}, for example ${join(r.dir, "my-role.md")}.`); }
     prompt = `${brief}\n\nThe task:\n${a.prompt}`;
   }
+  // memory=false: checks and marks, whose answer has a fixed form. A continued session has it already.
+  const memory = a.memory === false || a.session_id ? "" : memoryFor(cwd);
+  if (memory) prompt = `${memory}${prompt}`;
+  const suggests = cfg.memory_suggest && a.memory !== false;
+  if (suggests) prompt += SUGGEST;
   const short = a.short ?? cfg.short_answers;
   if (short) prompt += SHORT;
   const max = promptLimit();
@@ -214,7 +220,7 @@ export function prepare(adapter, a, { inWorktree = false } = {}) {
   if (!a.preview) checkRate(adapter.id, cfg.max_calls_per_hour, cfg.max_calls_per_day);
 
   return {
-    expect, maxTries, images, waitOnQuota, short,
+    expect, maxTries, images, waitOnQuota, short, memory, suggests,
     adapter, cfg, cwd, write, webSearch, background, effort, timeoutMs, bin, depth: d, patch, worktree,
     reviewBy, fallback: fallback.filter((x) => x !== adapter.id),
     sessionId: a.session_id || null,
@@ -339,7 +345,7 @@ async function withFallback(p, job, onProgress, setProc) {
 }
 
 function autoReviewPrompt(label, task, diff, files) {
-  [task, diff] = fit([task, diff], promptLimit() * 0.9 - 2000 - Buffer.byteLength(files.join(", ")), "\n[cut here: read the files for the rest]");
+  [task, diff] = fit([task, diff], promptLimit() * 0.9 - 6500 - Buffer.byteLength(files.join(", ")), "\n[cut here: read the files for the rest]");
   return [
     `You are reviewing a change that another coding agent (${label}) just made. This is read-only: do not edit anything.`,
     "", "The task it was given:", "<task>", task, "</task>", "",
@@ -503,6 +509,12 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       throw err;
     }
 
+    let noted = "";
+    if (p.suggests) {
+      const t = takeSuggestion(answer);
+      answer = t.answer;
+      try { if (suggest(p.cwd, { line: t.line, agent: adapter.label, job: job.id })) noted = `Suggested for the project memory, not used until the user accepts it (\`brighella memory\`): ${t.line}`; } catch { /* the answer matters more */ }
+    }
     job.empty = !answer;
     let full = answer || `(${adapter.label} returned no final message)`;
     if (checks) {
@@ -510,7 +522,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       full = `${formatExpect(checks, { by: checkedBy, tries })}\n\n${full}`;
       log("info", { event: "expect", agent: adapter.id, model: job.model, job: job.id, ...job.expect }, cfg.log_level);
     }
-    const footer = [job.chosen, changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
+    const footer = [job.chosen, noted, changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
     job.footer = footer;
     saveOutput(job.id, full); // before the review: a cancelled or slow review never loses the answer
     if (checks && job.cancelRequested) throw new Error(`Cancelled during the check. The work itself is done:\n\n${answer}\n\n---\n${footer}`);
@@ -587,7 +599,7 @@ export async function checkResult(p, job, { answer, diff, ch, cwd, leftMs }) {
   try {
     const files = ch ? [...ch.added, ...ch.modified, ...ch.deleted] : [];
     const prompt = checkPrompt({ label: p.adapter.label, task: p.task, criteria: p.expect, answer, diff, files }, promptLimit() * 0.9);
-    child = start(prepare(checker, { ...PLAIN, prompt, cwd, level: p.level, timeout_s: leftMs / 1000 }), { group: job.id });
+    child = start(prepare(checker, { ...PLAIN, memory: false, prompt, cwd, level: p.level, timeout_s: leftMs / 1000 }), { group: job.id });
     job.reviewer = child;
     return { by: checker.label, checks: readVerdicts(bareAnswer(await child.done), p.expect) };
   } catch (e) { return none(`the check failed: ${String(e.message).split("\n")[0].slice(0, 200)}`); }
@@ -640,7 +652,8 @@ export async function getJob(a, cfgMax = 60_000) {
       return `Job ${id} (${job.agent}) is still running, for ${Math.round((Date.now() - job.started) / 1000)} s.${kids}${job.progress ? ` Last step: ${job.progress}.` : ""} Call get_job again, with wait_s to wait.`;
     }
   }
-  let meta = job;
+  // A relay that was waiting may go on in another window: its file says more than our memory of it.
+  let meta = job?.kind === "relay" && job.status !== "running" ? undefined : job;
   const read = () => { try { return JSON.parse(readFileSync(metaFile(id), "utf8")); } catch { throw new UserError(`Unknown job ${id}.`); } };
   if (!meta) {
     // A job of another conversation: followed through its file.
