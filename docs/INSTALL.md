@@ -113,25 +113,25 @@ Then run the status commands from step 1 again.
 Show the user what will change first:
 
 ```sh
-npx -y github:BryanBoisleve/Brighella#semver:x setup --dry-run
+npx -y brighella@latest setup --dry-run
 ```
 
-Then run it with the profile the user chose (add `--hook` if the user chose the edit lock):
+Then run it with the profile the user chose (add `--hook` if the user chose the edit lock, and `--auto-review` only if they want another agent to review every turn of Claude Code: it uses quota):
 
 ```sh
-npx -y github:BryanBoisleve/Brighella#semver:x setup --hook --profile balanced
+npx -y brighella@latest setup --hook --profile balanced
 ```
 
 Then apply each adjustment the user asked for, for example:
 
 ```sh
-npx -y github:BryanBoisleve/Brighella#semver:x config set allow_web_search false
-npx -y github:BryanBoisleve/Brighella#semver:x config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
-npx -y github:BryanBoisleve/Brighella#semver:x config set mistral.enabled true
-npx -y github:BryanBoisleve/Brighella#semver:x config set review_by gemini
+npx -y brighella@latest config set allow_web_search false
+npx -y brighella@latest config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.config/gcloud/**","~/.azure/**","~/.kube/**","~/.docker/config.json","~/.netrc","~/AppData/Roaming/gh/**","~/AppData/Roaming/gnupg/**","~/AppData/Roaming/gcloud/**","~/AppData/Roaming/GitHub CLI/**","~/_netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
+npx -y brighella@latest config set mistral.enabled true
+npx -y brighella@latest config set review_by gemini
 ```
 
-If the user prefers to answer the questions themselves, tell them to run `npx -y github:BryanBoisleve/Brighella#semver:x config security` in their own terminal.
+If the user prefers to answer the questions themselves, tell them to run `npx -y brighella@latest config security` in their own terminal.
 
 What `setup` does, so you can explain it:
 
@@ -156,7 +156,7 @@ If the user cloned the repository instead, run `node bin/brighella.mjs setup` fr
 Then run:
 
 ```sh
-npx -y github:BryanBoisleve/Brighella#semver:x doctor
+npx -y brighella@latest doctor
 ```
 
 Expected: `ok` for each installed CLI (version, sign-in, MCP server registered), `ok` for each self-test, and `All good.` at the end. If it ends with `Left for you to do:` instead, pass that list on to the user and run `doctor` again afterwards. With Mistral, Grok or Copilot turned on, a `warn` line reminds what that means: this is expected. `warn` lines for a CLI the user chose not to install are normal. A `FAIL` line must be fixed (see below).
@@ -165,13 +165,13 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 
 ## 7. After installation
 
-- Update: run `npx -y github:BryanBoisleve/Brighella#semver:x setup --yes` again (settings are kept), or `git pull` in a git clone. Then do step 6 again: with npx the hook's path changes with the version, so Codex asks to trust it again.
-- The commands below are written `brighella ...`: without a global install, use `npx -y github:BryanBoisleve/Brighella#semver:x ...`.
+- Update: run `npx -y brighella@latest setup --yes` again (settings are kept), or `git pull` in a git clone. Then do step 6 again: with npx the hook's path changes with the version, so Codex asks to trust it again.
+- The commands below are written `brighella ...`: without a global install, use `npx -y brighella@latest ...`.
 - A CLI installed later: sign in to it, and the other CLIs offer it at their next start (no setup needed for that). Run `setup` again to make the new CLI a master too, and after raising `max_timeout_s`.
-- Watch jobs live: `brighella watch` (a local page with a stop button). Usage numbers: `brighella usage`.
+- Watch jobs live: `brighella watch` (a local page to follow, stop and replay jobs, and apply their changes). Usage numbers: `brighella usage`.
 - Security questions again: `brighella config security`.
-- Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` or `npx -y github:BryanBoisleve/Brighella#semver:x config`.
-- Remove everything: `npx -y github:BryanBoisleve/Brighella#semver:x uninstall` (restores the edited files; the settings file is kept).
+- Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` or `npx -y brighella@latest config`.
+- Remove everything: `npx -y brighella@latest uninstall` (restores the edited files; the settings file is kept).
 
 ## Troubleshooting
 
@@ -186,6 +186,7 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 | Codex: `/hooks` shows 0 installed under `PreToolUse` | That Codex window was opened before `setup`, or `setup` ran without `--hook`. Quit Codex, reopen it, look again. Still 0: an old Codex daemon may be running. `codex app-server daemon restart` restarts it (it may interrupt running Codex work, so ask first), then reopen Codex. |
 | `doctor`: `lock hook installed but not active` | The user has not trusted the hook, or it changed with an update: `/hooks` in Codex (step 6). |
 | `setup` reports an older bridge (`codex-bridge`, `claude-bridge`) | A previous, unrelated bridge is registered. Ask the user before removing it (`claude mcp remove -s user codex-bridge`, `codex mcp remove claude-bridge`). |
+| Codex: `Could not load saved permission profile brighella` | That session was started by Brighella and opened from the Codex list. Open it with `brighella open <job_id or session_id>`. Since 1.0.0 these sessions stay out of the list. |
 | A call returns `Folder busy` | Another conversation has an agent writing in that folder. Wait, or work in another folder. |
 | A Gemini call returns `Gemini stopped before finishing` | Gemini tried something Brighella does not allow in that mode (a write in a read-only call, or outside `cwd`). Retry with `write=true`, or narrow the task. |
 | A call returns `Refused: this is a nested call` | An agent called by Brighella tried to call another agent. Intended: only the master calls agents. |

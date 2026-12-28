@@ -64,9 +64,11 @@ export default {
     "Returns a session_id: pass it back to continue the same session. background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Reasoning effort, when the model has several (default from settings, capped by max_effort)." },
-    model: { type: "string", description: "Copilot model. Default from settings, else Copilot chooses." },
+    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+    model: { type: "string" },
   },
+
+  images: "option",
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
@@ -96,6 +98,7 @@ export default {
     if (caps.noSync) args.push("--sync-session=off");
     if (caps.stream) args.push("--stream", "off");
     if (o.model) args.push("--model", o.model);
+    for (const f of o.images || []) args.push("--attachment", f);
     if (caps.effort && o.effort && o.effort !== "medium") args.push("--reasoning-effort", o.effort);
     if (caps.sessionId) args.push(`--session-id=${o.sessionId || (o.newSessionId = randomUUID())}`);
     return args;
@@ -136,11 +139,13 @@ export default {
     return null;
   },
 
+  effortUsed: (o, caps) => (caps.effort && o.effort !== "medium" ? o.effort : null),
+
   finalText(st) { return st.final || ""; },
 
   usageText(st) {
     const u = st.usage;
     if (!u) return "";
-    return [st.model ? `model: ${st.model}` : "", u.output_tokens ? `tokens: ${u.output_tokens} out` : "", u.premium_requests ? `premium requests: ${u.premium_requests}` : ""].filter(Boolean).join(", ");
+    return [u.output_tokens ? `tokens: ${u.output_tokens} out` : "", u.premium_requests ? `premium requests: ${u.premium_requests}` : ""].filter(Boolean).join(", ");
   },
 };

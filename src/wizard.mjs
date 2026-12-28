@@ -1,6 +1,6 @@
 // Security questions asked by `brighella setup` (and `brighella config security`): a profile,
 // then optionally each setting. Non-interactive: --profile careful|balanced|open.
-import { AGENTS, LABELS, EFFORTS, DEFAULT_DENY, SCHEMA, effective, setSetting, resetSetting, ConfigError, OPT_IN } from "./config.mjs";
+import { AGENTS, LABELS, EFFORTS, DEFAULT_DENY, SCHEMA, effective, getSetting, setSetting, resetSetting, ConfigError, OPT_IN } from "./config.mjs";
 import { prompter } from "./prompt.mjs";
 
 // Settings the wizard owns. Applying a profile resets them everywhere first.
@@ -60,10 +60,12 @@ export function summary() {
   const g = effective(null).values;
   const on = AGENTS.filter((a) => effective(a).values.enabled).map((a) => LABELS[a]);
   const extra = g.deny_paths.filter((p) => !DEFAULT_DENY.includes(p));
+  const missing = DEFAULT_DENY.filter((p) => !g.deny_paths.includes(p));
   return [
     `  write in the folder: ${g.allow_write ? "allowed when asked" : "refused"}; patch: ${g.allow_patch ? "allowed" : "refused"}; worktree: ${g.allow_worktree ? "allowed" : "refused"}`,
     `  web search: ${g.allow_web_search ? "allowed when asked" : "refused"}; background jobs: ${g.allow_background ? "allowed" : "refused"}`,
-    `  denied paths: default list${extra.length ? ` + ${extra.join(", ")}` : ""}${effective("claude").values.strict_read ? "; Claude reads only inside the folder" : ""}`,
+    `  denied paths: default list${missing.length ? ` without ${missing.join(", ")}` : ""}${extra.length ? ` + ${extra.join(", ")}` : ""}${effective("claude").values.strict_read ? "; Claude reads only inside the folder" : ""}`,
+    ...(missing.length ? [`  Restore defaults: brighella config set deny_paths '${JSON.stringify([...new Set([...DEFAULT_DENY, ...g.deny_paths])])}'`] : []),
     `  agents offered: ${on.join(", ") || "none"}`,
     `  effort up to ${g.max_effort}; calls per agent: ${g.max_calls_per_hour ?? "no cap"} per hour, ${g.max_calls_per_day ?? "no cap"} per day; ${g.max_parallel} tasks at once`,
     `  review of every write by: ${g.review_by ? LABELS[g.review_by] : "nobody (unless review_by is passed)"}; fallback on quota errors: ${g.fallback.length ? g.fallback.map((x) => LABELS[x]).join(", ") : "none"}`,
@@ -100,9 +102,13 @@ export async function wizard({ found = AGENTS } = {}) {
     say("You can change them at any time with `brighella config security` or `brighella config`.\n");
     const names = Object.keys(PROFILES);
     names.forEach((n, i) => say(`  ${i + 1}. ${PROFILES[n].title.padEnd(9)} ${PROFILES[n].text}`));
+    // Already chosen once: Enter changes nothing.
+    const chosen = MANAGED_GLOBAL.some((k) => ["global", ...AGENTS].some((sec) => (sec === "global" || SCHEMA[k].scope !== "global") && getSetting(sec === "global" ? k : `${sec}.${k}`) !== undefined))
+      || getSetting("claude.strict_read") !== undefined || AGENTS.some((a) => getSetting(`${a}.enabled`) !== undefined);
     let name = "balanced";
     for (let i = 0; i < 3; i++) {
-      const a = await ask("Profile, 1 to 3", "2");
+      const a = await ask("Profile, 1 to 3", chosen ? "keep your current settings" : "2");
+      if (chosen && !a) { say("\nKept:"); say(summary()); return "current"; }
       if (a === null || a === "") break;
       try { name = profileName(a); break; } catch (e) { say(`  ${e.message}`); }
     }

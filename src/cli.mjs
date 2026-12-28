@@ -10,15 +10,21 @@ const HELP = `Brighella ${VERSION}: Claude Code, Codex CLI and Antigravity (Gemi
 Usage: brighella <command>
 
   setup [--only claude|codex|gemini] [--hook|--no-hook] [--dry-run]
-        [--profile careful|balanced|open] [--yes] [--wizard]
+        [--profile careful|balanced|open] [--yes] [--wizard] [--auto-review|--no-auto-review]
                      Register Brighella in each installed CLI, with the tools of the other agents.
                      Asks the security questions in a terminal; --profile sets them without questions,
                      --yes keeps the current ones, --wizard asks even when input is piped.
+                     --auto-review: another agent reviews what Claude Code changed, after each turn.
   doctor             Check versions, sign-in, registration, settings, locks.
   usage [--days N] [--json]   (alias: stats)
                      Calls, failures, timeouts, quota errors, durations, tokens and cost per agent, from the local log (default: 30 days).
   watch [--port N] [--no-open]
-                     Local page with every job (all conversations), their last step, answers, usage and a stop button.
+                     Local page with every job (all conversations): steps, answers, diffs to apply or undo, replay, ranking and usage.
+  open <job> [--write]
+                     Go on by hand with the session of a call, in the agent's own CLI (Codex: read-only unless --write).
+  run <recipe> ["what it is about"] [--level quick|standard|deep]
+                     Run a recipe in the current folder and print the answer.
+  recipes [name]     The recipes, yours included.
   roles [name]       The briefs usable as role=<name>, yours included.
   uninstall [--only claude|codex|gemini]
                      Undo setup. Your settings file is kept.
@@ -140,11 +146,12 @@ export async function main(argv) {
         return serve({ self: opt(args, "--self"), expose: opt(args, "--expose") });
       }
       case "hook": { const { hook } = await import("./hook.mjs"); return hook(); }
+      case "review-hook": { const { reviewHook } = await import("./autoreview.mjs"); return reviewHook(); }
       case "setup": {
         const { setup } = await import("./setup.mjs");
         const only = opt(args, "--only");
         if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
-        return await setup({ only, dryRun: flag(args, "--dry-run"), commands: flag(args, "--commands") ? true : flag(args, "--no-commands") ? false : undefined, hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined,
+        return await setup({ only, autoReview: flag(args, "--auto-review") ? true : flag(args, "--no-auto-review") ? false : undefined, dryRun: flag(args, "--dry-run"), commands: flag(args, "--commands") ? true : flag(args, "--no-commands") ? false : undefined, hook: flag(args, "--hook") ? true : flag(args, "--no-hook") ? false : undefined,
           profile: opt(args, "--profile"), yes: flag(args, "--yes"), wizard: flag(args, "--wizard") });
       }
       case "uninstall": {
@@ -152,6 +159,30 @@ export async function main(argv) {
         const only = opt(args, "--only");
         if (only && !MASTERS.includes(only)) throw new ConfigError(`--only expects one of ${MASTERS.join(", ")}`);
         return uninstall({ only });
+      }
+      case "open": {
+        const { open } = await import("./open.mjs");
+        process.exitCode = await open(args.find((x) => !x.startsWith("-")), { write: flag(args, "--write") });
+        return;
+      }
+      case "run": {
+        const lv = opt(args, "--level");
+        const [name, ...words] = args.filter((x, i) => !x.startsWith("--") && args[i - 1] !== "--level");
+        if (!name) throw new ConfigError('use: brighella run <recipe> ["what it is about"]');
+        const { launch, installedAgents } = await import("./dispatch.mjs");
+        const { cancelAll } = await import("./run.mjs");
+        const r = launch(installedAgents(), "run_recipe", { name, input: words.join(" "), cwd: process.cwd(), level: lv, background: false }, { onProgress: (m) => console.error(`  ${m}`) });
+        process.on("SIGINT", cancelAll); // stops the agents, then ends with the error
+        console.log(await r.job.done);
+        return;
+      }
+      case "recipes": {
+        const { listRecipes, recipe } = await import("./recipes.mjs");
+        if (args[0]) return console.log(JSON.stringify(recipe(args[0]), null, 2));
+        const { dir, own, builtIn } = listRecipes();
+        const line = (n) => { try { return `  ${n.padEnd(18)} ${recipe(n).description || ""}`; } catch (e) { return `  ${n.padEnd(18)} ! ${e.message}`; } };
+        console.log(`Built-in:\n${builtIn.map(line).join("\n")}\nYours (${join(dir, "<name>.json")}):\n${own.map(line).join("\n") || "  none"}`);
+        return;
       }
       case "roles": {
         const { listRoles, roleText } = await import("./roles.mjs");
@@ -168,6 +199,22 @@ export async function main(argv) {
         const { startWatch } = await import("./watch.mjs");
         const port = Number(opt(args, "--port") || 0);
         const w = await startWatch({ port, open: !flag(args, "--no-open") });
+        // Replayed jobs run in this process: stop their agents and free their folders on the way out.
+        const { cancelAll } = await import("./run.mjs");
+        const { killAll, anyRunning } = await import("./proc.mjs");
+        const { releaseAllLocks } = await import("./lock.mjs");
+        let closing = false;
+        const stop = async () => {
+          if (closing) return;
+          closing = true;
+          cancelAll(); killAll();
+          for (const t0 = Date.now(); anyRunning() && Date.now() - t0 < 3000;) await new Promise((r) => setTimeout(r, 50));
+          if (anyRunning()) killAll("SIGKILL");
+          await new Promise((r) => setTimeout(r, 100));
+          releaseAllLocks();
+          process.exit(0);
+        };
+        for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, stop);
         console.log(`Brighella watch: ${w.url}\nOpen it in your browser (the token in the URL is needed). Ctrl+C to stop.`);
         return;
       }

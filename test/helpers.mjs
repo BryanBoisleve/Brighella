@@ -21,13 +21,13 @@ export function sandbox() {
     ...process.env,
     BRIGHELLA_CONFIG_DIR: dirs.config, BRIGHELLA_STATE_DIR: dirs.state,
     BRIGHELLA_CODEX_BIN: fake("codex"), BRIGHELLA_CLAUDE_BIN: fake("claude"), BRIGHELLA_GEMINI_BIN: fake("agy"),
-    BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "",
+    BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "", CODEX_HOME: join(root, "codex-home"),
   };
   delete dirs.env.BRIGHELLA_DEPTH;
   // A real Vibe CLI on this machine must not leak into the tests: Mistral is opt-in per test.
   const vibeNames = process.platform === "win32" ? ["vibe.exe", "vibe.cmd"] : ["vibe"];
   dirs.env.PATH = (process.env.PATH || "").split(delimiter).filter((d) => !vibeNames.some((n) => existsSync(join(d, n)))).join(delimiter);
-  delete dirs.env.MISTRAL_API_KEY;
+  delete dirs.env.MISTRAL_API_KEY; delete dirs.env.CLAUDE_CONFIG_DIR;
   // Same for Grok and Copilot: a path that does not exist means "not installed".
   dirs.env.BRIGHELLA_GROK_BIN = dirs.env.BRIGHELLA_COPILOT_BIN = join(root, "not-installed");
   return dirs;

@@ -39,7 +39,12 @@ An adapter is a default-exported object:
 | `usageText(st)` | One line for the answer footer (tokens, cost). The `st.usage` object is also logged and summed by `brighella usage`. |
 | `isQuotaError(text, st)` | Optional: whether a failure is a quota or rate limit, which triggers `fallback`. The default recognises the usual messages. |
 | `enforcesDenyPaths(caps)` | Whether `deny_paths` is actually enforced with this version. |
+| `levelModel(level)` | Optional: the model of `quick` and `deep` calls, or `null` for the CLI's default. |
+| `defaultModel()`, `effortUsed(o, caps)` | Optional: what to show when the CLI does not report its model, or does not always take the effort. When it does report them, set `st.model` and `st.effort`. |
+| `openArgs(o, caps)` | Optional: arguments that open a session in the CLI's interactive mode, for `brighella open`. |
+| `beforeResume(bin, id, caps)`, `archive(bin, id, caps)` | Optional: keep called sessions out of the user's session list, and bring one back before it is continued. |
 | `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex, Grok). Such a write session is only continued with `write=true`. |
+| `images` | Optional: how it sees an image. `"option"`: `build` passes `images` to the CLI; `"read"`: its reading tool opens any path; `"cwd"`: only inside the folder. Without it, `images` is refused. |
 
 The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets the lock hook recognise the agent's own edits); keep the inherited environment otherwise.
 

@@ -7,6 +7,16 @@ const capsCache = new Map();
 // Last words of a text, on one line, for progress notifications.
 const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
 
+// In a permission rule "/x" is relative to the settings; "//x" is the disk, and C:\x is //c/x.
+// A folder is denied with all it holds.
+export function rulePaths(raw) {
+  let p = raw.trim();
+  if (!p) return [];
+  if (/^[A-Za-z]:[\\/]/.test(p)) p = `//${p[0].toLowerCase()}/${p.slice(3).replace(/\\/g, "/")}`;
+  else if (p.startsWith("/")) p = `/${p.replace(/^\/+/, "/")}`;
+  return p.endsWith("*") ? [p] : [p, `${p.replace(/\/$/, "")}/**`];
+}
+
 export default {
   id: "claude",
   label: "Claude",
@@ -26,9 +36,11 @@ export default {
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Effort level (default from settings, capped by max_effort)." },
-    model: { type: "string", description: "Claude model, e.g. sonnet to save quota. Default from settings." },
+    effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+    model: { type: "string", description: "e.g. haiku, sonnet, opus." },
   },
+
+  images: "read",
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
@@ -62,7 +74,7 @@ export default {
     if (o.webSearch) { tools.push("WebSearch", "WebFetch"); allowed.push("WebSearch", "WebFetch"); }
 
     const deny = [];
-    for (const p of o.denyPaths || []) for (const t of ["Read", "Edit", "Write"]) deny.push(`${t}(${p})`);
+    for (const p of (o.denyPaths || []).flatMap(rulePaths)) for (const t of ["Read", "Edit", "Write"]) deny.push(`${t}(${p})`);
 
     const args = ["-p", "--output-format", "stream-json", "--verbose"];
     if (caps.strictMcp) args.push("--strict-mcp-config"); // no MCP servers at all: no loop back
@@ -85,6 +97,7 @@ export default {
     let ev;
     try { ev = JSON.parse(line); } catch { return null; }
     if (ev.session_id && !st.sessionId) st.sessionId = ev.session_id;
+    if (ev.type === "system" && ev.subtype === "init" && ev.model) st.model = ev.model;
     if (ev.type === "result") {
       st.final = typeof ev.result === "string" ? ev.result : st.final;
       st.usage = { ...(ev.usage || {}), cost: ev.total_cost_usd, turns: ev.num_turns };
@@ -105,6 +118,9 @@ export default {
     }
     return null;
   },
+
+  levelModel: (level) => (level === "quick" ? "haiku" : "opus"),
+  openArgs: (o) => ["--resume", o.sessionId],
 
   finalText(st) { return st.final || ""; },
 

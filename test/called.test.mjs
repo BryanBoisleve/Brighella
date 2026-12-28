@@ -114,7 +114,7 @@ test("ask_copilot: own home, tool allowlist, deny rules, session", async () => {
     const r = await srv.call("ask_copilot", { prompt: "hello", cwd: s.work });
     assert.ok(!r.isError, r.text);
     assert.match(r.text, /^copilot-done\n/);
-    assert.match(r.text, /model: fake-model, tokens: 7 out, premium requests: 1/);
+    assert.match(r.text, /model: fake-model, effort: CLI default, level: standard\ntokens: 7 out, premium requests: 1/);
     const a = lastArgs(env.FAKE_ARGS_FILE, "copilot");
     for (const f of ["--available-tools=view,glob", "--deny-tool=write", "--deny-tool=shell", "--deny-tool=url", "--deny-tool=read(**/.env)", "--disallow-temp-dir", "--disable-builtin-mcps"]) assert.ok(a.includes(f), f);
     assert.ok(!a.some((x) => /^--(allow-all|yolo|trust)/.test(x)));

@@ -4,23 +4,26 @@
 // ask_copilot when those CLIs are installed (they are only ever called agents). Every server also has ask_all,
 // ask_swarm, list_jobs and get_job.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync, accessSync, constants } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, rmdirSync, readdirSync, realpathSync, cpSync, accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, delimiter, isAbsolute } from "node:path";
-import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
+import { PKG_DIR, VERSION, configDir, dataDir, claudeHome } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which, spawnSyncBin } from "./proc.mjs";
 import { COMMANDS, commandsDir, writeCommands, removeCommands } from "./commands.mjs";
+import { REVIEW_TIMEOUT_S } from "./autoreview.mjs";
 import { AGENT_LIST as ALL, BY_ID, MASTERS } from "./agents/index.mjs";
 
 // Masters first (the order setup reports them in), then called-only agents.
 const AGENT_LIST = [BY_ID.claude, BY_ID.codex, BY_ID.gemini, ...ALL.filter((a) => !MASTERS.includes(a.id))];
 const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)", grok: "Grok (Grok Build CLI)", copilot: "GitHub Copilot (Copilot CLI)" };
-const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "review_job", "list_jobs"];
+const EXTRA_TOOLS = ["ask_all", "ask_swarm", "ask_team", "run_recipe", "review_job", "list_jobs"];
 
 export const SERVER = "brighella";
+const REVIEW_CMD = "review-hook";
+const isReviewHook = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.includes("brighella") && x.command.endsWith(` ${REVIEW_CMD}`));
 const HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
-const claudeSettings = () => join(homedir(), ".claude", "settings.json");
+const claudeSettings = () => join(claudeHome(), "settings.json");
 const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
 const installFile = () => join(configDir(), "install.json");
 const agyMcpFile = () => join(homedir(), ".gemini", "config", "mcp_config.json");
@@ -37,16 +40,24 @@ const AGY_RULE = `mcp(${"brighella"}/*)`;
 const fromNpxCache = () => /[\\/]_npx[\\/]/.test(PKG_DIR) || process.env.BRIGHELLA_FORCE_COPY === "1";
 export const installedDir = () => join(dataDir(), VERSION);
 let runDir = PKG_DIR;
+// BRIGHELLA_DATA_DIR may be a folder of the user's: only copies of this package are replaced or removed.
+const isCopy = (d) => { try { return JSON.parse(readFileSync(join(d, "package.json"), "utf8")).name === "brighella"; } catch { return false; } };
 export function prepareInstall(dry) {
   if (!fromNpxCache()) { runDir = PKG_DIR; return null; }
   const dest = installedDir();
   if (!dry) {
+    if (existsSync(dest) && readdirSync(dest).length && !isCopy(dest)) throw new Error(`${dest} exists and is not a copy of Brighella: move it, or set BRIGHELLA_DATA_DIR to another folder.`);
     rmSync(dest, { recursive: true, force: true });
     mkdirSync(dest, { recursive: true });
     for (const f of ["bin", "src", "package.json", "LICENSE"]) if (existsSync(join(PKG_DIR, f))) cpSync(join(PKG_DIR, f), join(dest, f), { recursive: true });
   }
   runDir = dest;
   return dest;
+}
+// The Claude Code plugin brings its own server and commands: setup must not add them twice.
+export function pluginInstalled() {
+  try { return Object.keys(JSON.parse(readFileSync(join(claudeHome(), "plugins", "installed_plugins.json"), "utf8")).plugins || {}).some((k) => k.startsWith(`${SERVER}@`)); }
+  catch { return false; }
 }
 // `self`: the master's own agent id; the server publishes every other agent installed when it starts.
 export function launch(self) {
@@ -65,6 +76,7 @@ function nodeBin() {
 const shellQuote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s
   : process.platform === "win32" ? `"${s.replace(/"/g, '\\"')}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 export const hookCommand = () => { const l = launch("x"); return [l.command, ...l.args.slice(0, -3), "hook"].map(shellQuote).join(" "); };
+const reviewCommand = () => hookCommand().replace(/hook$/, REVIEW_CMD);
 
 function backup(file) {
   const b = `${file}.bak-brighella`;
@@ -84,7 +96,17 @@ function checkEditable(files) {
   if (bad.length) throw new Error(`Nothing was changed. These files cannot be edited, fix them first:\n${bad.join("\n")}`);
 }
 function readRecord() {
-  try { return parseJson(readFileSync(installFile(), "utf8")); } catch { return {}; }
+  let r;
+  try { r = parseJson(readFileSync(installFile(), "utf8")); } catch { return {}; }
+  // One record for each CLAUDE_CONFIG_DIR: `claude` is the current one, the others wait in claudeOthers.
+  const home = r.claude && (r.claude.home ?? join(homedir(), ".claude"));
+  const others = r.claudeOthers ||= {};
+  if (home !== claudeHome()) {
+    if (home) others[home] = r.claude;
+    r.claude = others[claudeHome()];
+    delete others[claudeHome()];
+  }
+  return r;
 }
 
 // JSON edit that keeps the file's indentation and final newline.
@@ -192,23 +214,28 @@ export async function setup(opts = {}) {
     else {
       const l = launch("claude");
       const json = JSON.stringify({ type: "stdio", command: l.command, args: l.args, env: {} });
-      say(`- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
+      const plugin = pluginInstalled();
+      say(plugin ? "- Claude Code: the Brighella plugin is installed, it brings the server and the commands: they are not added a second time"
+        : `- Claude Code: MCP server "${SERVER}" (user scope) exposing ${toolsFor("claude").join(", ")}: ${[l.command, ...l.args].join(" ")}`);
       const timeoutMs = String((maxS + 60) * 1000);
       say(`- Claude Code: env MCP_TOOL_TIMEOUT=${timeoutMs} in ${claudeSettings()}`);
       say(`- Claude Code: lock hook on ${HOOK_MATCHER}: ${wantHook ? "on" : "off"}${opts.hook === undefined ? " (use --hook / --no-hook)" : ""}`);
       const wantCommands = opts.commands ?? record.claude?.commands ?? true;
-      say(`- Claude Code: commands ${wantCommands ? `${Object.keys(COMMANDS).map((c) => `/brighella:${c}`).join(", ")} in ${commandsDir()}` : "off"} (--commands / --no-commands)`);
+      if (!plugin) say(`- Claude Code: commands ${wantCommands ? `${Object.keys(COMMANDS).map((c) => `/brighella:${c}`).join(", ")} in ${commandsDir()}` : "off"} (--commands / --no-commands)`);
+      const wantReview = opts.autoReview ?? record.claude?.autoReview ?? false;
+      say(`- Claude Code: automatic review by another agent after each turn that changes code: ${wantReview ? "on (uses that agent's quota)" : "off"} (--auto-review / --no-auto-review)`);
       if (!dry) {
         backup(claudeSettings());
         run(claudeBin, ["mcp", "remove", "-s", "user", SERVER]);
-        const r = run(claudeBin, ["mcp", "add-json", "-s", "user", SERVER, json]);
+        const r = plugin ? { ok: true } : run(claudeBin, ["mcp", "add-json", "-s", "user", SERVER, json]);
         if (!r.ok) throw new Error(`claude mcp add-json failed: ${r.out}`);
         const rec = record.claude || {};
+        rec.home = claudeHome();
         editJson(claudeSettings(), (s) => {
           if (rec.envCreated === undefined) rec.envCreated = !s.env;
           s.env ||= {};
           if (rec.prevTimeout === undefined) rec.prevTimeout = s.env.MCP_TOOL_TIMEOUT ?? null;
-          s.env.MCP_TOOL_TIMEOUT = timeoutMs;
+          s.env.MCP_TOOL_TIMEOUT = rec.timeout = timeoutMs;
           const pre = s.hooks?.PreToolUse;
           const isOurs = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.endsWith(" hook") && x.command.includes("brighella"));
           if (pre) s.hooks.PreToolUse = pre.filter((h) => !isOurs(h));
@@ -218,12 +245,22 @@ export async function setup(opts = {}) {
             if (rec.preCreated === undefined) rec.preCreated = !s.hooks.PreToolUse;
             s.hooks.PreToolUse ||= [];
             s.hooks.PreToolUse.push({ matcher: HOOK_MATCHER, hooks: [{ type: "command", command: hookCommand() }] });
-          } else cleanupHooks(s, rec);
+          }
+          if (s.hooks?.Stop) s.hooks.Stop = s.hooks.Stop.filter((h) => !isReviewHook(h));
+          if (wantReview) {
+            if (rec.hooksCreated === undefined) rec.hooksCreated = !s.hooks;
+            s.hooks ||= {};
+            if (rec.stopCreated === undefined) rec.stopCreated = !s.hooks.Stop;
+            s.hooks.Stop ||= [];
+            s.hooks.Stop.push({ hooks: [{ type: "command", command: reviewCommand(), timeout: REVIEW_TIMEOUT_S, statusMessage: "Brighella: review by another agent" }] });
+          }
+          cleanupHooks(s, rec);
           return true;
         });
+        rec.autoReview = wantReview;
         rec.hook = wantHook;
         rec.commands = wantCommands;
-        if (wantCommands) { const kept = writeCommands(); if (kept.length) say(`! Not replaced, these files are yours: ${kept.map((k) => `${k}.md`).join(", ")}`); } else removeCommands();
+        if (wantCommands && !plugin) { const kept = writeCommands(); if (kept.length) say(`! Not replaced, these files are yours: ${kept.map((k) => `${k}.md`).join(", ")}`); } else removeCommands();
         record.claude = rec;
         saveRecord();
       }
@@ -239,7 +276,7 @@ export async function setup(opts = {}) {
   const own = (process.env.PATH || process.env.Path || "").split(delimiter).filter((d) => isAbsolute(d) && !/[\\/](_npx|node_modules)[\\/]/.test(d));
   const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), ...(gitBin ? [dirname(gitBin)] : []), ...own, ...system])].join(delimiter);
   // Folders the user moved: the servers must read the same settings and the same sign-ins.
-  const moved = Object.fromEntries(["CODEX_HOME", "BRIGHELLA_CONFIG_DIR", "BRIGHELLA_STATE_DIR", "BRIGHELLA_DATA_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"]
+  const moved = Object.fromEntries(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "BRIGHELLA_CONFIG_DIR", "BRIGHELLA_STATE_DIR", "BRIGHELLA_DATA_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"]
     .filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   const childEnv = { PATH: path, HOME: homedir(), ...moved, ...(process.platform === "win32" ? { USERPROFILE: homedir(), SystemRoot: process.env.SystemRoot || "C:\\Windows", APPDATA: process.env.APPDATA || "", LOCALAPPDATA: process.env.LOCALAPPDATA || "" } : {}) };
 
@@ -337,6 +374,7 @@ export async function setup(opts = {}) {
 
 function cleanupHooks(s, rec) {
   if (s.hooks?.PreToolUse && !s.hooks.PreToolUse.length && rec.preCreated) delete s.hooks.PreToolUse;
+  if (s.hooks?.Stop && !s.hooks.Stop.length && rec.stopCreated) delete s.hooks.Stop;
   if (s.hooks && !Object.keys(s.hooks).length && rec.hooksCreated) delete s.hooks;
 }
 
@@ -352,10 +390,13 @@ export function uninstall(opts = {}) {
     if (existsSync(claudeSettings())) try {
       editJson(claudeSettings(), (s) => {
         if (s.env) {
-          if (rec.prevTimeout === null || rec.prevTimeout === undefined) delete s.env.MCP_TOOL_TIMEOUT; else s.env.MCP_TOOL_TIMEOUT = rec.prevTimeout;
+          // Without a record, or changed since: it is the user's own value.
+          const mine = rec.prevTimeout !== undefined && (rec.timeout === undefined || s.env.MCP_TOOL_TIMEOUT === rec.timeout);
+          if (mine && rec.prevTimeout === null) delete s.env.MCP_TOOL_TIMEOUT; else if (mine) s.env.MCP_TOOL_TIMEOUT = rec.prevTimeout;
           if (rec.envCreated && !Object.keys(s.env).length) delete s.env;
         }
         if (s.hooks?.PreToolUse) s.hooks.PreToolUse = s.hooks.PreToolUse.filter((h) => !(h.hooks || []).some((x) => String(x.command).includes("brighella") && String(x.command).endsWith(" hook")));
+        if (s.hooks?.Stop) s.hooks.Stop = s.hooks.Stop.filter((h) => !isReviewHook(h));
         cleanupHooks(s, rec);
         return true;
       });
@@ -388,9 +429,15 @@ export function uninstall(opts = {}) {
     restore(agyHooks(), rec.hooksPrev, (d) => { delete d[AGY_HOOK]; });
     if (!left.includes("gemini")) { say("- Antigravity (Gemini): server, permission rule and lock hook removed"); delete record.gemini; }
   }
-  if (!record.claude && !record.codex && !record.gemini) {
+  if (!record.claude && !record.codex && !record.gemini && !Object.keys(record.claudeOthers || {}).length) {
     rmSync(installFile(), { force: true });
-    if (!opts.only && existsSync(dataDir())) { rmSync(dataDir(), { recursive: true, force: true }); say(`- files: removed ${dataDir()}`); }
+    if (!opts.only && existsSync(dataDir())) {
+      // The versions setup copied, nothing else: BRIGHELLA_DATA_DIR may be a folder of the user's.
+      const mine = readdirSync(dataDir()).filter((d) => /^\d+\.\d+\.\d+/.test(d) && isCopy(join(dataDir(), d)));
+      for (const d of mine) rmSync(join(dataDir(), d), { recursive: true, force: true });
+      try { rmdirSync(dataDir()); } catch { /* holds something else */ }
+      if (mine.length) say(`- files: removed ${mine.join(", ")} from ${dataDir()}`);
+    }
   }
   else writeFileSync(installFile(), JSON.stringify(record, null, 2) + "\n");
   say("Your settings file is kept; delete it with `rm -r " + configDir() + "` if you want.");

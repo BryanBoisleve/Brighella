@@ -26,7 +26,8 @@ export const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 
 export const DEFAULT_DENY = [
   "~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/gh/**", "~/.netrc",
-  "~/AppData/Roaming/gh/**", "~/AppData/Roaming/gnupg/**", "~/_netrc",
+  "~/.config/gcloud/**", "~/.azure/**", "~/.kube/**", "~/.docker/config.json",
+  "~/AppData/Roaming/gh/**", "~/AppData/Roaming/gnupg/**", "~/AppData/Roaming/gcloud/**", "~/AppData/Roaming/GitHub CLI/**", "~/_netrc",
   "**/.env", "**/.env.*", "**/*.pem", "**/*.key",
 ];
 
@@ -45,6 +46,9 @@ export const SCHEMA = {
   effort:             { type: "enum", values: EFFORTS, default: "medium", desc: "Default reasoning effort." },
   max_effort:         { type: "enum", values: EFFORTS, default: "medium", desc: "Highest effort a call may ask for." },
   model:              { type: "string", nullable: true, default: null, desc: "Model to use (null: the CLI's default)." },
+  model_quick:        { type: "string", nullable: true, default: null, desc: "Model of level=quick calls (null: a light model when Brighella knows one, unless \"model\" is set)." },
+  model_deep:         { type: "string", nullable: true, default: null, desc: "Model of level=deep calls (null: the strongest model Brighella knows, unless \"model\" is set)." },
+  archive_sessions:   { type: "bool", default: true, agents: ["codex"], desc: "Archive the Codex sessions Brighella starts, so that they do not fill your Codex session list." },
   max_calls_per_hour: { type: "int", nullable: true, min: 1, default: null, desc: "Cap on calls per hour, all conversations together (null: no cap)." },
   max_calls_per_day:  { type: "int", nullable: true, min: 1, default: null, desc: "Cap on calls per 24 hours, all conversations together (null: no cap)." },
   max_parallel:       { type: "int", min: 1, default: 3, scope: "global", desc: "Most agent calls an ask_all or ask_swarm runs at the same time." },
@@ -60,6 +64,13 @@ export const SCHEMA = {
   lock:               { type: "bool", default: true, desc: "Lock folders during write calls." },
   checkpoint:         { type: "bool", default: true, desc: "Snapshot the folder before a write call and report what changed." },
   max_depth:          { type: "int", min: 0, default: 1, desc: "How deep agents may call each other (1: master -> agent only)." },
+  max_tries:          { type: "int", min: 1, default: 2, desc: "expect: most tries of an agent before its result is returned as it is." },
+  short_answers:      { type: "bool", default: false, desc: "Return a summary of each answer; the full answer is read with get_job." },
+  quota_wait_max_h:   { type: "int", min: 1, default: 6, desc: "wait_on_quota: longest wait for a quota to come back, in hours." },
+  auto_review_by:     { type: "enum", values: AGENTS, nullable: true, default: null, scope: "global", desc: "Automatic review (setup --auto-review): the reviewer (null: the first other agent)." },
+  auto_review_per_day: { type: "int", min: 1, default: 20, scope: "global", desc: "Automatic review: most reviews per day." },
+  keep_prompts:       { type: "bool", default: true, scope: "global", desc: "Keep what was asked with each job, on this machine only, so that the watch page can replay it." },
+  notify:             { type: "bool", default: false, scope: "global", desc: "Desktop notification when a job longer than a minute ends (macOS and Linux)." },
   output_max_chars:   { type: "int", min: 1000, default: 60000, desc: "Longest answer returned at once; the rest is read with get_job offset." },
   retention_days:     { type: "int", min: 1, default: 30, desc: "Days to keep job outputs, session records and checkpoints." },
   log_level:          { type: "enum", values: ["off", "error", "info", "debug"], default: "info", desc: "Log detail. Prompts and answers are never logged." },

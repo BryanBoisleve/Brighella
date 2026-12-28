@@ -23,11 +23,11 @@ Brighella has no dependencies.
 Asking an AI agent to install it for you? Give it [`docs/INSTALL.md`](INSTALL.md): step-by-step checks, what to ask you, and troubleshooting.
 
 ```sh
-npx github:BryanBoisleve/Brighella#semver:x setup     # add --hook for the edit lock (see Safety nets)
-npx github:BryanBoisleve/Brighella#semver:x doctor    # check that everything is in place
+npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
+npx brighella@latest doctor    # check that everything is in place
 ```
 
-`#semver:x` means the latest [release](https://github.com/BryanBoisleve/Brighella/releases), not the code in progress on `main`. For a fixed version, use its tag, e.g. `#v0.4.1`. Once the package is on npm, `npx brighella setup` does the same. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.0.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -44,17 +44,25 @@ In a terminal, `setup` then asks the **security questions**. First a profile:
 
 Then, if you want, each setting: write, patch, worktree, web search, background, extra denied paths, `strict_read`, which agents to offer, highest effort, calls per hour and per day, parallel tasks, default reviewer and fallback. Ask them again any time with `brighella config security`.
 
+### As a Claude Code plugin
+
+```
+/plugin install brighella --marketplace BryanBoisleve/Brighella
+```
+
+It brings the server and the `/brighella:` commands to Claude Code only: the other CLIs can be called, but cannot lead. For them, for the edit hook, the automatic review and the security questions, run `setup`: it sees the plugin and does not add the server or the commands a second time.
+
 ### After setup
 
 1. **Quit and reopen every CLI window** (Claude Code, Codex, Antigravity). One that was open before setup keeps the old version.
 2. **With `--hook`, trust the hook in Codex:** type `/hooks`, open `PreToolUse` and trust "Brighella folder lock". Codex ignores it until you do. If it shows 0 installed, that Codex was not restarted.
-3. **Check:** `npx github:BryanBoisleve/Brighella#semver:x doctor`. It says what is left to do, if anything.
+3. **Check:** `npx brighella@latest doctor`. It says what is left to do, if anything.
 
-The commands below are written `brighella ...`. Without a global install, use `npx github:BryanBoisleve/Brighella#semver:x ...`, or `node Brighella/bin/brighella.mjs ...` from a git clone.
+The commands below are written `brighella ...`. Without a global install, use `npx brighella@latest ...`, or `node Brighella/bin/brighella.mjs ...` from a git clone.
 
 ### Update
 
-Run `npx github:BryanBoisleve/Brighella#semver:x setup --yes` again (it keeps your settings), or `git pull` in a git clone. Then reopen the CLIs. With npx the hook's path changes with the version, so Codex asks you to trust it again.
+Run `npx brighella@latest setup --yes` again (it keeps your settings), or `git pull` in a git clone. Then reopen the CLIs. With npx the hook's path changes with the version, so Codex asks you to trust it again.
 
 ### Options
 
@@ -63,6 +71,7 @@ Only the CLIs found are set up, each with the tools of the others. Options:
 - `--only claude|codex|gemini`
 - `--hook` / `--no-hook`
 - `--commands` / `--no-commands`: the `/brighella:` commands of Claude Code (on by default)
+- `--auto-review` / `--no-auto-review`: see [Automatic review](#automatic-review) (off by default)
 - `--dry-run`
 - `--profile careful|balanced|open`: no questions
 - `--yes`: keep the current settings
@@ -89,8 +98,9 @@ Tool parameters (same in both directions):
 | `role` | A brief put before the prompt: see [Roles](#roles). |
 | `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
 | `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). Read-only again unless `write=true`; a Codex session started with `write=true` needs it again. A write session continues in its own folder. |
-| `effort` | Reasoning effort, capped by your `max_effort` setting. |
-| `model` | Claude and Gemini: e.g. `sonnet` or `haiku`; for Gemini, a name from `agy models`. |
+| `level` | How hard the task is: `quick`, `standard` or `deep`. Sets the model and effort: see [Levels](#levels). |
+| `effort` | Reasoning effort, in place of the level's. More than your `max_effort` is refused. |
+| `model` | Model, in place of the level's: e.g. `sonnet` or `haiku` for Claude, a name from `agy models` for Gemini. |
 | `subagents` | Codex only: let Codex start its own sub-agents. |
 | `timeout_s` | Time limit, capped by your settings. |
 | `background` | Return a `job_id` at once; get the result later with `get_job`. |
@@ -98,17 +108,80 @@ Tool parameters (same in both directions):
 | `worktree` | Git repos only. The agent edits its own worktree, on branch `brighella/<job>`, with no lock on your folder. You get the branch, the patch file and the commands to take the change or remove the worktree. Continue there with `cwd=<worktree>`, `write=true` and the `session_id`. |
 | `review_by` | After a write, patch or worktree call that changed files, the diff goes to this agent for a read-only review, appended to the answer. |
 | `fallback` | A list of agents. If this one fails on a quota or rate limit and changed nothing, the same task goes to the next one, and the answer says so. |
+| `expect` | Up to 10 points that must be true at the end: see [Checked results](#checked-results). |
+| `max_tries` | With `expect`: most tries of this call. Your `max_tries` setting is the default and the limit. |
+| `images` | Up to 5 images (png, jpg, gif, webp), as absolute paths. Not for Gemini. `deny_paths` applies. |
+| `short` | The answer comes back as a summary; `get_job` gives the whole of it. |
+| `preview` | Sends nothing: shows the agent, model, effort, rights and size, and warns when the prompt looks like it holds a key. |
+| `wait_on_quota` | With `background`: if the quota is used up, wait for it to come back and go on, `quota_wait_max_h` at most. The job stops waiting if its CLI is closed; replay it from `brighella watch`. |
 
 More tools, in every server:
 
 - `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the others.
-- `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when there are more tasks than that.
-- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder.
+- `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when `allow_background` is on and there are more tasks than that.
+- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder. Without `background=true`, the whole of it must fit in `max_timeout_s`. `preview` works here too.
   - `mode="race"`: all start at once (at most `max_parallel`), the first good answer wins, the others are stopped. With `patch=true`, the first diff wins. The stopped agents still used some quota.
   - `mode="debate"`: 2 to 4 agents answer, then each reads the others' answers and says what it keeps or changes. `rounds` is 2 (default) or 3. It costs agents x rounds calls.
+  - `mode="jury"`: 2 to 4 agents answer (or make a patch, with `patch=true`), then mark each other's answers from 0 to 10 for being correct, complete and simple, without knowing who wrote what. An agent's mark for itself is not counted. Brighella computes the ranking and says when it is a tie. It costs agents x 2 calls.
+  - `mode="relay"`: steps in order, each one reading the results before it. By default plan, code, review; or give `steps`, 2 to 6 of `{ agent, prompt, role?, level?, write? }`. In a git repo the steps share a worktree on a branch of its own. A failed step stops the relay and keeps what was done.
+- `run_recipe(name, input?, cwd)`: see [Recipes](#recipes).
 - `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, what an earlier write, patch or worktree job changed, and answers KEEP, FIX or DISCARD with the problems at file:line. By default the reviewer is not the author. `review_by` does the same automatically, right after the write.
 - `list_jobs`: running and recent jobs of every conversation.
 - `get_job(job_id, wait_s?, offset?, cancel?)`: waits for a background job (single, ask_all or swarm), reads the rest of a long answer, or cancels a job, even one started by another conversation.
+
+### Levels
+
+The agent that leads picks a `level` for each task. Without one, a call is `standard`.
+
+| Level | For | Effort | Claude | Codex | Others |
+|---|---|---|---|---|---|
+| `quick` | Lookups, simple questions, mechanical edits | `low` | `haiku` | newest `luna` model of your account | default model |
+| `standard` | Ordinary coding, tests, everyday reviews | your `effort` setting | default model | default model | default model |
+| `deep` | Hard bugs, security, architecture | `high`, or `max_effort` if lower | `opus` | newest `astra` model of your account | default model |
+
+- `max_effort` is `medium` by default, so `deep` uses a stronger model but no more than medium effort. To allow more: `brighella config set max_effort high`.
+- To choose the models yourself: `brighella config set claude.model_deep sonnet`, or `model_quick`. When `model` is set and these are not, `model` is used at every level.
+- A continued session keeps its first model.
+- The footer, `brighella watch` and `brighella usage` show what was used. Claude, Codex, Grok and Copilot report their model; for Gemini and Mistral it is the one asked for, or the one in their settings. The effort is the one asked for, except for Codex, which reports it.
+
+### Checked results
+
+`expect` takes a list of points, such as `["parse('') returns null", "no new dependency"]`. When the agent is done, another one checks each point against the answer and the diff, read-only, and gives `PASS` or `FAIL` with a reason. A point without a clear verdict counts as `NOT CHECKED`, never as met. If a point fails, the agent gets the list and continues its session, `max_tries` times in all. The answer starts with the table, including what is still not met. The checker is `review_by` if you set it, or else the first other agent installed.
+
+It is the opinion of a second model, not a proof: it runs no test.
+
+### Recipes
+
+A recipe is a call prepared once.
+
+| Recipe | What it does |
+|---|---|
+| `pre-release` | Every agent reviews the uncommitted changes. |
+| `build-and-check` | A relay: plan, code, review. |
+| `second-opinion` | A debate on a decision. |
+| `find-bug` | Several agents look for the cause of a bug, and a jury ranks their answers. |
+
+Use `/brighella:recipe` in Claude Code, ask your agent for it, or run `brighella run <name> "what it is about"` in a terminal. `brighella recipes` lists them, `brighella recipes <name>` shows one.
+
+Yours go in `~/.config/brighella/recipes/<name>.json`:
+
+```json
+{
+  "description": "Two agents look for security holes in the current changes",
+  "tool": "ask_all",
+  "args": { "agents": ["codex", "claude"], "role": "security", "level": "deep", "prompt": "Review this diff. {{input}}\n\n{{diff}}" }
+}
+```
+
+`tool` is any `ask_` tool, with its usual parameters. `{{input}}` is what you typed, `{{cwd}}` the folder, `{{diff}}` the uncommitted changes, without the files `deny_paths` names. One with your name replaces the built-in one.
+
+### Automatic review
+
+`brighella setup --auto-review` adds a Stop hook to Claude Code. When Claude ends a turn that left uncommitted changes in a git repo, another agent reads them. If all is well, you see nothing. If not, Claude gets the problems and goes on. It is off by default because each review uses that agent's quota.
+
+- One review per turn in which Claude edited something or ran a command, never twice for the same changes, and `auto_review_per_day` at most (20).
+- `auto_review_by` picks the reviewer. When it cannot be called, the first other agent does it.
+- If the review fails or takes more than 5 minutes, Claude stops as usual.
 
 ### Roles
 
@@ -124,6 +197,9 @@ More tools, in every server:
 | `/brighella:review [focus]` | Has the others review your uncommitted changes. |
 | `/brighella:debate <question>` | Debate between the agents. |
 | `/brighella:race <question>` | The first good answer wins. |
+| `/brighella:jury <question>` | The agents mark each other's answers, best one first. |
+| `/brighella:relay <task>` | Plan, code, review, in a worktree of its own. |
+| `/brighella:recipe [name] <text>` | Runs a recipe. |
 | `/brighella:patch [agent] <task>` | A change as a diff, applied only after your yes. |
 | `/brighella:split <tasks>` | Splits the work between the agents. |
 | `/brighella:jobs` | What is running, finished or failed. |
@@ -131,11 +207,22 @@ More tools, in every server:
 Watch and measure:
 
 ```sh
-brighella watch          # local page (127.0.0.1, random token): running jobs, last step, swarm tasks, answers, stats, stop button
-brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, per agent (--days N, --json)
+brighella watch          # local page (127.0.0.1, random token): see below
+brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, models, per agent (--days N, --json)
+brighella open <job_id>  # go on by hand with the session of a call, in the agent's own CLI
 ```
 
-Each answer ends with a footer: files changed (for write calls), tokens or cost, `job_id`, `session_id`.
+On the page of `brighella watch`, open a job to see its answer, its changes, its steps (**Play** runs through them) and what it was asked. From there:
+
+- **Apply the change** of a patch or worktree job, and **Undo the change**. Both are refused, without touching any file, when these files have changed since.
+- **Replay** it with the same agent or another one, at another level. You see the preview first. A call that edited files is replayed as a patch.
+- **Agents on your own tasks** counts, per agent and model, races and juries won, reviews that ended with KEEP, FIX or DISCARD, points of `expect` met, and changes applied. With few cases it says little: the counts are always shown.
+
+A replayed job runs inside `brighella watch`: closing it stops the job.
+
+`brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
+
+Each answer ends with a footer: files changed (for write calls), model, effort and level, tokens or cost, `job_id`, `session_id`.
 
 ## What the called agent may do
 
@@ -182,9 +269,9 @@ Anything that would need a permission prompt is refused automatically: nobody is
 
 - **Folder lock.** A write call locks its folder (with its parents and subfolders) for every conversation on the machine. Another write call there waits (up to `lock_wait_s`, 5 min), then gets "Folder busy". Read-only calls are never blocked. Locks are freed when a call ends, fails, is cancelled, or when its process dies.
 - **Edit hook (optional, `setup --hook`).** The master's own edits are blocked while an agent is writing in that folder for any conversation: Claude Code (Edit, Write), Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`). Codex ignores a new hook until you trust it: see [After setup](#after-setup). Shell commands that write files are not covered by the hook.
-- **Patch and worktree modes.** The agent never touches your folder: it works in a copy and you decide what to apply. Ignored files (`node_modules`, `.env`...) are not in a worktree. Outside git, the copy leaves out the `deny_paths` file names.
+- **Patch and worktree modes.** The agent never touches your folder: it works in a copy and you decide what to apply. Ignored files (`node_modules`, `.env`...) are not in a worktree. Outside git, the copy leaves out the `deny_paths` files. A call is refused when git tracks files of a denied folder: they would be in the copy.
 - **Cross review.** `review_by` (or the `review_by` setting) has a second model family read every diff before you take it.
-- **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command to undo. Outside git, the changed files are listed (no undo).
+- **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command that puts these files back. Outside git, the changed files are listed (no undo).
 - **Cancellation.** Stopping the call in your client kills the agent and its child processes, and frees the lock.
 - **No loops.** An agent called by Brighella cannot call back through Brighella (`max_depth`).
 - **Long work.** Progress is reported while the agent works (clients that show MCP progress), `background=true` avoids client timeouts, and full answers are kept on disk and read in pages.
@@ -216,11 +303,20 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `subagents` | `false` | Codex only: sub-agents by default. |
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
 | `model` | CLI default | Default model. |
+| `model_quick`, `model_deep` | see [Levels](#levels) | Models of `quick` and `deep` calls. |
+| `archive_sessions` | `true` | Codex only: archive the sessions Brighella starts, so that they stay out of your Codex list. |
 | `max_calls_per_hour`, `max_calls_per_day` | none | Cap per agent, all conversations together. |
 | `max_parallel` | `3` | Most agent calls an `ask_all`, `ask_swarm` or `ask_team` runs at once. |
 | `swarm_worktree` | `true` | Swarm write tasks in the same repo get their own worktree. |
 | `review_by` | none | Agent that reviews every write call's diff. |
 | `fallback` | `[]` | Agents to try on quota or rate-limit errors. |
+| `max_tries` | `2` | With `expect`: most tries of a call. |
+| `short_answers` | `false` | `short` by default. |
+| `quota_wait_max_h` | `6` | Longest wait of `wait_on_quota`. |
+| `auto_review_by` | none | Reviewer of the [automatic review](#automatic-review): by default, the first other agent installed. |
+| `auto_review_per_day` | `20` | Most automatic reviews in a day. |
+| `keep_prompts` | `true` | Keep what each job was asked, to replay it. Deleted after `retention_days`. |
+| `notify` | `false` | A desktop notification when a job of more than a minute ends (macOS and Linux). |
 | `max_turns` | `40` | Mistral and Grok: most turns of a run. |
 | `max_budget_usd` | none | Claude only, API billing: cap per call. |
 | `timeout_s` / `max_timeout_s` | `600` / `600` | Default and highest time limit of a call, lock wait included. |
@@ -230,7 +326,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `max_depth` | `1` | Allowed nesting of agent calls. |
 | `output_max_chars` | `60000` | Longest answer returned at once. |
 | `retention_days` | `30` | Kept job outputs, session records, checkpoint refs. |
-| `log_level` | `info` | `off`, `error`, `info`, `debug`. Prompts and answers are never logged. |
+| `log_level` | `info` | `off`, `error`, `info`, `debug`. Prompts and answers are never in the log. |
 | `codex_bin`, `claude_bin`, `gemini_bin`, `mistral_bin`, `grok_bin`, `copilot_bin` | found in PATH (`agy`, `vibe`, `grok`: also `~/.local/bin`) | Set by `setup`. |
 
 If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeouts follow.
@@ -249,7 +345,7 @@ It reads Brighella's own log (metadata only). Cost appears where the CLI reports
 | | |
 |---|---|
 | `~/.config/brighella/config.json` | settings (`$XDG_CONFIG_HOME`, or `BRIGHELLA_CONFIG_DIR`); Windows: `%APPDATA%\brighella\config.json` |
-| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job outputs and patches, `worktrees/`, `vibe-home/` (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`); Windows: `%LOCALAPPDATA%\brighella\state` |
+| `~/.local/state/brighella/` | log (rotated at 5 MB), locks, job requests, steps, outputs and patches, `worktrees/`, `vibe-home/` (`$XDG_STATE_HOME`, or `BRIGHELLA_STATE_DIR`); Windows: `%LOCALAPPDATA%\brighella\state` |
 | `~/.local/share/brighella/<version>/` | the copy started by the clients, when set up through npx (`$XDG_DATA_HOME`, or `BRIGHELLA_DATA_DIR`); Windows: `%LOCALAPPDATA%\brighella\versions\<version>` |
 
 The CLIs' own files are under your home folder on every system (`%USERPROFILE%` on Windows): `.claude\settings.json`, `.codex\config.toml`, `.gemini\...`.
@@ -257,7 +353,7 @@ The CLIs' own files are under your home folder on every system (`%USERPROFILE%` 
 ## Uninstall
 
 ```sh
-npx github:BryanBoisleve/Brighella#semver:x uninstall   # removes the registrations, hooks and copy, restores the files setup edited
+npx brighella@latest uninstall   # removes the registrations, hooks and copy, restores the files setup edited
 ```
 
 Your settings file is kept; delete `~/.config/brighella` if you want.

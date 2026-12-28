@@ -1,7 +1,8 @@
 // Adapter: Codex CLI as the called agent (`codex exec --json`).
 import { spawnSyncBin } from "../proc.mjs";
-import { isAbsolute } from "node:path";
-import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { readFileSync, readdirSync } from "node:fs";
 
 const capsCache = new Map();
 
@@ -29,6 +30,34 @@ export function codexFilesystem(denyPaths, { strict = false, write = false } = {
   if (Object.keys(project).length) fs[":project_roots"] = project;
   return fs;
 }
+const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
+
+// Codex's own list of models, for this account. The light and strong models of each generation end
+// in -luna and -astra: the newest of the listed ones, or null when the list says nothing.
+export function pickModel(models, level) {
+  const re = level === "quick" ? /^gpt-([\d.]+)-luna$/ : /^gpt-([\d.]+)-astra$/;
+  const num = (slug) => slug.match(re)[1].split(".").map(Number);
+  return (Array.isArray(models) ? models : []).filter((m) => m?.visibility === "list" && re.test(m.slug || "")).map((m) => m.slug)
+    .sort((a, b) => { const x = num(a), y = num(b); return (y[0] - x[0]) || ((y[1] || 0) - (x[1] || 0)); })[0] || null;
+}
+
+// The session file says which model answered; the event stream does not.
+export function sessionModel(id) {
+  const root = join(codexHome(), "sessions");
+  const down = (d) => { try { return readdirSync(d).sort().reverse(); } catch { return []; } };
+  for (const y of down(root)) for (const m of down(join(root, y))) for (const d of down(join(root, y, m))) {
+    const f = down(join(root, y, m, d)).find((x) => x.endsWith(`${id}.jsonl`));
+    if (!f) continue;
+    let last = null;
+    for (const line of readFileSync(join(root, y, m, d, f), "utf8").split("\n")) {
+      if (!line.includes('"turn_context"')) continue;
+      try { const ev = JSON.parse(line); if (ev.type === "turn_context") last = ev.payload; } catch { /* half a line */ }
+    }
+    return last;
+  }
+  return null;
+}
+
 const PROFILE = "brighella";
 const profileArgs = (write, denyPaths, strict = false) => {
   const fs = codexFilesystem(denyPaths, { strict, write });
@@ -60,9 +89,12 @@ export default {
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["low", "medium", "high", "xhigh"], description: "Reasoning effort (default from settings, capped by max_effort)." },
+    effort: { type: "string", enum: ["low", "medium", "high", "xhigh"] },
+    model: { type: "string" },
     subagents: { type: "boolean", description: "Let Codex start its own sub-agents (more quota). Default from settings." },
   },
+
+  images: "option",
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);
@@ -81,6 +113,7 @@ export default {
       // and calls no model.
       permissionProfiles: spawnSyncBin(bin, ["mcp", "list", ...profileArgs(false, ["~/.brighella-probe", "**/.env"])],
         { encoding: "utf8", timeout: 20_000 }).status === 0,
+      archive: /archive a saved session/i.test(spawnSyncBin(bin, ["archive", "--help"], { encoding: "utf8", timeout: 20_000 }).stdout || ""),
     };
     capsCache.set(bin, caps);
     return caps;
@@ -88,6 +121,7 @@ export default {
 
   build(o, caps) {
     const common = [];
+    for (const f of o.images || []) common.push("-i", f); // before another option: -i takes every value that follows
     if (caps.effort) common.push("--effort", o.effort);
     if (caps.webSearch) common.push("--web-search", o.webSearch ? "live" : "disabled");
     if (caps.skipGitCheck) common.push("--skip-git-repo-check");
@@ -105,6 +139,26 @@ export default {
     return ["exec", "-C", o.cwd, ...sandbox,
       ...(caps.subagents ? [o.subagents ? "--subagents" : "--no-subagents"] : []),
       ...common, o.prompt];
+  },
+
+  levelModel(level) {
+    try { return pickModel(JSON.parse(readFileSync(join(codexHome(), "models_cache.json"), "utf8")).models, level); } catch { return null; }
+  },
+
+  // An archived session leaves the user's session list, and must be unarchived to be continued.
+  // True when it was archived: only then is it archived again after the call, never a session the
+  // user keeps in their list.
+  beforeResume(bin, id, caps) {
+    let archived = false;
+    try { archived = readdirSync(join(codexHome(), "archived_sessions")).some((f) => f.endsWith(`${id}.jsonl`)); } catch { /* none */ }
+    if (!archived || !caps.archive) return false;
+    return spawnSyncBin(bin, ["unarchive", id], { stdio: "ignore", timeout: 20_000 }).status === 0;
+  },
+  archive(bin, id, caps) { if (caps.archive) spawnSyncBin(bin, ["archive", id], { stdio: "ignore", timeout: 20_000 }); },
+  openArgs(o, caps) { return ["resume", o.sessionId, ...(caps.permissionProfiles ? profileArgs(o.write, o.denyPaths, o.strictRead) : ["-s", o.write ? "workspace-write" : "read-only"])]; },
+
+  afterRun(st) {
+    try { const c = st.sessionId && sessionModel(st.sessionId); if (c?.model) { st.model = c.model; st.effort = c.effort; } } catch { /* shown as asked */ }
   },
 
   // st: { sessionId, final, usage, error } ; returns a progress message or null.

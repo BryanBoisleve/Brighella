@@ -2,10 +2,11 @@
 // In a git repo: a commit object built from a temporary index (the user's index and working
 // tree are never touched), kept under refs/brighella/<job>. Elsewhere: a scan of mtimes and sizes.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, readdirSync, lstatSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, lstatSync, statSync, copyFileSync, utimesSync } from "node:fs";
 import { tmpdir, devNull } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { shellQuote } from "./paths.mjs";
+import { gitExcludes } from "./deny.mjs";
 
 const GIT_ID = {
   GIT_AUTHOR_NAME: "brighella", GIT_AUTHOR_EMAIL: "brighella@localhost",
@@ -19,7 +20,8 @@ export const GIT_IDENTITY = GIT_ID;
 // through them: no hooks, no fsmonitor, no signing, and no filter defined in the repository's own
 // .git/config, which an agent could have written. Filters of the user's global config
 // (git-lfs) still work.
-const SAFE = ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false"];
+const SAFE = ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false",
+  "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false"]; // a patch always says a/ and b/: git apply counts on it
 const NO_FILES = new Set(["rev-parse", "update-ref", "for-each-ref", "branch", "commit-tree"]); // any other may run a filter, even write-tree
 function repoFilters(cwd, args) {
   if (NO_FILES.has(args[0])) return [];
@@ -45,7 +47,13 @@ export function gitTree(root) {
   try {
     let head = null;
     try { head = git(root, ["rev-parse", "--verify", "-q", "HEAD"]); } catch { /* no commit yet */ }
-    if (head) git(root, ["read-tree", head], env);
+    // From a copy of the user's index, git only reads the files that changed since. Its date is kept:
+    // git compares it with the files' to know which ones it must read again.
+    try {
+      const own = resolve(root, git(root, ["rev-parse", "--git-path", "index"])), { atime, mtime } = statSync(own);
+      copyFileSync(own, env.GIT_INDEX_FILE);
+      utimesSync(env.GIT_INDEX_FILE, atime, mtime);
+    } catch { if (head) git(root, ["read-tree", head], env); }
     git(root, ["add", "-A"], env);
     return { tree: git(root, ["write-tree"], env), head };
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -80,7 +88,7 @@ function ignoredFiles(cwd) {
   return out;
 }
 
-const undoCommand = (snap, rel) => `git -C ${shellQuote(snap.root)} restore --source=${snap.sha} --worktree -- ${shellQuote(rel)}`;
+const undoCommand = (snap, ...files) => `git -C ${shellQuote(snap.root)} --literal-pathspecs restore --source=${snap.sha} --worktree -- ${files.map((f) => shellQuote(f)).join(" ")}`;
 // The undo command alone, when the changes cannot be listed.
 export const undoOf = (snap) => (snap?.kind === "git" ? undoCommand(snap, (snap.prefix || "").replace(/\/$/, "") || ".") : null);
 
@@ -135,7 +143,10 @@ export function changes(snap) {
     const before = snap.ignored, after = before && ignoredFiles(snap.cwd);
     out.ignored = !before || !after ? null
       : [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
-    out.undo = undoCommand(snap, rel) +
+    // Only what this call changed: work done since in other files is not touched.
+    const back = [...out.modified, ...out.deleted].map((p) => (prefix ? `${prefix}/${p}` : p));
+    out.undo = !back.length ? (out.added.length ? "delete the added files" : null)
+      : (back.length > 100 ? `${undoCommand(snap, rel)}  (this puts the whole folder back, later changes included)` : undoCommand(snap, ...back)) +
       (out.added.length ? "  (then delete the added files)" : "");
     return out;
   }
@@ -159,14 +170,28 @@ export function formatChanges(c) {
     (c.undo ? `Undo: ${c.undo}` : "No git repo: no automatic undo.") + ig;
 }
 
+// The uncommitted changes of a repository (new files included) as { root, tree, text }, without the
+// files deny_paths names. null outside git or when nothing changed.
+export function workingDiff(cwd, denyPaths = [], maxChars = 200_000) {
+  let root;
+  try { root = git(cwd, ["rev-parse", "--show-toplevel"]); } catch { return null; }
+  const { tree, head } = gitTree(root);
+  const base = head || git(root, ["hash-object", "-t", "tree", devNull]);
+  const d = git(root, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, tree, "--", ":/", ...gitExcludes(root, denyPaths)], {}, { raw: true });
+  return d ? { root, tree, text: d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d } : null;
+}
+
 // Unified diff between the snapshot and the folder now (new files included), for a review.
-// Raw output: trailing spaces on the last line matter.
-export function diffText(snap, maxChars = 200_000) {
+// Raw output: trailing spaces on the last line matter. files: only these, relative to the folder.
+export function diffText(snap, { denyPaths = [], files } = {}) {
   if (!snap || snap.kind !== "git") return null;
   try {
     const { tree } = gitTree(snap.root);
     const rel = (snap.prefix || "").replace(/\/$/, "") || ".";
-    const d = git(snap.root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", rel], {}, { raw: true });
-    return d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d;
+    if (files && !files.length) return "";
+    const only = files ? files.map((f) => `:(top,literal)${rel === "." ? f : `${rel}/${f}`}`) : [rel === "." ? ":/" : `:(top,literal)${rel}`];
+    const out = [];
+    for (let i = 0; i < only.length; i += 200) out.push(git(snap.root, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", ...only.slice(i, i + 200), ...gitExcludes(snap.root, denyPaths)], {}, { raw: true }));
+    return out.join("");
   } catch { return null; }
 }

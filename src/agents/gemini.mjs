@@ -12,7 +12,7 @@
 //               (allow read_file(*)); a write outside cwd needs a prompt, so the run stops
 //               before writing anything.
 import { spawnSyncBin } from "../proc.mjs";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
 
@@ -115,8 +115,8 @@ export default {
     "background=true returns a job id at once: read the result with get_job.",
 
   extraSchema: {
-    effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"], description: "Reasoning effort (default from settings, capped by max_effort)." },
-    model: { type: "string", description: "Model name, see `agy models`. Default from settings." },
+    effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"] },
+    model: { type: "string", description: "See `agy models`." },
   },
 
   capabilities(bin) {
@@ -174,6 +174,12 @@ export default {
     }
     return null;
   },
+
+  // Not in the output: the model of the user's Antigravity settings, whose name ends with an effort.
+  defaultModel() {
+    try { return String(JSON.parse(readFileSync(join(homedir(), ".gemini", "antigravity-cli", "settings.json"), "utf8")).model || "").replace(/\s*\([^)]*\)$/, "") || null; } catch { return null; }
+  },
+  openArgs: (o) => ["--conversation", o.sessionId],
 
   // A permission prompt in headless mode ends the run with no answer: say why.
   afterRun(st, r) {
