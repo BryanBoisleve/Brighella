@@ -2,8 +2,10 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brighella watch</title>
 <style nonce="__NONCE__">
-:root { color-scheme: light dark; --bg:#fbfaf8; --fg:#1d1b18; --mute:#6b665e; --card:#fff; --line:#e6e1d9; --acc:#a84a24; --ok:#2a7347; --bad:#b3261e; --run:#1f5fa8; --add:#e3f3e8; --del:#fbe7e5; }
-@media (prefers-color-scheme: dark) { :root { --bg:#161513; --fg:#ece8e1; --mute:#a39d92; --card:#1f1e1b; --line:#35322d; --acc:#e08a5f; --ok:#5fbf86; --bad:#f08279; --run:#7fb0ee; --add:#1c3324; --del:#3d2220; } }
+:root { color-scheme: light dark; --bg:#fbfaf8; --fg:#1d1b18; --mute:#6b665e; --card:#fff; --line:#e6e1d9; --acc:#a84a24; --ok:#2a7347; --bad:#b3261e; --run:#1f5fa8; --add:#e3f3e8; --del:#fbe7e5; --grid:#eeeae4; --base:#c9c3b9;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161513; --fg:#ece8e1; --mute:#a39d92; --card:#1f1e1b; --line:#35322d; --acc:#e08a5f; --ok:#5fbf86; --bad:#f08279; --run:#7fb0ee; --add:#1c3324; --del:#3d2220; --grid:#2e2b27; --base:#4b463f;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; } }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 body { margin:0; font:14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
@@ -41,15 +43,41 @@ pre .a { background:var(--add); display:block; } pre .d { background:var(--del);
 dialog { width:min(900px, calc(100vw - 32px)); max-height:calc(100vh - 32px); border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--fg); padding:18px 20px; overflow:auto; }
 dialog::backdrop { background:rgb(0 0 0 / .45); }
 .tabs { display:flex; gap:6px; margin:14px 0 10px; flex-wrap:wrap; } .tabs button[aria-selected="true"] { border-color:var(--fg); font-weight:600; }
+.waiting { color:var(--acc); }
+#digest .card { margin-bottom:12px; } #project { min-width:0; max-width:60%; } .row > .card { flex:1 0 100%; }
+.spacer { flex:1; }
+textarea { width:100%; font:inherit; border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:8px; padding:8px 10px; resize:vertical; }
+label { display:block; font-size:13px; color:var(--mute); margin-top:10px; } label input, label select, label textarea { display:block; margin-top:4px; color:var(--fg); }
+.tips { margin:0; padding-left:18px; display:grid; gap:4px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:12px; margin-bottom:12px; }
+.tile b { display:block; font-size:26px; font-weight:600; line-height:1.2; }
+.charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap:12px; }
+.charts .wide { grid-column:1 / -1; }
+.card h3 { margin:0 0 8px; color:var(--fg); font-weight:600; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin-bottom:6px; font-size:13px; color:var(--mute); }
+.legend svg { width:10px; height:10px; margin-right:5px; }
+.plot svg { display:block; width:100%; overflow:visible; }
+.plot text { fill:var(--mute); font-size:12px; font-variant-numeric:tabular-nums; } .plot text.val { fill:var(--fg); }
+.plot .grid { stroke:var(--grid); } .plot .axis { stroke:var(--base); } .plot .track { fill:var(--grid); }
+.s1 { fill:var(--s1); } .s2 { fill:var(--s2); } .s3 { fill:var(--s3); } .s4 { fill:var(--s4); } .s5 { fill:var(--s5); } .s6 { fill:var(--s6); }
+.mark { outline:none; } .mark .hit { fill:transparent; } .mark:hover .hit, .mark:focus-visible .hit { fill:var(--fg); opacity:.07; }
+#tip { position:fixed; z-index:9; pointer-events:none; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:13px; box-shadow:0 4px 16px rgb(0 0 0 / .16); max-width:280px; }
+#tip div { display:flex; gap:8px; align-items:center; } #tip svg { width:12px; height:3px; } #tip b { min-width:30px; }
+details summary { cursor:pointer; color:var(--mute); font-size:13px; margin-top:8px; }
 #msg { margin-top:10px; white-space:pre-wrap; overflow-wrap:anywhere; } #msg.err { color:var(--bad); } #msg.good { color:var(--ok); }
 </style></head><body>
-<header><h1>Brighella</h1><span>v__VERSION__</span><span id="clock" role="status"></span></header>
+<header><h1>Brighella</h1><span>v__VERSION__</span><span id="clock" role="status"></span><span class="spacer"></span><button id="viewBtn" data-act="toggleView" aria-pressed="false">Show charts</button></header>
 <main>
+  <section id="waitingBox" hidden><div class="head"><h2>Waiting for you</h2></div><div id="waiting" class="cards"></div></section>
   <section><div class="head"><h2>Running</h2></div><div id="running" class="cards"></div></section>
-  <section><div class="head"><h2>Recent jobs</h2><input id="find" type="search" placeholder="Filter" aria-label="Filter the jobs"></div>
+  <section id="recentBox"><div class="head"><h2>Recent jobs</h2><input id="find" type="search" placeholder="Filter" aria-label="Filter the jobs"></div>
     <div class="scroll"><table><thead><tr><th>Task</th><th>Status</th><th>Agent</th><th>Model, effort</th><th>Mode</th><th class="n">Duration</th><th class="n">Started</th></tr></thead><tbody id="recent"></tbody></table></div></section>
-  <section><div class="head"><h2>Agents on your own tasks</h2><select id="days" aria-label="Period"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></select></div>
-    <div id="ranking"></div><h3>Usage</h3><div id="stats"></div></section>
+  <section id="agentsBox"><div class="head"><h2>Your agents</h2><select id="days" aria-label="Period"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></select></div>
+    <div id="digest"></div>
+    <div id="charts" hidden></div>
+    <div id="tables"><h3>On your own tasks</h3><div id="ranking"></div><h3>Usage</h3><div id="stats"></div></div></section>
+  <section><div class="head"><h2>Bench: the same tasks for each agent</h2><button data-act="benchPlan" id="benchBtn">Run...</button></div><div id="benchMsg" role="status"></div><div id="bench"></div></section>
+  <section><div class="head"><h2>Project memory</h2><select id="project" aria-label="Project"></select></div><div id="memory"></div></section>
 </main>
 <dialog id="job" aria-labelledby="jTitle">
   <div class="top"><h2 id="jTitle"></h2><button data-act="close">Close</button></div>
@@ -59,20 +87,21 @@ dialog::backdrop { background:rgb(0 0 0 / .45); }
   <div class="tabs" role="tablist"><button role="tab" data-tab="answer">Answer</button><button role="tab" data-tab="diff">Changes</button><button role="tab" data-tab="film">Steps</button><button role="tab" data-tab="ask">Request</button></div>
   <div id="view" role="tabpanel"></div>
 </dialog>
+<div id="tip" role="tooltip" hidden></div>
 <script nonce="__NONCE__">
 const T = "__TOKEN__", $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d"; };
 let S = null, open = null; // last state; the job shown: { id, tab, data, patch, answer }
 
-async function api(path, params = {}, method = "GET") {
+async function api(path, params = {}, method = "GET", data) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ""));
-  const r = await fetch("/api/" + path + "?" + q, { method, headers: { "x-brighella-token": T } });
+  const r = await fetch("/api/" + path + "?" + q, { method, headers: { "x-brighella-token": T, ...(data ? { "content-type": "application/json" } : {}) }, body: data && JSON.stringify(data) });
   const json = (r.headers.get("content-type") || "").includes("json"), body = json ? await r.json() : await r.text();
   if (!r.ok) throw new Error(json ? body.error : body);
   return body;
 }
-const STATUS = ["running", "done", "failed", "lost", "cancelled", "timeout"];
+const STATUS = ["running", "waiting", "done", "failed", "lost", "cancelled", "timeout"];
 const status = (s) => '<span class="' + (STATUS.includes(s) ? s : "") + '">' + esc(s) + "</span>";
 const used = (j) => j.level ? esc(j.model || "CLI default") + ' <span class="tag" title="Reasoning effort">' + esc(j.effort || "default") + "</span>" : "";
 const kidsOf = (j) => (j.children || []).map((c) => S.jobs.find((x) => x.id === c)).filter(Boolean);
@@ -84,8 +113,11 @@ function render() {
     '<div class="title">' + esc(j.title) + "</div>" + (used(j) ? '<div class="mute">' + used(j) + " " + esc(j.level) + "</div>" : "") + '<div class="mute">' + esc(j.progress || "starting") + "</div>" +
     '<div class="kids">' + kidsOf(j).map((k) => "<div>" + status(k.status) + " " + esc(k.agent) + " " + used(k) + ": " + esc(k.progress || k.title) + "</div>").join("") + "</div>" +
     '<div class="row"><button data-act="show" data-id="' + esc(j.id) + '">Follow</button><button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button></div></div>').join("") || '<div class="empty">Nothing is running. Ask Claude Code, Codex or Antigravity to call another agent, and it shows up here.</div>';
+  const waits = top.filter((j) => j.status === "waiting");
+  $("waitingBox").hidden = !waits.length;
+  $("waiting").innerHTML = waits.map((j) => '<div class="card"><div class="top"><span><b>' + esc(j.agent) + '</b></span><span class="waiting">for ' + dur(S.now - j.ended) + '</span></div><div class="title">' + esc(j.title) + '</div><div class="mute">It stopped for you to read what was done and say how to go on.</div><div class="row"><button class="main" data-act="show" data-id="' + esc(j.id) + '">Read and answer</button></div></div>').join("");
   const find = $("find").value.trim().toLowerCase();
-  const recent = top.filter((j) => j.status !== "running" && (!find || [j.title, j.agent, j.mode, j.status, j.cwd, j.id, j.model].join(" ").toLowerCase().includes(find))).slice(0, 60);
+  const recent = top.filter((j) => j.status !== "running" && j.status !== "waiting" && (!find || [j.title, j.agent, j.mode, j.status, j.cwd, j.id, j.model].join(" ").toLowerCase().includes(find))).slice(0, 60);
   $("recent").innerHTML = recent.map((j) => '<tr><td class="task"><button class="link" data-act="show" data-id="' + esc(j.id) + '">' + esc(j.title || j.id) + "</button>" +
     (j.error ? '<div class="mute">' + esc(String(j.error).slice(0, 160)) + "</div>" : "") + "</td><td>" + status(j.status) + (j.applied ? ' <span class="tag">applied</span>' : j.patch ? ' <span class="tag">patch</span>' : "") +
     (j.expect ? ' <span class="tag" title="Criteria met">' + esc(j.expect.met) + "/" + esc(j.expect.total) + "</span>" : "") +
@@ -99,7 +131,136 @@ function render() {
   $("stats").innerHTML = a.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Models, effort</th><th class="n">Calls</th><th class="n">OK</th><th class="n">Failed</th><th class="n">Timeouts</th><th class="n">Quota</th><th class="n">Median</th><th class="n">Tokens in</th><th class="n">Tokens out</th></tr></thead><tbody>' +
     a.map((x) => "<tr><td>" + esc(x.label) + "</td><td>" + (Object.entries(x.models).sort((p, q) => q[1] - p[1]).slice(0, 4).map(([k, c]) => "<div>" + esc(k) + ' <span class="mute">x' + esc(c) + "</span></div>").join("") || "-") + '</td><td class="n">' + esc(x.calls) + '</td><td class="n">' + (x.successRate == null ? "-" : Math.round(100 * x.successRate) + "%") + '</td><td class="n">' + esc(x.failed) + '</td><td class="n">' + esc(x.timeout) +
       '</td><td class="n">' + esc(x.quota) + '</td><td class="n">' + (x.medianMs == null ? "-" : dur(x.medianMs)) + '</td><td class="n">' + Number(x.tokensIn).toLocaleString() + '</td><td class="n">' + Number(x.tokensOut).toLocaleString() + "</td></tr>").join("") + "</tbody></table></div>" : '<div class="empty">No calls in this period.</div>';
+  $("digest").innerHTML = S.digest.tips.length ? '<div class="card"><h3>Worth a look</h3><ul class="tips">' + S.digest.tips.map((t) => "<li>" + esc(t) + "</li>").join("") + "</ul></div>" : "";
+  renderCharts(); renderBench(); renderProjects();
 }
+
+// ---------- charts ----------
+const ORDER = ["codex", "claude", "gemini", "mistral", "grok", "copilot"]; // the color of an agent never changes
+const NAMES = { codex: "Codex", claude: "Claude", gemini: "Gemini", mistral: "Mistral", grok: "Grok", copilot: "Copilot" };
+const slot = (id) => "s" + (ORDER.indexOf(id) + 1);
+const big = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "K" : Math.round(n).toLocaleString());
+let charts = document.cookie.includes("brighella_view=charts"), drawn = "";
+function applyView() {
+  $("viewBtn").setAttribute("aria-pressed", charts); $("viewBtn").textContent = charts ? "Show tables" : "Show charts";
+  $("charts").hidden = !charts; $("tables").hidden = charts;
+  if (charts) $("recentBox").before($("agentsBox")); else $("recentBox").after($("agentsBox"));
+}
+// 7 or 30 days, or 12 months: [{ label, full, by: { codex: { ok, bad } } }].
+function periods() {
+  const n = Number($("days").value), out = [], now = new Date(S.now), pad = (x) => String(x).padStart(2, "0");
+  for (let i = (n > 90 ? 12 : n) - 1; i >= 0; i--) {
+    const d = n > 90 ? new Date(now.getFullYear(), now.getMonth() - i, 1) : new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const key = d.getFullYear() + "-" + pad(d.getMonth() + 1) + (n > 90 ? "" : "-" + pad(d.getDate())), by = {};
+    for (const [day, agents] of Object.entries(S.stats.daily)) if (day.startsWith(key)) for (const [id, c] of Object.entries(agents)) { const t = (by[id] ||= { ok: 0, bad: 0 }); t.ok += c.ok; t.bad += c.bad; }
+    out.push({ by, label: d.toLocaleDateString([], n > 90 ? { month: "short" } : { day: "numeric", month: "short" }), full: d.toLocaleDateString([], n > 90 ? { month: "long", year: "numeric" } : { weekday: "long", day: "numeric", month: "long" }) });
+  }
+  return out;
+}
+const tipOf = (title, rows) => esc(JSON.stringify({ title, rows })); // [value, name, color class]
+const count = (c) => (c ? c.ok + c.bad : 0);
+function columns(list, ids, width) {
+  const H = 190, L = 34, B = 22, max = Math.max(1, ...list.map((p) => ids.reduce((t, id) => t + count(p.by[id]), 0)));
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((x) => max / x <= 4) || Math.ceil(max / 4), top = Math.ceil(max / step) * step;
+  const y = (v) => 6 + (H - B - 6) * (1 - v / top), band = (width - L) / list.length, w = Math.min(24, Math.max(3, band * .62));
+  let out = "";
+  for (let v = 0; v <= top; v += step) out += '<line class="' + (v ? "grid" : "axis") + '" x1="' + L + '" x2="' + width + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text x="' + (L - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + v.toLocaleString() + "</text>";
+  const every = Math.ceil(72 / band);
+  list.forEach((p, i) => {
+    const x = L + band * i + (band - w) / 2, here = ids.filter((id) => count(p.by[id]));
+    let sum = 0, marks = "";
+    here.forEach((id, k) => {
+      const y1 = y(sum), y0 = y(sum += count(p.by[id])), last = k === here.length - 1, h = Math.max(1, y1 - y0 - (last ? 0 : 2)), r = last ? Math.min(4, h, w / 2) : 0, t = y1 - h;
+      marks += '<path class="' + slot(id) + '" d="M' + x + " " + y1 + "V" + (t + r) + "q0-" + r + " " + r + "-" + r + "H" + (x + w - r) + "q" + r + " 0 " + r + " " + r + "V" + y1 + 'Z"/>';
+    });
+    const rows = here.map((id) => [String(count(p.by[id])), NAMES[id] + (p.by[id].bad ? " (" + p.by[id].bad + " failed)" : ""), slot(id)]).reverse();
+    out += '<g class="mark" ' + (here.length ? 'tabindex="0" role="img" aria-label="' + esc(p.full + ": " + (rows.map((r) => r[1] + " " + r[0]).join(", "))) + '"' : "") + ' data-tip="' + tipOf(p.full, rows.length ? rows : [["0", "calls"]]) + '"><rect class="hit" x="' + (L + band * i) + '" y="0" width="' + band + '" height="' + (H - B) + '"/>' + marks + "</g>";
+    if ((list.length - 1 - i) % every === 0) out += '<text x="' + (x + w / 2) + '" y="' + (H - 5) + '" text-anchor="' + (i === list.length - 1 && band < 50 ? "end" : "middle") + '">' + esc(p.label) + "</text>";
+  });
+  return '<svg height="' + H + '" viewBox="0 0 ' + width + " " + H + '">' + out + "</svg>";
+}
+// rows: [{ name, value, text, tip }]. of: the full length, when there is one (shares).
+function bars(rows, width, of) {
+  const L = 66, R = 64, row = 30, max = of || Math.max(...rows.map((r) => r.value), 1), len = (v) => Math.max(v ? 3 : 0, (width - L - R) * v / max);
+  return '<svg height="' + rows.length * row + '" viewBox="0 0 ' + width + " " + rows.length * row + '">' + rows.map((r, i) => {
+    const y = i * row + 8, w = len(r.value), q = Math.min(4, w), end = of ? width - R : L + w;
+    return '<g class="mark" tabindex="0" role="img" aria-label="' + esc(r.name + ": " + r.text) + '" data-tip="' + tipOf(r.name, r.tip) + '"><rect class="hit" x="0" y="' + i * row + '" width="' + width + '" height="' + row + '"/><text class="val" x="0" y="' + (y + 11) + '">' + esc(r.name) + "</text>" +
+      (of ? '<rect class="track" x="' + L + '" y="' + y + '" width="' + (width - L - R) + '" height="14" rx="4"/>' : "") +
+      (w ? '<path class="s1" d="M' + L + " " + y + "H" + (L + w - q) + "q" + q + " 0 " + q + " " + q + "V" + (y + 14 - q) + "q0 " + q + "-" + q + " " + q + "H" + L + 'Z"/>' : "") + '<text class="val" x="' + (end + 8) + '" y="' + (y + 11) + '">' + esc(r.text) + "</text></g>";
+  }).join("") + "</svg>";
+}
+function renderCharts() {
+  if (!charts) return;
+  const box = $("charts"), a = [...S.stats.agents].sort((x, y) => ORDER.indexOf(x.agent) - ORDER.indexOf(y.agent)).filter((x) => ORDER.includes(x.agent)), b = S.bench.summary;
+  const key = JSON.stringify([a, S.stats.daily, b, $("days").value, new Date(S.now).toDateString(), box.clientWidth]);
+  if (key === drawn) return; // drawn again only when something changed: the pointer and the focus stay
+  drawn = key;
+  $("tip").hidden = true;
+  if (!a.length && !b.length) { box.innerHTML = '<div class="empty">No calls in this period.</div>'; return; }
+  const list = periods(), ids = ORDER.filter((id) => list.some((p) => count(p.by[id]))), t = S.stats.total, out = a.reduce((n, x) => n + x.tokensOut, 0), cancelled = a.reduce((n, x) => n + x.cancelled, 0);
+  const tile = (label, value) => '<div class="card tile"><span class="mute">' + label + "</span><b>" + esc(value) + "</b></div>";
+  const card = (id, title, wide, extra = "") => '<div class="card' + (wide ? " wide" : "") + '"><h3>' + title + "</h3>" + extra + '<div class="plot" id="' + id + '"></div></div>';
+  box.innerHTML = '<div class="tiles">' + tile("Calls", big(t.calls)) + tile("Ended well", t.calls > cancelled ? Math.round(100 * t.ok / (t.calls - cancelled)) + "%" : "-") + tile("Time worked by the agents", dur(a.reduce((n, x) => n + x.totalMs, 0))) + tile("Tokens written", big(out)) + "</div>" +
+    '<div class="charts">' + (ids.length ? card("cDays", Number($("days").value) > 90 ? "Calls per month" : "Calls per day", true, ids.length > 1 ? '<div class="legend">' + ids.map((id) => '<span><svg viewBox="0 0 10 10"><rect class="' + slot(id) + '" width="10" height="10" rx="2"/></svg>' + NAMES[id] + "</span>").join("") + "</div>" : "") : "") +
+    (a.length ? card("cOk", "Calls that ended well") + card("cTime", "Usual time of a call (median)") + card("cTok", "Tokens written") : "") + (b.length ? card("cBench", "Bench tasks passed") : "") + "</div>";
+  const at = (id, f) => { const e = $(id); if (e) e.innerHTML = f(e.clientWidth); };
+  at("cDays", (w) => columns(list, ids, w));
+  if ($("cDays")) $("cDays").insertAdjacentHTML("afterend", '<details><summary>Show the numbers</summary><div class="scroll"><table><thead><tr><th>Period</th>' + ids.map((id) => '<th class="n">' + NAMES[id] + "</th>").join("") + "</tr></thead><tbody>" + list.filter((p) => ids.some((id) => count(p.by[id]))).map((p) => "<tr><td>" + esc(p.full) + "</td>" + ids.map((id) => '<td class="n">' + count(p.by[id]) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div></details>");
+  at("cOk", (w) => bars(a.map((x) => ({ name: x.label, value: x.successRate || 0, text: x.successRate == null ? "-" : Math.round(100 * x.successRate) + "%", tip: [[String(x.ok), "ended well"], [String(x.timeout), "out of time"], [String(x.quota), "out of quota"], [String(Math.max(0, x.failed - x.quota)), "failed otherwise"], [String(x.cancelled), "stopped by you, not counted"]] })), w, 1));
+  at("cTime", (w) => bars(a.map((x) => ({ name: x.label, value: x.medianMs || 0, text: x.medianMs == null ? "-" : dur(x.medianMs), tip: [[x.medianMs == null ? "-" : dur(x.medianMs), "half the calls are faster"], [x.p90Ms == null ? "-" : dur(x.p90Ms), "9 in 10 are faster"]] })), w));
+  at("cTok", (w) => bars(a.map((x) => ({ name: x.label, value: x.tokensOut, text: big(x.tokensOut), tip: [[Number(x.tokensOut).toLocaleString(), "written"], [Number(x.tokensIn).toLocaleString(), "read"], [Number(x.cached).toLocaleString(), "from cache"]] })), w));
+  at("cBench", (w) => bars(b.map((x) => ({ name: x.label, value: x.pass / x.n, text: x.pass + " of " + x.n, tip: Object.entries(x.kinds).map(([k, v]) => [v.pass + "/" + v.n, k]) })), w, 1));
+}
+function tip(g, x, y) {
+  const el = $("tip"), d = JSON.parse(g.dataset.tip);
+  el.replaceChildren(Object.assign(document.createElement("span"), { className: "mute", textContent: d.title }), ...d.rows.map(([v, name, color]) => {
+    const r = document.createElement("div");
+    if (color) r.innerHTML = '<svg viewBox="0 0 12 3"><rect class="' + esc(color) + '" width="12" height="3"/></svg>';
+    r.append(Object.assign(document.createElement("b"), { textContent: v }), Object.assign(document.createElement("span"), { textContent: name }));
+    return r;
+  }));
+  el.hidden = false;
+  el.style.left = Math.max(8, Math.min(x + 14, innerWidth - el.offsetWidth - 8)) + "px";
+  el.style.top = (y + el.offsetHeight + 22 > innerHeight ? y - el.offsetHeight - 10 : y + 14) + "px";
+}
+$("charts").addEventListener("pointermove", (e) => { const g = e.target.closest("[data-tip]"); if (g) tip(g, e.clientX, e.clientY); else $("tip").hidden = true; });
+$("charts").addEventListener("pointerleave", () => { $("tip").hidden = true; });
+$("charts").addEventListener("focusin", (e) => { const g = e.target.closest("[data-tip]"); if (g?.matches(":focus-visible")) { const r = g.getBoundingClientRect(); tip(g, r.left + r.width / 2, r.top + r.height / 2); } });
+$("charts").addEventListener("focusout", () => { $("tip").hidden = true; });
+addEventListener("resize", () => S && renderCharts());
+
+// ---------- bench and memory ----------
+let benchDrawn = "";
+function renderBench() {
+  const b = S.bench, key = JSON.stringify(b);
+  $("benchBtn").hidden = !b.tasks.length;
+  if (key === benchDrawn) return;
+  benchDrawn = key;
+  const ids = ORDER.filter((id) => b.results.some((r) => r.agent === id));
+  $("bench").innerHTML = b.tasks.length ? '<div class="scroll"><table><thead><tr><th>Task</th><th>Kind</th><th>Judged by</th>' + ids.map((id) => "<th>" + NAMES[id] + "</th>").join("") + "<th></th></tr></thead><tbody>" + b.tasks.map((t) => '<tr><td class="task"><b>' + esc(t.name) + '</b><div class="mute">' + esc(t.prompt) + "</div>" + (t.blocked ? '<div class="failed">Cannot run: ' + esc(t.blocked) + "</div>" : "") + "</td><td>" + esc(t.kind) + "</td><td>" + (t.test ? "<code>" + esc(t.test) + "</code>" : esc((t.expect || []).length) + " criteria, by another agent") + "</td>" +
+    ids.map((id) => { const r = b.results.find((x) => x.task === t.name && x.agent === id); return "<td>" + (r ? '<span class="' + (r.pass ? "done" : "failed") + '">' + (r.pass ? "passed" : "failed") + "</span>" : "-") + "</td>"; }).join("") + '<td><button data-act="benchRemove" data-id="' + esc(t.name) + '">Remove</button></td></tr>').join("") + "</tbody></table></div>"
+    : '<div class="empty">Open a finished job whose good result you know, and choose "Keep as a test". Each agent can then do it again from the same code, and ask_auto picks the one that does best.</div>';
+  $("bench").insertAdjacentHTML("beforeend", b.problems.map((p) => '<div class="failed">' + esc(p) + "</div>").join(""));
+}
+let mem = null, projectKeys = "";
+function renderProjects() {
+  const key = JSON.stringify(S.projects);
+  if (key === projectKeys) return;
+  projectKeys = key;
+  const was = $("project").value;
+  $("project").hidden = !S.projects.length;
+  $("project").innerHTML = S.projects.map((p) => '<option value="' + esc(p.key) + '">' + esc(p.dir) + "</option>").join("");
+  if (S.projects.some((p) => p.key === was)) $("project").value = was;
+  if (!S.projects.length) $("memory").innerHTML = '<div class="empty">The projects your agents work on show up here.</div>'; else if (!mem || mem.key !== $("project").value) loadMemory();
+}
+async function loadMemory() { try { mem = await api("memory", { project: $("project").value }); renderMemory(); } catch (e) { $("memory").textContent = e.message; } }
+function renderMemory(text = "", kind = "") {
+  $("memory").innerHTML = '<div class="card"><label>What every agent is told about this project, at each call. Leave out keys and passwords.<textarea id="memText" rows="5" maxlength="4000" placeholder="Tests run with npm test. Never edit the files in dist."></textarea></label><div class="row"><button class="main" data-act="memSave">Save</button><span id="memMsg" role="status"></span></div>' +
+    (mem.waiting.length ? '<h3>Suggested by agents, not used until you accept</h3>' + mem.waiting.map((w) => '<div class="row"><span>' + esc(w.text) + ' <span class="mute">' + esc(w.agent) + '</span></span><button data-act="memYes" data-id="' + esc(w.id) + '">Accept</button><button data-act="memNo" data-id="' + esc(w.id) + '">Reject</button></div>').join("") : "") + "</div>";
+  $("memText").value = mem.text;
+  $("memMsg").textContent = text; $("memMsg").className = kind;
+}
+$("project").addEventListener("change", loadMemory);
 
 const say = (text, kind = "") => { $("msg").textContent = text; $("msg").className = kind; };
 const current = () => S.jobs.find((j) => j.id === open?.id);
@@ -115,23 +276,31 @@ async function load() {
   const o = open, j = current();
   o.data = await api("job", { id: o.id }).catch((e) => ({ events: [], error: e.message }));
   o.answer = j?.status === "running" ? null : await api("answer", { id: o.id }).catch(() => null);
+  o.relay = j?.resumable ? await api("relay", { id: o.id }).catch(() => null) : null;
   o.patch = j?.patch ? await api("patch", { id: o.id }).catch(() => null) : null;
 }
 function actions() {
   const j = current();
   if (!j) return;
   $("jTitle").textContent = j.title || j.id;
-  $("jInfo").innerHTML = status(j.status) + " " + esc(j.agent) + ", " + esc(j.mode || j.kind) + (used(j) ? ", " + used(j) + " " + esc(j.level) : "") + ", job " + esc(j.id) + (j.cwd ? "<br>" + esc(j.cwd) : "") +
+  $("jInfo").innerHTML = status(j.status) + " " + esc(j.agent) + ((j.mode || j.kind) === j.agent ? "" : ", " + esc(j.mode || j.kind)) + (used(j) ? ", " + used(j) + " " + esc(j.level) : "") + ", job " + esc(j.id) + (j.cwd ? "<br>" + esc(j.cwd) : "") +
     kidsOf(j).map((k) => '<br><button class="link" data-act="show" data-id="' + esc(k.id) + '">' + esc(k.agent) + " " + esc(k.id) + "</button> " + status(k.status) + (k.patch ? ' <span class="tag">' + (k.applied ? "applied" : "patch") + "</span>" : "")).join("") +
     (j.group && S.jobs.some((x) => x.id === j.group) ? '<br><button class="link" data-act="show" data-id="' + esc(j.group) + '">Back to the whole job</button>' : "");
   const single = S.agents.some((x) => x.id === j.agent) || ["read", "write", "patch", "worktree"].includes(j.mode);
   const b = [];
   if (j.status === "running") b.push('<button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button>');
   if (j.patch && j.status !== "running") b.push(j.applied ? '<button data-act="undo">Undo the change</button>' : '<button class="main" data-act="apply">Apply the change</button>');
-  if (j.status !== "running" && open.data.request) b.push((single ? '<select id="rAgent" aria-label="Agent">' + S.agents.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === j.agent ? " selected" : "") + ">" + esc(x.label) + "</option>").join("") + "</select>" : "") +
+  if (j.status !== "running" && j.status !== "waiting" && open.data.request) b.push((single ? '<select id="rAgent" aria-label="Agent">' + S.agents.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === j.agent ? " selected" : "") + ">" + esc(x.label) + "</option>").join("") + "</select>" : "") +
     '<select id="rLevel" aria-label="Level"><option value="">same level</option><option>quick</option><option>standard</option><option>deep</option></select><button data-act="preview">Replay...</button>');
-  $("jActions").innerHTML = b.join("");
+  if (single && j.status === "done" && open.data.request) b.push('<button data-act="keepForm">Keep as a test...</button>');
+  $("jActions").innerHTML = b.join("") + (open.relay ? relayForm(j) : "");
+  if (open.relay && $("rPlan")) $("rPlan").value = open.relay.plan;
 }
+const relayForm = (j) => {
+  const n = open.relay.next;
+  return '<div class="card" id="rBox"><h3>' + (j.status === "waiting" ? "Your answer before step " : "Go on from step ") + esc(n.n) + " of " + esc(n.of) + ": " + esc(NAMES[n.agent] || n.agent) + (n.write ? ", which writes the code in a separate worktree" : "") + "</h3>" +
+    '<label>What you say to the next agents (optional)<textarea id="rNote" rows="2"></textarea></label>' + (open.relay.plan ? '<label>The last step, which you can change<textarea id="rPlan" rows="8"></textarea></label>' : "") + '<div class="row"><button class="main" data-act="resume">Go on</button></div></div>';
+};
 function diffHtml(p) {
   return p.split("\n").map((l) => '<span class="' + (/^(\+\+\+|---|diff |index |@@)/.test(l) ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : "c") + '">' + (esc(l) || " ") + "</span>").join("");
 }
@@ -157,6 +326,27 @@ async function play() {
 }
 
 const act = {
+  toggleView: () => { charts = !charts; document.cookie = "brighella_view=" + (charts ? "charts" : "tables") + "; max-age=31536000; samesite=strict; path=/"; drawn = ""; applyView(); renderCharts(); if (charts) $("agentsBox").scrollIntoView({ block: "nearest" }); },
+  resume: async () => { const { id } = await api("resume", { id: open.id }, "POST", { note: $("rNote").value, plan: $("rPlan")?.value }); await refresh(); await show(id, "film"); },
+  keepForm: () => {
+    say("");
+    const x = open.data.request.expect || [];
+    $("jActions").innerHTML = '<div class="card"><label>Name<input id="kName" maxlength="40" placeholder="fix-login"></label><label>Kind<select id="kKind"><option value="">guess</option>' + S.kinds.map((k) => "<option>" + esc(k) + "</option>").join("") + '</select></label><label>What a good result must satisfy, one per line. Another agent checks it.<textarea id="kExpect" rows="3"></textarea></label><div class="mute">For a test command instead, use a terminal: brighella bench add ' + esc(open.id) + ' --test "npm test"</div><div class="row"><button class="main" data-act="keep">Keep</button><button data-act="back">Cancel</button></div></div>';
+    $("kExpect").value = x.join("\n");
+  },
+  keep: async () => { const { result } = await api("bench/add", { id: open.id }, "POST", { name: $("kName").value, kind: $("kKind").value, expect: $("kExpect").value.split("\n").map((x) => x.trim()).filter(Boolean) }); await refresh(); actions(); say(result, "good"); },
+  benchPlan: async () => {
+    const p = await api("bench/plan", {}, "POST", {});
+    $("benchMsg").innerHTML = '<div class="card">' + (p.skipped.length ? '<div class="failed">' + p.skipped.map((s) => esc(s.name + ": not run, " + s.why)).join("<br>") + "</div>" : "") +
+      (p.tasks.length ? "<div>" + esc(p.tasks.length) + (p.tasks.length > 1 ? " tasks for " : " task for ") + esc(p.agents.join(", ")) + ": <b>" + esc(p.calls) + " calls</b> on your quota" + (p.checks ? ", and up to " + esc(p.checks) + " checks" : "") + ".</div>" + (p.over ? '<div class="failed">Above bench_max_calls (' + esc(p.cap) + ").</div>" : "") : "") +
+      '<div class="row">' + (p.tasks.length && !p.over ? '<button class="main" data-act="benchRun">Start</button>' : "") + '<button data-act="benchNo">Cancel</button></div></div>';
+  },
+  benchNo: () => { $("benchMsg").textContent = ""; },
+  benchRun: async () => { const { id } = await api("bench/run", {}, "POST", {}); $("benchMsg").textContent = ""; await refresh(); await show(id, "film"); },
+  benchRemove: async (name, b) => { if (b.dataset.sure) { await api("bench/remove", {}, "POST", { name }); await refresh(); } else { b.dataset.sure = "1"; b.textContent = "Remove for good?"; } },
+  memSave: async () => { try { mem = await api("memory", {}, "POST", { project: mem.key, text: $("memText").value }); renderMemory("Saved.", "done"); } catch (e) { $("memMsg").textContent = e.message; $("memMsg").className = "failed"; } },
+  memYes: async (id) => { mem = await api("memory/decide", {}, "POST", { project: mem.key, id, accept: true }); renderMemory("Accepted.", "done"); },
+  memNo: async (id) => { mem = await api("memory/decide", {}, "POST", { project: mem.key, id, accept: false }); renderMemory("Rejected.", "done"); },
   close: () => $("job").close(),
   show: (id) => show(id),
   play,
@@ -178,7 +368,7 @@ document.addEventListener("click", async (e) => {
   if (t) { open.tab = t.dataset.tab; return view(); }
   if (!b) return;
   b.disabled = true;
-  try { await act[b.dataset.act](b.dataset.id); if (["apply", "undo", "cancel"].includes(b.dataset.act)) { await refresh(); if ($("job").open) actions(); } }
+  try { await act[b.dataset.act](b.dataset.id, b); if (["apply", "undo", "cancel"].includes(b.dataset.act)) { await refresh(); if ($("job").open) actions(); } }
   catch (err) { if ($("job").open) say(err.message, "err"); else $("clock").textContent = err.message; }
   finally { b.disabled = false; }
 });
@@ -198,5 +388,5 @@ async function refresh() {
     if (open && was === "running") { const o = open; await load(); if (open === o) { if (current()?.status !== "running") { open.tab = "answer"; actions(); } view(); } }
   } catch (e) { $("clock").textContent = "Not connected: " + e.message + ". Is `brighella watch` still running?"; }
 }
-refresh(); setInterval(refresh, 1500);
+applyView(); refresh(); setInterval(refresh, 1500);
 </script></body></html>
