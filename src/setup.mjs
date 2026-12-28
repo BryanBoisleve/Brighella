@@ -4,10 +4,10 @@
 // ask_copilot when those CLIs are installed (they are only ever called agents). Every server also has ask_all,
 // ask_swarm, list_jobs and get_job.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync, accessSync, constants } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, rmdirSync, readdirSync, realpathSync, cpSync, accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, delimiter, isAbsolute } from "node:path";
-import { PKG_DIR, VERSION, configDir, dataDir } from "./paths.mjs";
+import { PKG_DIR, VERSION, configDir, dataDir, claudeHome } from "./paths.mjs";
 import { effective, ensureFile, setSetting } from "./config.mjs";
 import { which, spawnSyncBin } from "./proc.mjs";
 import { COMMANDS, commandsDir, writeCommands, removeCommands } from "./commands.mjs";
@@ -23,7 +23,7 @@ export const SERVER = "brighella";
 const REVIEW_CMD = "review-hook";
 const isReviewHook = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.includes("brighella") && x.command.endsWith(` ${REVIEW_CMD}`));
 const HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
-const claudeSettings = () => join(homedir(), ".claude", "settings.json");
+const claudeSettings = () => join(claudeHome(), "settings.json");
 const codexToml = () => join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
 const installFile = () => join(configDir(), "install.json");
 const agyMcpFile = () => join(homedir(), ".gemini", "config", "mcp_config.json");
@@ -53,7 +53,7 @@ export function prepareInstall(dry) {
 }
 // The Claude Code plugin brings its own server and commands: setup must not add them twice.
 export function pluginInstalled() {
-  try { return Object.keys(JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "plugins", "installed_plugins.json"), "utf8")).plugins || {}).some((k) => k.startsWith(`${SERVER}@`)); }
+  try { return Object.keys(JSON.parse(readFileSync(join(claudeHome(), "plugins", "installed_plugins.json"), "utf8")).plugins || {}).some((k) => k.startsWith(`${SERVER}@`)); }
   catch { return false; }
 }
 // `self`: the master's own agent id; the server publishes every other agent installed when it starts.
@@ -221,7 +221,7 @@ export async function setup(opts = {}) {
           if (rec.envCreated === undefined) rec.envCreated = !s.env;
           s.env ||= {};
           if (rec.prevTimeout === undefined) rec.prevTimeout = s.env.MCP_TOOL_TIMEOUT ?? null;
-          s.env.MCP_TOOL_TIMEOUT = timeoutMs;
+          s.env.MCP_TOOL_TIMEOUT = rec.timeout = timeoutMs;
           const pre = s.hooks?.PreToolUse;
           const isOurs = (h) => (h.hooks || []).some((x) => typeof x.command === "string" && x.command.endsWith(" hook") && x.command.includes("brighella"));
           if (pre) s.hooks.PreToolUse = pre.filter((h) => !isOurs(h));
@@ -262,7 +262,7 @@ export async function setup(opts = {}) {
   const own = (process.env.PATH || process.env.Path || "").split(delimiter).filter((d) => isAbsolute(d) && !/[\\/](_npx|node_modules)[\\/]/.test(d));
   const path = [...new Set([dirname(nodeBin()), ...Object.values(bins).filter(Boolean).map((b) => dirname(b)), ...(gitBin ? [dirname(gitBin)] : []), ...own, ...system])].join(delimiter);
   // Folders the user moved: the servers must read the same settings and the same sign-ins.
-  const moved = Object.fromEntries(["CODEX_HOME", "BRIGHELLA_CONFIG_DIR", "BRIGHELLA_STATE_DIR", "BRIGHELLA_DATA_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"]
+  const moved = Object.fromEntries(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "BRIGHELLA_CONFIG_DIR", "BRIGHELLA_STATE_DIR", "BRIGHELLA_DATA_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"]
     .filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   const childEnv = { PATH: path, HOME: homedir(), ...moved, ...(process.platform === "win32" ? { USERPROFILE: homedir(), SystemRoot: process.env.SystemRoot || "C:\\Windows", APPDATA: process.env.APPDATA || "", LOCALAPPDATA: process.env.LOCALAPPDATA || "" } : {}) };
 
@@ -376,7 +376,9 @@ export function uninstall(opts = {}) {
     if (existsSync(claudeSettings())) try {
       editJson(claudeSettings(), (s) => {
         if (s.env) {
-          if (rec.prevTimeout === null || rec.prevTimeout === undefined) delete s.env.MCP_TOOL_TIMEOUT; else s.env.MCP_TOOL_TIMEOUT = rec.prevTimeout;
+          // Without a record, or changed since: it is the user's own value.
+          const mine = rec.prevTimeout !== undefined && (rec.timeout === undefined || s.env.MCP_TOOL_TIMEOUT === rec.timeout);
+          if (mine && rec.prevTimeout === null) delete s.env.MCP_TOOL_TIMEOUT; else if (mine) s.env.MCP_TOOL_TIMEOUT = rec.prevTimeout;
           if (rec.envCreated && !Object.keys(s.env).length) delete s.env;
         }
         if (s.hooks?.PreToolUse) s.hooks.PreToolUse = s.hooks.PreToolUse.filter((h) => !(h.hooks || []).some((x) => String(x.command).includes("brighella") && String(x.command).endsWith(" hook")));
@@ -415,7 +417,13 @@ export function uninstall(opts = {}) {
   }
   if (!record.claude && !record.codex && !record.gemini) {
     rmSync(installFile(), { force: true });
-    if (!opts.only && existsSync(dataDir())) { rmSync(dataDir(), { recursive: true, force: true }); say(`- files: removed ${dataDir()}`); }
+    if (!opts.only && existsSync(dataDir())) {
+      // The versions setup copied, nothing else: BRIGHELLA_DATA_DIR may be a folder of the user's.
+      const mine = readdirSync(dataDir()).filter((d) => /^\d+\.\d+\.\d+/.test(d) && existsSync(join(dataDir(), d, "src", "setup.mjs")));
+      for (const d of mine) rmSync(join(dataDir(), d), { recursive: true, force: true });
+      try { rmdirSync(dataDir()); } catch { /* holds something else */ }
+      if (mine.length) say(`- files: removed ${mine.join(", ")} from ${dataDir()}`);
+    }
   }
   else writeFileSync(installFile(), JSON.stringify(record, null, 2) + "\n");
   say("Your settings file is kept; delete it with `rm -r " + configDir() + "` if you want.");

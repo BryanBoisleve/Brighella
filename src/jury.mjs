@@ -32,11 +32,11 @@ export function readMarks(text, ids) {
     if (!id || !ids.includes(id) || out[id]) continue;
     let sum = 0, ok = true;
     for (const [k, w] of Object.entries(CRITERIA)) {
-      const m = line.match(new RegExp(`\\b${k}\\W{0,4}(\\d+(?:\\.\\d+)?)`, "i"));
-      if (!m || Number(m[1]) > 10) { ok = false; break; }
+      const m = line.match(new RegExp(`\\b${k}[\\s*_\`:=]{0,6}(-?\\d+(?:\\.\\d+)?)`, "i"));
+      if (!m || Number(m[1]) < 0 || Number(m[1]) > 10) { ok = false; break; }
       sum += Number(m[1]) * w;
     }
-    if (ok) out[id] = { score: sum / WEIGHT, why: (line.match(/\s[-:–]\s*([^=]*)$/)?.[1] || "").trim().slice(0, 300) };
+    if (ok) out[id] = { score: sum / WEIGHT, why: (line.match(/\s[-:\u2013\u2014]\s*([^=]*)$/)?.[1] || "").trim().slice(0, 300) };
   }
   return out;
 }
@@ -63,8 +63,9 @@ export function jury(adapters, a, { base, title, onProgress }) {
   return closeGroup(group, (async () => {
     await pool(seats, async (s) => {
       try {
-        const { job, text } = await run(s.ad, { ...base(s.ad, a), prompt: a.prompt, patch: !!a.patch }, "answers");
+        const { job, text } = await run(s.ad, { ...base(s.ad, a, group), prompt: a.prompt, patch: !!a.patch }, "answers");
         if (a.patch && !job.review) throw new Error("changed nothing");
+        if (!a.patch && job.empty) throw new Error("no final message");
         Object.assign(s, { job, full: text, text: a.patch ? readFileSync(job.review.snap.patchFile, "utf8") : bareAnswer(text) });
       } catch (e) { s.error = firstLine(e); }
     });
@@ -77,7 +78,7 @@ export function jury(adapters, a, { base, title, onProgress }) {
       const ids = order.map((_, i) => letter(i));
       try {
         const cut = (t) => (t.length > room ? `${t.slice(0, room)}\n[cut here]` : t);
-        const { text } = await run(s.ad, { ...base(s.ad, a), role: undefined, prompt: juryPrompt(a.prompt, order.map((o, i) => ({ id: ids[i], text: cut(o.text) })), !!a.patch) }, "marks");
+        const { text } = await run(s.ad, { ...base(s.ad, a, group), role: undefined, prompt: juryPrompt(a.prompt, order.map((o, i) => ({ id: ids[i], text: cut(o.text) })), !!a.patch) }, "marks");
         const marks = readMarks(bareAnswer(text), ids);
         let n = 0;
         order.forEach((o, i) => { if (o !== s && marks[ids[i]]) { o.marks.push({ by: s.label, ...marks[ids[i]] }); n++; } });

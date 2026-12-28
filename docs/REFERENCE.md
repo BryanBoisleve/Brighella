@@ -99,7 +99,7 @@ Tool parameters (same in both directions):
 | `web_search` | Let the agent search the web (default false). Codex's shell commands never get network. |
 | `session_id` | Continue an earlier session (each answer ends with `[session_id: ...]`). Read-only again unless `write=true`; a Codex session started with `write=true` needs it again. A write session continues in its own folder. |
 | `level` | How hard the task is: `quick`, `standard` or `deep`. Sets the model and effort: see [Levels](#levels). |
-| `effort` | Reasoning effort, in place of the level's. Capped by your `max_effort` setting. |
+| `effort` | Reasoning effort, in place of the level's. More than your `max_effort` is refused. |
 | `model` | Model, in place of the level's: e.g. `sonnet` or `haiku` for Claude, a name from `agy models` for Gemini. |
 | `subagents` | Codex only: let Codex start its own sub-agents. |
 | `timeout_s` | Time limit, capped by your settings. |
@@ -119,7 +119,7 @@ More tools, in every server:
 
 - `ask_all(prompt, cwd, agents?)`: the same question to several agents in parallel, read-only. One section comes back per agent, with session ids. Failures are shown per agent, without failing the others.
 - `ask_swarm(tasks, max_parallel?)`: several tasks, each `{ agent, prompt, cwd, write?, patch?, worktree?, review_by? }`, at most `max_parallel` at once. It runs in the background when there are more tasks than that.
-- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder.
+- `ask_team(mode, prompt, cwd, agents?, rounds?, patch?, role?)`: several agents on one question, together. It never edits your folder. Without `background=true`, the whole of it must fit in `max_timeout_s`. `preview` works here too.
   - `mode="race"`: all start at once (at most `max_parallel`), the first good answer wins, the others are stopped. With `patch=true`, the first diff wins. The stopped agents still used some quota.
   - `mode="debate"`: 2 to 4 agents answer, then each reads the others' answers and says what it keeps or changes. `rounds` is 2 (default) or 3. It costs agents x rounds calls.
   - `mode="jury"`: 2 to 4 agents answer (or make a patch, with `patch=true`), then mark each other's answers from 0 to 10 for being correct, complete and simple, without knowing who wrote what. An agent's mark for itself is not counted. Brighella computes the ranking and says when it is a tie. It costs agents x 2 calls.
@@ -179,8 +179,8 @@ Yours go in `~/.config/brighella/recipes/<name>.json`:
 
 `brighella setup --auto-review` adds a Stop hook to Claude Code. When Claude ends a turn that left uncommitted changes in a git repo, another agent reads them. If all is well, you see nothing. If not, Claude gets the problems and goes on. It is off by default because each review uses that agent's quota.
 
-- One review per turn, never twice for the same changes, and `auto_review_per_day` at most (20).
-- `auto_review_by` picks the reviewer.
+- One review per turn in which Claude edited something, never twice for the same changes, and `auto_review_per_day` at most (20).
+- `auto_review_by` picks the reviewer. When it cannot be called, the first other agent does it.
 - If the review fails or takes more than 5 minutes, Claude stops as usual.
 
 ### Roles
@@ -269,9 +269,9 @@ Anything that would need a permission prompt is refused automatically: nobody is
 
 - **Folder lock.** A write call locks its folder (with its parents and subfolders) for every conversation on the machine. Another write call there waits (up to `lock_wait_s`, 5 min), then gets "Folder busy". Read-only calls are never blocked. Locks are freed when a call ends, fails, is cancelled, or when its process dies.
 - **Edit hook (optional, `setup --hook`).** The master's own edits are blocked while an agent is writing in that folder for any conversation: Claude Code (Edit, Write), Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`). Codex ignores a new hook until you trust it: see [After setup](#after-setup). Shell commands that write files are not covered by the hook.
-- **Patch and worktree modes.** The agent never touches your folder: it works in a copy and you decide what to apply. Ignored files (`node_modules`, `.env`...) are not in a worktree. Outside git, the copy leaves out the `deny_paths` file names.
+- **Patch and worktree modes.** The agent never touches your folder: it works in a copy and you decide what to apply. Ignored files (`node_modules`, `.env`...) are not in a worktree. Outside git, the copy leaves out the `deny_paths` files. A call is refused when git tracks files of a denied folder: they would be in the copy.
 - **Cross review.** `review_by` (or the `review_by` setting) has a second model family read every diff before you take it.
-- **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command to undo. Outside git, the changed files are listed (no undo).
+- **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command that puts these files back. Outside git, the changed files are listed (no undo).
 - **Cancellation.** Stopping the call in your client kills the agent and its child processes, and frees the lock.
 - **No loops.** An agent called by Brighella cannot call back through Brighella (`max_depth`).
 - **Long work.** Progress is reported while the agent works (clients that show MCP progress), `background=true` avoids client timeouts, and full answers are kept on disk and read in pages.

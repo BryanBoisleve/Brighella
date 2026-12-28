@@ -49,11 +49,12 @@ test("readVerdicts: missing or double verdicts are never a pass", () => {
   assert.deepEqual(v.map((x) => x.verdict), ["PASS", "FAIL", "NOT CHECKED", "NOT CHECKED"]);
   assert.equal(readVerdicts("C1: FAIL - x\nC1: PASS", ["one"])[0].verdict, "FAIL");
   assert.equal(readVerdicts("C1: PASS\nC1: FAIL - x", ["one"])[0].verdict, "FAIL");
+  for (const t of ["C1: PASS or FAIL - it depends", "C1: PASS/FAIL", "C1: PASS, or FAIL?"]) assert.notEqual(readVerdicts(t, ["one"])[0].verdict, "PASS", t);
   for (const bad of [[], "x", [""], Array(11).fill("a"), ["a".repeat(501)]]) assert.throws(() => parseExpect(bad));
 });
 
 test("marks: missing or impossible marks are ignored, ties share a rank", () => {
-  const m = readMarks("A: correct=9 complete=6 simple=3 - good\n**B**: correct=11 complete=1 simple=1\nC: correct=5 simple=5\nZ: correct=1 complete=1 simple=1", ["A", "B", "C"]);
+  const m = readMarks("A: correct=9 complete=6 simple=3 - good\n**B**: correct=11 complete=1 simple=1\nC: correct=5 simple=5\nZ: correct=1 complete=1 simple=1\nD: correct=-9 complete=9 simple=9", ["A", "B", "C", "D"]);
   assert.deepEqual(Object.keys(m), ["A"]);
   assert.equal(m.A.score, 7);
   assert.equal(m.A.why, "good");
@@ -66,7 +67,8 @@ test("resetDelayMs reads the usual messages", () => {
   assert.equal(resetDelayMs("Retry-After: 120"), 120_000);
   assert.equal(resetDelayMs("resets 3:30pm", new Date(2026, 0, 1, 15, 0)), 30 * 60_000);
   assert.equal(resetDelayMs("resets at 1am", new Date(2026, 0, 1, 23, 0)), 2 * 3_600_000);
-  assert.equal(resetDelayMs("usage limit reached"), null);
+  assert.equal(resetDelayMs("retry in 500ms"), 500);
+  for (const t of ["usage limit reached", "resets in 1 month", "in 3 tries"]) assert.equal(resetDelayMs(t), null, t);
 });
 
 test("expect: a missing point gives the author another try, in the same session", async () => {
@@ -84,7 +86,7 @@ test("expect: a missing point gives the author another try, in the same session"
       const c = s.calls().filter((x) => x.agent === "codex");
       assert.equal(c.length, 2);
       assert.equal(c[1].args[1], "resume");
-      assert.match(c[1].prompt, /not met yet:\n- b\.txt says good \(fail: b\.txt says bad\)/);
+      assert.match(c[1].prompt, /not met yet\..*\n- b\.txt says good \(fail: b\.txt says bad\)/);
       if (mode === "patch") assert.ok(!existsSync(join(s.work, "b.txt")));
       if (mode === "worktree") assert.match(r.text, /branch brighella\/[0-9a-f]{8}, commit/);
     }

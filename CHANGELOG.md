@@ -22,12 +22,23 @@
 **Install**
 - On npm: `npx brighella@latest setup`. The GitHub address still works.
 - As a Claude Code plugin: `/plugin install brighella --marketplace BryanBoisleve/Brighella`.
-- Run `setup` again after updating, for the new commands and so that Codex does not refuse `run_recipe`.
+- Run `setup --yes` again after updating (it keeps your settings), for the new commands and so that Codex does not refuse `run_recipe`.
 
 **Changed**
 - What each job was asked is now kept on your machine, readable by you only, to replay it. `keep_prompts=false` turns this off.
 - Tool descriptions are much shorter: your agent spends fewer tokens on them.
 - An agent stopped because it lost a race no longer lowers its success rate.
+- The undo command puts back only the files the call changed. It used to put back the whole folder, your later work included.
+- `setup` asked again in a terminal keeps your settings when you press Enter.
+- A session that edited files is continued only in the exact folder it worked in.
+- A team call you wait for now ends within `max_timeout_s` as a whole. Use `background=true` for long ones.
+
+**Safety**
+- `deny_paths` now also covers, by default, the credentials of Google Cloud, Azure, Kubernetes and Docker. If you changed `deny_paths`, add them yourself.
+- Absolute paths in `deny_paths` were ignored by Claude. They are refused now. A patch or worktree call stops when the copy would hold files of a denied folder.
+- Answers, patches and job files are readable by you only, even when no server has started yet.
+- Two conversations at the same time can no longer pass `max_calls_per_hour` together, and each new try of `expect` counts.
+- `uninstall` removes only what `setup` added, and `setup` follows `CLAUDE_CONFIG_DIR`.
 
 **The right model and effort for each task**
 - `level` on every ask tool: `quick`, `standard` or `deep`. The agent that leads picks it for each task, and it sets the model and effort of the called agent. Your own `model` setting is kept, and `max_effort` still caps the effort.

@@ -26,6 +26,7 @@ export const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 
 export const DEFAULT_DENY = [
   "~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/gh/**", "~/.netrc",
+  "~/.config/gcloud/**", "~/.azure/**", "~/.kube/**", "~/.docker/config.json",
   "~/AppData/Roaming/gh/**", "~/AppData/Roaming/gnupg/**", "~/_netrc",
   "**/.env", "**/.env.*", "**/*.pem", "**/*.key",
 ];

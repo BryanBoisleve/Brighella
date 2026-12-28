@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { recordEvent, forgetEvents } from "./events.mjs";
 import { finished } from "./notify.mjs";
 import { previewText } from "./dispatch.mjs";
-import { prepare, start, jobs, saveMeta, saveOutput, newJobId, watchCancelFile, page, UserError } from "./run.mjs";
+import { prepare, start, jobs, saveMeta, saveOutput, newJobId, watchCancelFile, page, titleOf, UserError } from "./run.mjs";
 import { effective } from "./config.mjs";
 import { BY_ID, BY_TOOL } from "./agents/index.mjs";
 import { gitRoot } from "./worktree.mjs";
@@ -19,6 +19,8 @@ export function openGroup({ kind, background, title, cwd }) {
   const group = { id, agent: kind, kind, mode: kind, status: "running", started: Date.now(), background, cwd, title, children: [], cancelRequested: false };
   // Not enumerable: these are not part of the job file.
   const method = (name, value) => Object.defineProperty(group, name, { value });
+  // The CLI that waits for a foreground group stops waiting a minute after max_timeout_s.
+  method("deadline", background ? Infinity : Date.now() + effective(null).values.max_timeout_s * 1000);
   method("add", (job) => { group.children.push(job.id); running.add(job); if (group.cancelRequested) job.cancel(); saveMeta(group); });
   method("remove", (job) => running.delete(job));
   method("stopOthers", (job) => { for (const j of running) if (j !== job) j.cancel(); });
@@ -28,6 +30,13 @@ export function openGroup({ kind, background, title, cwd }) {
   saveMeta(group);
   watchCancelFile(group);
   return group;
+}
+
+// The time limit of a group's next call: its own, or what is left when there is less.
+export function stepTime(group, timeoutS) {
+  const left = (group.deadline - Date.now()) / 1000;
+  if (left < 10) throw new UserError("no time left in this call: use background=true, which has a longer limit");
+  return (timeoutS ?? effective(null).values.timeout_s) <= left ? timeoutS : left;
 }
 
 export function closeGroup(group, result) {
@@ -56,7 +65,7 @@ export function startGroup({ kind, items, maxParallel, background, onProgress, t
     const it = items[i];
     if (group.cancelRequested) { results[i] = { label: it.label, error: "cancelled before start" }; return; }
     let p;
-    try { p = prepare(it.adapter, it.args); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
+    try { p = prepare(it.adapter, { ...it.args, timeout_s: stepTime(group, it.args.timeout_s) }); } catch (e) { results[i] = { label: it.label, error: e.message }; return; }
     const job = start(p, { group: group.id, onProgress: (m) => onProgress?.(`${it.label}: ${m}`) });
     group.add(job);
     try { results[i] = { label: it.label, id: job.id, text: await job.done }; }
@@ -115,7 +124,7 @@ export function panel(exposed, a, { onProgress } = {}) {
   const header = `ask_all: the same question went to ${adapters.map((x) => x.label).join(", ")}, read-only. ` +
     "Compare the answers, check each claim against the code, and say where they disagree.";
   return startGroup({ kind: "ask_all", items, maxParallel: Math.min(items.length, effective(null).values.max_parallel), background: !!a.background, onProgress,
-    title: a.prompt.replace(/\s+/g, " ").slice(0, 120), cwd: a.cwd, header });
+    title: titleOf(a.prompt), cwd: a.cwd, header });
 }
 
 // ask_swarm: several tasks, each with its agent, folder and prompt, at most max_parallel at once.
@@ -135,14 +144,14 @@ export function swarm(exposed, a, { onProgress } = {}) {
   const items = tasks.map((t, i) => {
     if (!t || typeof t !== "object") throw new UserError(`tasks[${i}] must be an object`);
     const ad = pick(exposed, t.agent, `tasks[${i}]`);
-    const auto = g.swarm_worktree && roots[i] && count[roots[i]] > 1;
+    const auto = g.swarm_worktree && effective(ad.id).values.allow_worktree && roots[i] && count[roots[i]] > 1;
     return {
       label: `Task ${i + 1}: ${ad.label}${t.label ? `, ${String(t.label).slice(0, 60)}` : ""}${auto ? " (worktree)" : ""}`,
       adapter: ad,
       args: {
         prompt: t.prompt, cwd: t.cwd, role: t.role, level: t.level, model: t.model, write: !!t.write, patch: !!t.patch, worktree: auto ? true : !!t.worktree,
         effort: fitEffort(ad, t.effort), web_search: !!t.web_search, review_by: t.review_by, timeout_s: t.timeout_s ?? a.timeout_s,
-        background: !!a.background, expect: t.expect, short: t.short ?? a.short,
+        background: !!a.background, expect: t.expect, max_tries: t.max_tries, short: t.short ?? a.short,
       },
     };
   });

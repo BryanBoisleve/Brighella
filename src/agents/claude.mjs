@@ -7,6 +7,16 @@ const capsCache = new Map();
 // Last words of a text, on one line, for progress notifications.
 const snippet = (t, n = 160) => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > n ? `...${s.slice(-n)}` : s; };
 
+// In a permission rule "/x" is relative to the settings; "//x" is the disk, and C:\x is //c/x.
+// A folder is denied with all it holds.
+export function rulePaths(raw) {
+  let p = raw.trim();
+  if (!p) return [];
+  if (/^[A-Za-z]:[\\/]/.test(p)) p = `//${p[0].toLowerCase()}/${p.slice(3).replace(/\\/g, "/")}`;
+  else if (p.startsWith("/")) p = `/${p.replace(/^\/+/, "/")}`;
+  return p.endsWith("*") ? [p] : [p, `${p.replace(/\/$/, "")}/**`];
+}
+
 export default {
   id: "claude",
   label: "Claude",
@@ -64,7 +74,7 @@ export default {
     if (o.webSearch) { tools.push("WebSearch", "WebFetch"); allowed.push("WebSearch", "WebFetch"); }
 
     const deny = [];
-    for (const p of o.denyPaths || []) for (const t of ["Read", "Edit", "Write"]) deny.push(`${t}(${p})`);
+    for (const p of (o.denyPaths || []).flatMap(rulePaths)) for (const t of ["Read", "Edit", "Write"]) deny.push(`${t}(${p})`);
 
     const args = ["-p", "--output-format", "stream-json", "--verbose"];
     if (caps.strictMcp) args.push("--strict-mcp-config"); // no MCP servers at all: no loop back

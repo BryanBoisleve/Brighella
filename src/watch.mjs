@@ -32,8 +32,16 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
   };
   let addr = null;
 
-  const adapters = installedAgents();
-  const agents = adapters.map((x) => ({ id: x.id, label: x.label }));
+  // The page asks every second and a half: what costs time is worked out less often.
+  const kept = new Map();
+  const cached = (key, ms, f) => {
+    const now = Date.now();
+    if (!(kept.get(key)?.until > now)) kept.set(key, { until: now + ms, value: f() });
+    return kept.get(key).value;
+  };
+  const adapters = () => cached("agents", 15_000, installedAgents);
+  // Cut texts say so.
+  const upTo = (text, max) => (text.length > max ? `${text.slice(0, max)}\n[${text.length - max} more characters are not shown here]` : text);
 
   const srv = createServer(async (req, res) => {
     let u;
@@ -57,12 +65,12 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
       if (get && u.pathname === "/") return send(200, "text/html; charset=utf-8", readFileSync(PAGE, "utf8").replaceAll("__NONCE__", nonce).replace("__TOKEN__", token).replace("__VERSION__", VERSION));
       if (get && u.pathname === "/api/state") {
         const days = Math.min(Math.max(Number(u.searchParams.get("days")) || 7, 1), 365);
-        return json(200, { now: Date.now(), agents, jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }) })), stats: computeStats(days) });
+        return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }) })), stats: cached(`stats ${days}`, 5_000, () => computeStats(days)) });
       }
       if (get && u.pathname === "/api/answer") {
         let text = "";
         try { text = readFileSync(outFileOf(id), "utf8"); } catch { return send(404, "text/plain", "no answer on disk"); }
-        return send(200, "text/plain; charset=utf-8", text.slice(0, 200_000));
+        return send(200, "text/plain; charset=utf-8", upTo(text, 500_000));
       }
       if (get && u.pathname === "/api/job") {
         const m = readJob(id), r = readRequest(id);
@@ -70,13 +78,13 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
           .flatMap((x) => readEvents(x.id).map((e) => ({ ...e, who: x.agent }))).sort((a, b) => a.t - b.t).slice(-2000);
         return json(200, { events, footer: m.footer || "", error: m.error || "", request: r && { tool: r.tool, prompt: String(r.args.prompt || JSON.stringify(r.args.tasks, null, 2) || "").slice(0, 100_000) } });
       }
-      if (get && u.pathname === "/api/patch") return send(200, "text/plain; charset=utf-8", readPatch(id).slice(0, 1_000_000));
+      if (get && u.pathname === "/api/patch") return send(200, "text/plain; charset=utf-8", upTo(readPatch(id), 1_000_000));
       if (post && u.pathname === "/api/cancel") return json(200, { ok: true, result: requestCancel(id) });
       if (post && u.pathname === "/api/apply") return json(200, { ok: true, result: await applyJob(id) });
       if (post && u.pathname === "/api/undo") return json(200, { ok: true, result: await applyJob(id, { undo: true }) });
       if (post && u.pathname === "/api/replay") {
         const agent = u.searchParams.get("agent") || undefined, level = u.searchParams.get("level") || undefined;
-        return json(200, { ok: true, ...replay(adapters, id, { agent, level, preview: u.searchParams.get("preview") === "1" }) });
+        return json(200, { ok: true, ...replay(adapters(), id, { agent, level, preview: u.searchParams.get("preview") === "1" }) });
       }
       return send(404, "text/plain", "not found");
     } catch (e) { return json(400, { ok: false, error: e.message }); }

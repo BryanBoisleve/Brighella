@@ -58,7 +58,6 @@ test("ask_swarm: parallel tasks, cap respected, writes in one repo get worktrees
   try {
     // Warm-up: the first call also probes each CLI's options once.
     await srv.call("ask_swarm", { tasks: [{ agent: "codex", prompt: "w", cwd: s.work }, { agent: "claude", prompt: "w", cwd: s.work }] });
-    const t0 = Date.now();
     const r = await srv.call("ask_swarm", {
       max_parallel: 3,
       tasks: [
@@ -68,7 +67,8 @@ test("ask_swarm: parallel tasks, cap respected, writes in one repo get worktrees
       ],
     }, undefined);
     assert.ok(!r.isError, r.text);
-    assert.ok(Date.now() - t0 < 7000, `tasks ran in parallel, not one after the other (>= 9000 ms) (${Date.now() - t0} ms)`);
+    const jobs = [...r.text.matchAll(/^## Task .*job (\w{8})/gm)].map((m) => JSON.parse(readFileSync(join(s.env.BRIGHELLA_STATE_DIR, "jobs", `${m[1]}.json`), "utf8")));
+    assert.ok(Math.max(...jobs.map((j) => j.started)) < Math.min(...jobs.map((j) => j.ended)), "the three tasks ran at the same time");
     assert.match(r.text, /## Task 1: Codex, first \(worktree\)/);
     assert.match(r.text, /## Task 2: Claude \(worktree\)/);
     assert.match(r.text, /## Task 3: Codex \(job/);

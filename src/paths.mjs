@@ -39,6 +39,7 @@ export function dataDir() {
 export function privateState() {
   try { mkdirSync(stateDir(), { recursive: true, mode: 0o700 }); chmodSync(stateDir(), 0o700); } catch { /* best effort */ }
 }
+export const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // Printed commands are meant to be pasted: single quotes, so that nothing in a folder name runs.
 export const shellQuote = (s, platform = process.platform) => (platform === "win32" ? `"${s}"` : `'${String(s).replace(/'/g, `'\\''`)}'`);
 export const callsDir = () => join(stateDir(), "calls");

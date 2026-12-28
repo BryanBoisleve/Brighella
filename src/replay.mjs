@@ -33,7 +33,6 @@ export function replayCall(id, { agent, level } = {}) {
 
 export function replay(adapters, id, opts = {}) {
   const { tool, args } = replayCall(id, opts);
-  const canPreview = tool !== "ask_team";
-  if (opts.preview) return { text: canPreview ? launch(adapters, tool, { ...args, preview: true }).text : `Preview: nothing was sent.\n\nask_team, mode ${args.mode}, in ${args.cwd}\nagents: ${args.agents?.join(", ") || "every available one"}${args.level ? `, level: ${args.level}` : ""}\nprompt: ${args.prompt.length} characters` };
+  if (opts.preview) return { text: launch(adapters, tool, { ...args, preview: true }).text };
   return { id: launch(adapters, tool, args).job.id };
 }

@@ -8,6 +8,8 @@ import { configDir } from "./paths.mjs";
 import { effective } from "./config.mjs";
 import { UserError } from "./errors.mjs";
 import { workingDiff } from "./checkpoint.mjs";
+import { cutBytes } from "./text.mjs";
+import { promptLimit } from "./run.mjs";
 
 export const BUILT_IN = {
   "pre-release": {
@@ -64,9 +66,10 @@ export function fillRecipe(name, { input = "", cwd, level, background }) {
   if (raw.includes("{{input}}") && !String(input).trim() && !raw.includes("{{diff}}")) throw new UserError(`Recipe ${name} needs input: what is it about?`);
   let diff = "";
   if (raw.includes("{{diff}}")) {
-    diff = workingDiff(cwd, effective(null).values.deny_paths, 100_000)?.text;
+    diff = workingDiff(cwd, effective(null).values.deny_paths, 600_000)?.text;
     if (!diff) throw new UserError(`Recipe ${name} works on uncommitted changes, and there are none in ${cwd} (or it is not a git repository).`);
   }
+  diff = cutBytes(diff, promptLimit() * 0.8 - Buffer.byteLength(raw) - Buffer.byteLength(String(input)), "\n[diff cut here: read the files for the rest]");
   const values = { input: String(input), cwd, diff };
   // One pass: what the user or the diff contains is never filled in again.
   const fill = (v) => (typeof v === "string" ? v.replace(/\{\{(input|cwd|diff)\}\}/g, (_, k) => values[k])

@@ -2,7 +2,7 @@
 // launch(): same checks, same limits, same record of what was asked.
 import { AGENT_LIST } from "./agents/index.mjs";
 import { effective } from "./config.mjs";
-import { prepare, start, reviewPrompt, noteVerdict, agentBin, modelText, UserError } from "./run.mjs";
+import { prepare, start, reviewPrompt, noteVerdict, agentBin, modelText, bareAnswer, PLAIN, UserError } from "./run.mjs";
 import { panel, swarm } from "./group.mjs";
 import { team } from "./team.mjs";
 import { fillRecipe } from "./recipes.mjs";
@@ -28,19 +28,19 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
     const { prompt, cwd, author, model } = reviewPrompt(a.job_id, a.focus);
     const reviewer = a.reviewer ? byName(adapters, a.reviewer) : (live.find((x) => x.id !== author) || live[0]);
     if (!reviewer) throw new UserError(`review_job: unknown reviewer ${a.reviewer} (available: ${live.map((x) => x.tool).join(", ")})`);
-    const job = start(prepare(reviewer, { prompt, cwd, level: a.level, timeout_s: a.timeout_s }), { onProgress });
-    job.done.then((text) => noteVerdict(author, model, text), () => {});
+    const job = start(prepare(reviewer, { ...PLAIN, prompt, cwd, level: a.level, timeout_s: a.timeout_s }), { onProgress });
+    job.done.then((text) => noteVerdict(author, model, bareAnswer(text)), () => {});
     return keep(job, false, "review", `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n`);
   }
   if (tool === "ask_team") {
-    if (a.preview) throw new UserError("preview=true works with ask_<agent>, ask_all and ask_swarm");
-    return keep(team(adapters, a, { onProgress: a.background ? undefined : onProgress }), !!a.background, a.mode);
+    const t = team(adapters, a, { onProgress: a.background ? undefined : onProgress });
+    return a.preview ? { text: t } : keep(t, !!a.background, a.mode);
   }
   if (tool === "ask_all" || tool === "ask_swarm") {
     const isSwarm = tool === "ask_swarm";
     if (!isSwarm && a.write) throw new UserError("ask_all is read-only: use ask_<agent> with write=true (or patch=true) to let one agent edit files.");
     const { values } = effective(null);
-    const bg = !!(a.background ?? (isSwarm && Array.isArray(a.tasks) && a.tasks.length > Math.min(Number(a.max_parallel) || values.max_parallel, values.max_parallel)));
+    const bg = !!(a.background ?? (isSwarm && values.allow_background && Array.isArray(a.tasks) && a.tasks.length > Math.min(Number(a.max_parallel) || values.max_parallel, values.max_parallel)));
     const g = (isSwarm ? swarm : panel)(adapters, { ...a, background: bg }, { onProgress: bg ? undefined : onProgress });
     if (a.preview) return { text: g };
     return keep(g, bg, isSwarm ? "swarm" : "ask_all", "", isSwarm ? ` (${a.tasks.length} tasks)` : "");

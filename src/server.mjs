@@ -32,6 +32,7 @@ const level = { type: "string", enum: LEVELS };
 const agentId = { type: "string", enum: AGENTS };
 const common = {
   expect: list("What the result must satisfy; another agent checks it."),
+  max_tries: num("With expect."),
   images: list("Absolute paths."),
   short: bool("Return a summary only."),
   preview: bool("Show what would be sent, send nothing."),
@@ -97,7 +98,7 @@ function toolList(adapters) {
               type: "object",
               properties: {
                 agent, prompt: str(), cwd: str(), label: str("Short name."), level, role: str(), model: str(),
-                write: bool(), patch: bool(), worktree: bool(), review_by: agentId, expect: list(),
+                write: bool(), patch: bool(), worktree: bool(), review_by: agentId, expect: list(), max_tries: num(), short: bool(),
                 effort: str(), web_search: bool(), timeout_s: num(),
               },
               required: ["agent", "prompt", "cwd", "level"],
@@ -123,7 +124,7 @@ function toolList(adapters) {
           steps: list("relay: your own steps, 2 to 6 (default: plan, code, review).", {
             type: "object", properties: { agent, prompt: str(), role: str(), level, write: bool() }, required: ["agent", "prompt"],
           }),
-          level, role, effort: str(), web_search: bool(), images: list(), timeout_s: num("Per call."), background: BACKGROUND,
+          level, role, effort: str(), web_search: bool(), images: list(), preview: bool(), timeout_s: num("Per call."), background: BACKGROUND,
         },
         required: ["mode", "prompt", "cwd", "level"],
       },
@@ -289,7 +290,7 @@ export function serve(opts = {}) {
           const text = await callTool(id, params);
           if (!cancelled.delete(id)) send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
         } catch (e) {
-          if (!(e instanceof UserError)) log("error", { event: "call-error", tool: params.name, message: String(e.message).slice(0, 300) });
+          if (!(e instanceof UserError)) log("error", { event: "call-error", tool: params.name, message: String(e.message).split(/[:\n]/)[0].slice(0, 100) }); // what follows can quote the prompt or the answer
           if (!cancelled.delete(id)) send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: String(e.message || e) }], isError: true } });
         }
         return;

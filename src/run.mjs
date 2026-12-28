@@ -3,19 +3,21 @@
 import { roleText, listRoles } from "./roles.mjs";
 import { mkdtempSync, rmSync, existsSync, statSync, realpathSync, mkdirSync, writeFileSync, readFileSync,
   readdirSync, appendFileSync, renameSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, isAbsolute, sep, resolve, basename } from "node:path";
+import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { effective, EFFORTS, AGENTS } from "./config.mjs";
 import { configFile } from "./paths.mjs";
-import { jobsDir, callsFile, callsDir } from "./paths.mjs";
+import { jobsDir, callsFile, callsDir, privateState } from "./paths.mjs";
+import { deniedFolder, deniedName } from "./deny.mjs";
+import { withMutexSync } from "./mutex.mjs";
+import { cutBytes, fit } from "./text.mjs";
 import { UserError } from "./errors.mjs";
 import { parseExpect, checkPrompt, readVerdicts, retryPrompt, formatExpect } from "./expect.mjs";
 import { checkImages, placeImages, imageNote } from "./images.mjs";
 import { recordEvent, forgetEvents, saveRequest } from "./events.mjs";
 import { finished } from "./notify.mjs";
 import { resetDelayMs } from "./quota.mjs";
-import { acquireWriteLock, recordWriteSession, writeSessionDir, pidAlive, inside } from "./lock.mjs";
+import { acquireWriteLock, recordWriteSession, writeSessionDir, pidAlive, normPath } from "./lock.mjs";
 import { snapshot, changes, formatChanges, diffText, undoOf, git } from "./checkpoint.mjs";
 import { isolate, collect, discard, formatIsolated } from "./worktree.mjs";
 import { runProcess, which, depth } from "./proc.mjs";
@@ -44,16 +46,19 @@ export function saveMeta(job) {
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, pid: process.pid, footer: job.footer }));
+      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, pid: process.pid, footer: job.footer }), { mode: 0o600 });
     renameSync(t, f);
   } catch { /* best effort */ }
 }
 
 export function saveOutput(id, full) {
-  try { mkdirSync(jobsDir(), { recursive: true }); writeFileSync(outFileOf(id), full); } catch { /* best effort */ }
+  try { mkdirSync(jobsDir(), { recursive: true }); writeFileSync(outFileOf(id), full, { mode: 0o600 }); } catch { /* best effort */ }
 }
 
-export const newJobId = () => randomUUID().slice(0, 8);
+// Every job starts here: its files are for this user only.
+export const newJobId = () => { privateState(); return randomUUID().slice(0, 8); };
+// What the lists show of a request, or nothing of it with keep_prompts=false.
+export const titleOf = (prompt, keep = effective(null).values.keep_prompts) => (keep ? prompt.replace(/\s+/g, " ").slice(0, 120) : "(request not kept)");
 
 // A watch window (another process) asks a job to stop by writing <id>.cancel.
 export function watchCancelFile(job) {
@@ -82,51 +87,37 @@ export function requestCancel(id) {
   return "requested";
 }
 
-// Rate limits across all conversations: one line per call, kept 24 hours.
+// Rate limits across all conversations: one line per run of a CLI, kept 24 hours. Counted under a
+// mutex: two conversations never share the last call allowed.
 function checkRate(agent, maxHour, maxDay) {
-  const f = callsFile();
-  const now = Date.now();
-  let lines = [];
-  try { lines = readFileSync(f, "utf8").split("\n").filter(Boolean); } catch { /* first call */ }
-  const recent = lines.filter((l) => Number(l.split("\t")[1]) >= now - 86_400_000);
-  const mine = recent.filter((l) => l.split("\t")[0] === agent).map((l) => Number(l.split("\t")[1]));
-  if (maxHour && mine.filter((t) => t >= now - 3_600_000).length >= maxHour)
-    throw new UserError(`Rate limit: max_calls_per_hour (${maxHour}) reached for ${agent}. Change it with \`brighella config set ${agent}.max_calls_per_hour <n>\`.`);
-  if (maxDay && mine.length >= maxDay)
-    throw new UserError(`Rate limit: max_calls_per_day (${maxDay}) reached for ${agent}. Change it with \`brighella config set ${agent}.max_calls_per_day <n>\`.`);
+  const f = callsFile(), capped = maxHour || maxDay;
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    if (recent.length !== lines.length) writeFileSync(f, recent.map((l) => l + "\n").join(""));
-    appendFileSync(f, `${agent}\t${now}\n`);
-  } catch { /* best effort */ }
-}
-
-const expandHome = (p) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
-
-// For agents without an OS sandbox: refuse a cwd inside a denied folder.
-function deniedFolder(cwd, denyPaths) {
-  for (const raw of denyPaths || []) {
-    const p = raw.trim().replace(/[\\/]\*\*$/, "");
-    if (!(p.startsWith("~/") || isAbsolute(p))) continue;
-    // resolve() also turns "/" into "\\" on Windows; folders compare without case there.
-    const fold = (x) => (process.platform === "win32" ? x.toLowerCase() : x);
-    const abs = fold(resolve(expandHome(p))), c = fold(cwd);
-    if (c === abs || c.startsWith(abs.endsWith(sep) ? abs : abs + sep)) return raw;
+    withMutexSync(`${f}.mutex`, () => {
+      const now = Date.now();
+      let lines = [];
+      try { lines = readFileSync(f, "utf8").split("\n").filter(Boolean); } catch (e) { if (e.code !== "ENOENT") throw e; }
+      const recent = lines.filter((l) => Number(l.split("\t")[1]) >= now - 86_400_000);
+      const mine = recent.filter((l) => l.split("\t")[0] === agent).map((l) => Number(l.split("\t")[1]));
+      if (maxHour && mine.filter((t) => t >= now - 3_600_000).length >= maxHour)
+        throw new UserError(`Rate limit: max_calls_per_hour (${maxHour}) reached for ${agent}. Change it with \`brighella config set ${agent}.max_calls_per_hour <n>\`.`);
+      if (maxDay && mine.length >= maxDay)
+        throw new UserError(`Rate limit: max_calls_per_day (${maxDay}) reached for ${agent}. Change it with \`brighella config set ${agent}.max_calls_per_day <n>\`.`);
+      if (recent.length !== lines.length) writeFileSync(f, recent.map((l) => l + "\n").join(""));
+      appendFileSync(f, `${agent}\t${now}\n`);
+    });
+  } catch (e) {
+    if (e instanceof UserError) throw e;
+    if (capped) throw new UserError(`Refused: your limits on calls cannot be checked (${e.message}).`); // without limits, the count is only for information
   }
-  return null;
-}
-
-// "**/.env", "*.pem": denied by name, wherever they are.
-function deniedName(file, denyPaths) {
-  return (denyPaths || []).filter((p) => !p.startsWith("~/") && !isAbsolute(p)).find((p) =>
-    new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(basename(file))) || null;
 }
 
 // Prompts are passed as one command-line argument. Linux takes 128 KB per argument, Windows about
 // 32,000 characters for the whole line.
 export const promptLimit = (platform = process.platform) => (platform === "win32" ? 24_000 : platform === "darwin" ? 600_000 : 120_000);
 
-export function prepare(adapter, a) {
+// inWorktree: a relay already works in a worktree of its own.
+export function prepare(adapter, a, { inWorktree = false } = {}) {
   const { values: cfg, problems } = effective(adapter.id);
   // A limit the user set and that cannot be read must not quietly become the default.
   if (problems.length) {
@@ -150,14 +141,15 @@ export function prepare(adapter, a) {
   const write = !!a.write || patch || worktree, webSearch = !!a.web_search, background = !!a.background;
   const deny = (what, key) => { throw new UserError(`${what} is disabled by your settings (${key}=false). Change it with \`brighella config set ${adapter.id}.${key} true\`.`); };
   if (patch && worktree) throw new UserError("use patch=true or worktree=true, not both");
-  if (a.write && !patch && !worktree && !cfg.allow_write) deny("write=true", "allow_write");
+  if (a.write && inWorktree && !cfg.allow_worktree) deny("a relay that edits", "allow_worktree");
+  if (a.write && !patch && !worktree && !inWorktree && !cfg.allow_write) deny("write=true", "allow_write");
   if (patch && !cfg.allow_patch) deny("patch=true", "allow_patch");
   if (worktree && !cfg.allow_worktree) deny("worktree=true", "allow_worktree");
   if ((patch || worktree) && a.session_id)
     throw new UserError(`${patch ? "patch" : "worktree"}=true starts a new session. To continue in a worktree, call again with cwd=<the worktree> write=true and the session_id.`);
   // A write session belongs to its folder: that is the one Brighella locks and watches.
   const sessionDir = a.session_id ? writeSessionDir(adapter.id, a.session_id) : null;
-  if (sessionDir && !inside(cwd, sessionDir))
+  if (sessionDir && normPath(cwd) !== normPath(sessionDir))
     throw new UserError(`This ${adapter.label} session was started with write=true in ${sessionDir}. Continue it with that cwd.`);
   // Codex keeps the rights a session was created with, whatever is asked when it is continued
   // (checked live), so a call that did not ask for write must not continue a write session.
@@ -169,8 +161,7 @@ export function prepare(adapter, a) {
   if (webSearch && !cfg.allow_web_search) deny("web_search=true", "allow_web_search");
   if (background && !cfg.allow_background) deny("background=true", "allow_background");
 
-  // Working inside a denied folder makes no sense for any agent, and Mistral has no sandbox
-  // that could protect it.
+  // Working inside a denied folder makes no sense for any agent, and some have no sandbox.
   const hit = deniedFolder(cwd, cfg.deny_paths);
   if (hit) throw new UserError(`Refused: cwd is inside a denied path (${hit}).`);
 
@@ -256,7 +247,7 @@ export function start(p, { onProgress, group } = {}) {
   const id = newJobId();
   const job = {
     id, agent: p.adapter.id, kind: "agent", status: "running", started: Date.now(), background: p.background, cancelRequested: false,
-    cwd: p.cwd, title: p.task.replace(/\s+/g, " ").slice(0, 120), group,
+    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group,
     mode: p.patch ? "patch" : p.worktree ? "worktree" : p.write ? "write" : "read",
   };
   let proc = null;
@@ -346,9 +337,10 @@ async function withFallback(p, job, onProgress, setProc) {
 }
 
 function autoReviewPrompt(label, task, diff, files) {
+  [task, diff] = fit([task, diff], promptLimit() * 0.9 - 2000 - Buffer.byteLength(files.join(", ")), "\n[cut here: read the files for the rest]");
   return [
     `You are reviewing a change that another coding agent (${label}) just made. This is read-only: do not edit anything.`,
-    "", "The task it was given:", "<task>", task.slice(0, 20_000), "</task>", "",
+    "", "The task it was given:", "<task>", task, "</task>", "",
     diff ? `Its diff:\n\`\`\`diff\n${diff}\n\`\`\`` : `Files it changed (no git diff available, read them): ${files.join(", ")}`,
     "",
     "Look for bugs, regressions, security problems and parts of the task it missed. Read the files around the changes when you need context. Skip style nits.",
@@ -418,6 +410,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     if (unsaved) onProgress(unsaved);
     const outFile = join(tmp, "last.txt");
     const budget = p.timeoutMs - (Date.now() - t0);
+    const deadline = t0 + p.timeoutMs;
     if (budget < 5_000) throw new Error(`No time left after waiting ${Math.round(waited / 1000)} s for the folder.`);
     const o = {
       prompt: p.prompt, cwd: workCwd, write: p.write, webSearch: p.webSearch, sessionId: p.sessionId,
@@ -433,11 +426,11 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     let failed, tail, quota, nChanged = 0;
     for (;;) {
       tries++;
-      ({ st, r } = await callCli(p, o, caps, job, { budget: left(), onProgress, setProc, onPid: (pid) => release.setAgent?.(pid) }));
+      ({ st, r } = await callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid: (pid) => release.setAgent?.(pid) }));
       answer = adapter.finalText(st, outFile).trim();
 
       if (iso) {
-        try { ch = collect(iso, { message: `brighella ${job.id}: ${p.task.replace(/\s+/g, " ").slice(0, 72)}` }); }
+        try { ch = collect(iso, { message: `brighella ${job.id}: ${titleOf(p.task, cfg.keep_prompts).slice(0, 72)}` }); }
         catch (e) {
           iso.keep = true; // never delete edits we could not read
           throw new Error(`${adapter.label} ran, but its changes could not be read (${e.message}). They are kept in ${iso.wt}.`);
@@ -467,6 +460,8 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       ({ checks, by: checkedBy } = await checkResult(p, job, { answer, diff: diffForPrompt(p, iso, ch, snap), ch, cwd: workCwd, leftMs: left() }));
       const missing = checks.filter((c) => c.verdict !== "PASS");
       if (!missing.length || missing.every((c) => c.verdict === "NOT CHECKED") || tries >= p.maxTries || !st.sessionId || left() < 60_000 || job.cancelRequested) break;
+      try { checkRate(adapter.id, cfg.max_calls_per_hour, cfg.max_calls_per_day); } // another run of the CLI
+      catch (e) { onProgress(`no other try: ${e.message}`); break; }
       onProgress(`${missing.length} of ${checks.length} criteria not met, try ${tries + 1} of ${p.maxTries}`);
       Object.assign(o, { sessionId: st.sessionId, newSessionId: undefined, prompt: retryPrompt(checks), images: [], timeLimitS: left() / 1000 - 5 });
       rmSync(outFile, { force: true });
@@ -479,9 +474,9 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       } else changedText = formatIsolated(iso, ch);
     }
     // What a later review_job needs: where the snapshot or patch is and which files changed (no prompt text).
-    if (iso && ch?.patchFile) job.review = { cwd: iso.keep ? iso.agentCwd : p.cwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile }, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } };
+    if (iso && ch?.patchFile) job.review = { cwd: iso.keep ? iso.agentCwd : p.cwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile }, rootId: folderId(iso.root), blobs: ch.blobs, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } };
     else if (snap && snap.kind !== "none" && ch) job.review = { cwd: lockTarget, snap: snap.kind === "git" ? { kind: "git", root: snap.root, sha: snap.sha, tree: snap.tree, prefix: snap.prefix, cwd: snap.cwd } : { kind: "fs" }, changes: ch };
-    if (p.write && !isolated && st.sessionId && (!p.sessionId || !writeSessionDir(adapter.id, p.sessionId))) recordWriteSession(adapter.id, st.sessionId, p.cwd);
+    if (p.write && st.sessionId && (!p.sessionId || !writeSessionDir(adapter.id, p.sessionId))) recordWriteSession(adapter.id, st.sessionId, workCwd);
     if (!p.write && !p.sessionId && st.sessionId && adapter.resumeKeepsWrite) recordWriteSession(`${adapter.id}:read`, st.sessionId, p.cwd);
     job.sessionId = st.sessionId;
 
@@ -503,6 +498,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
       throw err;
     }
 
+    job.empty = !answer;
     let full = answer || `(${adapter.label} returned no final message)`;
     if (checks) {
       job.expect = { met: checks.filter((c) => c.verdict === "PASS").length, total: checks.length, tries };
@@ -512,6 +508,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     const footer = [changedText, modelText(job), adapter.usageText(st), ids].filter(Boolean).join("\n");
     job.footer = footer;
     saveOutput(job.id, full); // before the review: a cancelled or slow review never loses the answer
+    if (checks && job.cancelRequested) throw new Error(`Cancelled during the check. The work itself is done:\n\n${answer}\n\n---\n${footer}`);
     if (p.reviewBy && nChanged > 0 && !job.cancelRequested) {
       onProgress(`review by ${BY_ID[p.reviewBy].label}`);
       const diff = diffForPrompt(p, iso, ch, snap);
@@ -531,7 +528,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
 }
 
 // One run of the CLI. o.sessionId continues a session.
-async function callCli(p, o, caps, job, { budget, onProgress, setProc, onPid }) {
+async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }) {
   const { adapter, cfg } = p;
   const args = adapter.build(o, caps);
   // Shown while it runs as it was asked, then as the CLI reports it. null: the CLI's own default.
@@ -544,7 +541,9 @@ async function callCli(p, o, caps, job, { budget, onProgress, setProc, onPid }) 
   const env = { ...process.env, ...(adapter.env?.(o) || {}), BRIGHELLA_DEPTH: String(p.depth + 1), BRIGHELLA_JOB: job.id };
   delete env.CLAUDECODE; // a nested `claude -p` refuses to start otherwise
 
-  const t0 = Date.now();
+  // Counted now: bringing an archived session back takes time too.
+  const t0 = Date.now(), budget = deadline - t0;
+  if (budget < 1_000) throw new Error("No time left in this call: use a longer timeout_s, or background=true.");
   const st = { sessionId: o.newSessionId || o.sessionId || null, final: "", usage: null, error: null, write: o.write, outDir: o.outDir };
   const proc = runProcess(p.bin, args, {
     cwd: o.cwd, env, timeoutMs: budget,
@@ -561,18 +560,17 @@ async function callCli(p, o, caps, job, { budget, onProgress, setProc, onPid }) 
   return { st, r };
 }
 
-// The changes of a call as a diff that fits in the prompt of another agent.
-function diffForPrompt(p, iso, ch, snap) {
-  if (!ch) return null;
-  const cut = Math.min(200_000, Math.floor(promptLimit() / 2) - Math.min(p.prompt.length, 20_000));
-  const whole = iso ? ch.patch : diffText(snap, cut);
-  return whole && whole.length > cut ? `${whole.slice(0, cut)}\n[diff truncated: read the files for the rest]` : whole;
-}
+// The changes of a call as a diff, for another agent. The prompts that hold it cut it to size.
+const diffForPrompt = (p, iso, ch, snap) => (!ch ? null : iso ? ch.patch : diffText(snap, { denyPaths: p.cfg.deny_paths, files: [...ch.added, ...ch.modified, ...ch.deleted] }));
 
-// The first other agent that is installed and turned on, or `avoid` itself when it is alone.
+// A folder replaced by another one, or by a link, is not the same folder any more.
+export const folderId = (p) => { try { const s = statSync(p, { bigint: true }); return `${s.dev}:${s.ino}`; } catch { return null; } };
+
+// The agent asked for when it can be called, or the first other one that can, or `avoid` itself when
+// it is alone.
 export function otherAgent(avoid, wanted) {
   const ok = (id) => BY_ID[id] && effective(id).values.enabled && agentBin(BY_ID[id]);
-  if (wanted) return BY_ID[wanted];
+  if (wanted && ok(wanted)) return BY_ID[wanted];
   return BY_ID[[...AGENTS.filter((x) => x !== avoid), avoid].find(ok)] || null;
 }
 
@@ -585,7 +583,7 @@ async function checkResult(p, job, { answer, diff, ch, cwd, leftMs }) {
   let child;
   try {
     const files = ch ? [...ch.added, ...ch.modified, ...ch.deleted] : [];
-    const prompt = checkPrompt({ label: p.adapter.label, task: p.task, criteria: p.expect, answer, diff, files });
+    const prompt = checkPrompt({ label: p.adapter.label, task: p.task, criteria: p.expect, answer, diff, files }, promptLimit() * 0.9);
     child = start(prepare(checker, { ...PLAIN, prompt, cwd, level: p.level, timeout_s: leftMs / 1000 }), { group: job.id });
     job.reviewer = child;
     return { by: checker.label, checks: readVerdicts(bareAnswer(await child.done), p.expect) };
@@ -660,6 +658,7 @@ export async function getJob(a, cfgMax = 60_000) {
   return page(full, offset, cfgMax, id, meta.footer || `job_id: ${id}`);
 }
 
+const parsed = new Map(); // the watch page asks every second and a half: only the files that changed are read again
 // Jobs of every conversation, newest first, from the files on disk.
 export function listJobs({ limit = 30, all = false } = {}) {
   let files = [];
@@ -667,7 +666,9 @@ export function listJobs({ limit = 30, all = false } = {}) {
   const out = [];
   for (const f of files) {
     try {
-      const m = JSON.parse(readFileSync(join(jobsDir(), f), "utf8"));
+      const path = join(jobsDir(), f), { mtimeMs } = statSync(path);
+      if (parsed.get(path)?.mtimeMs !== mtimeMs) parsed.set(path, { mtimeMs, m: JSON.parse(readFileSync(path, "utf8")) });
+      const m = { ...parsed.get(path).m };
       if (m.status === "running" && m.pid && !pidAlive(m.pid)) m.status = "lost";
       out.push(m);
     } catch { /* being written */ }
@@ -709,7 +710,7 @@ export function pruneJobs(retentionDays) {
 export function cancelAll() { for (const j of jobs.values()) if (j.status === "running") j.cancel(); }
 
 // review_job: the diff of a write job, read by another agent in read-only mode.
-export function reviewPrompt(id, focus) {
+export function reviewPrompt(id, focus, denyPaths = effective(null).values.deny_paths) {
   if (!/^[0-9a-f]{8}$/.test(String(id || ""))) throw new UserError("job_id is required (8 hex characters)");
   let meta = jobs.get(id);
   if (!meta) { try { meta = JSON.parse(readFileSync(metaFile(id), "utf8")); } catch { throw new UserError(`Unknown job ${id}.`); } }
@@ -717,8 +718,9 @@ export function reviewPrompt(id, focus) {
   if (!meta.review) throw new UserError(`Job ${id} has nothing to review: only write, patch and worktree calls that changed files can be reviewed.`);
   const { cwd, snap, changes: ch } = meta.review;
   let diff = null;
-  if (snap.kind === "git") diff = diffText(snap);
-  else if (snap.kind === "patch") { try { diff = readFileSync(snap.patchFile, "utf8").slice(0, 200_000); } catch { /* pruned */ } }
+  if (snap.kind === "git") diff = diffText(snap, { denyPaths, files: ch && [...ch.added, ...ch.modified, ...ch.deleted] });
+  else if (snap.kind === "patch") { try { diff = readFileSync(snap.patchFile, "utf8"); } catch { /* pruned */ } }
+  if (diff) diff = cutBytes(diff, promptLimit() * 0.7, "\n[diff cut here: read the files for the rest]");
   const author = meta.author || meta.agent;
   const parts = [
     `You are reviewing changes that another AI agent (${author}) just made in ${cwd}. Do not edit anything.`,

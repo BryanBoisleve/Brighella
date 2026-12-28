@@ -1,13 +1,17 @@
 // When a quota comes back, read from the CLI's message. null when it does not say.
-const UNIT = { d: 86_400, h: 3600, m: 60, s: 1 };
+const UNITS = [[/^d(ays?)?$/i, 86_400], [/^h(ours?|rs?)?$/i, 3600], [/^m(in(ute)?s?)?$/i, 60], [/^s(ec(ond)?s?)?$/i, 1], [/^(ms|milliseconds?)$/i, 0.001]];
 
 export function resetDelayMs(text, now = new Date()) {
   const t = String(text || "");
-  const span = t.match(/\b(?:in|after)\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?:[\s,]|and\b)*)+)/i);
+  const span = t.match(/\b(?:in|after)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)/i);
   if (span) {
     let s = 0;
-    for (const m of span[1].matchAll(/(\d+)\s*([a-z])/gi)) s += Number(m[1]) * (UNIT[m[2].toLowerCase()] || 0);
-    if (s) return s * 1000;
+    for (const m of span[1].matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/gi)) {
+      const unit = UNITS.find(([re]) => re.test(m[2]));
+      if (!unit) { s = 0; break; } // "1 month", "3 tries": not a delay we can read
+      s += Number(m[1]) * unit[1];
+    }
+    if (s) return Math.ceil(s * 1000);
   }
   const retry = t.match(/retry-after:?\s*(\d+)/i);
   if (retry) return Number(retry[1]) * 1000;

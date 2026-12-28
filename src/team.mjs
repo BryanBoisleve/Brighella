@@ -3,15 +3,16 @@
 //   debate  everyone answers, then reads the others' answers and says what it keeps or changes;
 //   jury    everyone answers, then marks the answers without their authors (jury.mjs);
 //   relay   steps one after the other: plan, code, review (relay.mjs).
-import { start, prepare, promptLimit, bareAnswer as bare, PLAIN, UserError } from "./run.mjs";
-import { openGroup, closeGroup, pickAgents, fitEffort } from "./group.mjs";
+import { start, prepare, promptLimit, bareAnswer as bare, titleOf, PLAIN, UserError } from "./run.mjs";
+import { openGroup, closeGroup, pickAgents, fitEffort, stepTime } from "./group.mjs";
 import { effective } from "./config.mjs";
 import { jury } from "./jury.mjs";
-import { relay } from "./relay.mjs";
+import { relay, relaySteps } from "./relay.mjs";
+import { previewText } from "./dispatch.mjs";
 import { log } from "./log.mjs";
 
 export const MODES = ["race", "debate", "jury", "relay"];
-const MAX_DEBATERS = 4, MAX_ROUNDS = 3;
+const MAX_TOGETHER = 4, MAX_ROUNDS = 3; // agents of a debate or a jury
 
 const firstLine = (e) => String(e.message || e).split("\n")[0].slice(0, 300);
 
@@ -20,32 +21,40 @@ export function team(exposed, a, { onProgress } = {}) {
   if (typeof a.prompt !== "string" || !a.prompt.trim()) throw new UserError("prompt is required");
   if (a.write || a.worktree) throw new UserError("ask_team never edits your folder. A race or a jury can use patch=true; otherwise use ask_<agent>.");
   if (a.patch && !["race", "jury"].includes(a.mode)) throw new UserError("patch=true is for mode=race and mode=jury only");
-  const ctx = { base, title: title(a), onProgress };
-  if (a.mode === "relay") return relay(exposed, a, ctx);
-  const adapters = pickAgents(exposed, a.agents, "ask_team");
+  const ctx = { base, title: titleOf(a.prompt), onProgress };
+  if (a.mode === "relay") {
+    if (!a.preview) return relay(exposed, a, ctx);
+    return previewText(relaySteps(exposed, a).map((s, i) => ({ label: `Step ${i + 1}: ${s.ad.label}${s.write ? ", in a worktree of its own" : ""}`, adapter: s.ad, args: { ...base(s.ad, a), role: s.role, level: s.level ?? a.level, model: s.model, prompt: a.prompt, worktree: !!s.write } })));
+  }
+  let adapters = pickAgents(exposed, a.agents, "ask_team");
   if (adapters.length < 2) throw new UserError(`ask_team needs at least two agents (available here: ${adapters.map((x) => x.id).join(", ") || "none"}).`);
-  if (a.mode === "jury") return jury(adapters.slice(0, MAX_DEBATERS), a, ctx);
+  if (a.mode !== "race" && adapters.length > MAX_TOGETHER) {
+    if (Array.isArray(a.agents) && a.agents.length) throw new UserError(`a ${a.mode} takes at most ${MAX_TOGETHER} agents`);
+    adapters = adapters.slice(0, MAX_TOGETHER);
+  }
+  if (a.preview) return previewText((a.mode === "race" ? adapters.slice(0, effective(null).values.max_parallel) : adapters).map((ad) => ({ label: ad.label, adapter: ad, args: { ...base(ad, a), prompt: a.prompt, patch: !!a.patch } })));
+  if (a.mode === "jury") return jury(adapters, a, ctx);
   return (a.mode === "race" ? race : debate)(adapters, a, onProgress);
 }
 
-const base = (ad, a) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: a.timeout_s, web_search: a.web_search, background: !!a.background, images: a.images, ...PLAIN }); // no fallback, no review: only the agents asked for
-const title = (a) => a.prompt.replace(/\s+/g, " ").slice(0, 120);
+const base = (ad, a, group) => ({ cwd: a.cwd, role: a.role, level: a.level, effort: fitEffort(ad, a.effort), timeout_s: group ? stepTime(group, a.timeout_s) : a.timeout_s, web_search: a.web_search, background: !!a.background, images: a.images, ...PLAIN }); // no fallback, no review: only the agents asked for
 
 function race(all, a, onProgress) {
   const adapters = all.slice(0, effective(null).values.max_parallel);
-  const group = openGroup({ kind: "race", background: !!a.background, title: title(a), cwd: a.cwd });
+  const group = openGroup({ kind: "race", background: !!a.background, title: titleOf(a.prompt), cwd: a.cwd });
   let winner = null;
   const lost = [], runs = [];
   const runOne = async (ad) => {
     let job;
     try {
       if (group.cancelRequested || winner) return;
-      job = start(prepare(ad, { ...base(ad, a), prompt: a.prompt, patch: !!a.patch }), { group: group.id, onProgress: (m) => onProgress?.(`${ad.label}: ${m}`) });
+      job = start(prepare(ad, { ...base(ad, a, group), prompt: a.prompt, patch: !!a.patch }), { group: group.id, onProgress: (m) => onProgress?.(`${ad.label}: ${m}`) });
       group.add(job);
       runs.push(job);
       const text = await job.done;
       if (winner) lost.push(`${ad.label}: finished second (job ${job.id})`);
       else if (a.patch && !job.review) lost.push(`${ad.label}: changed nothing (job ${job.id})`);
+      else if (!a.patch && job.empty) lost.push(`${ad.label}: no final message (job ${job.id})`);
       else {
         winner = { ad, job, text, s: Math.round((Date.now() - job.started) / 1000) };
         group.stopOthers(job);
@@ -75,20 +84,16 @@ function debatePrompt(question, others, last) {
 }
 
 function debate(all, a, onProgress) {
-  if (all.length > MAX_DEBATERS) {
-    if (Array.isArray(a.agents) && a.agents.length) throw new UserError(`a debate takes at most ${MAX_DEBATERS} agents`);
-    all = all.slice(0, MAX_DEBATERS);
-  }
   const rounds = a.rounds === undefined ? 2 : Number(a.rounds);
   if (!Number.isInteger(rounds) || rounds < 2 || rounds > MAX_ROUNDS) throw new UserError(`rounds must be 2 or ${MAX_ROUNDS}`);
-  const group = openGroup({ kind: "debate", background: !!a.background, title: title(a), cwd: a.cwd });
+  const group = openGroup({ kind: "debate", background: !!a.background, title: titleOf(a.prompt), cwd: a.cwd });
   const parallel = effective(null).values.max_parallel;
   const seats = all.map((ad) => ({ ad, label: ad.label, history: [], error: null }));
   const speak = async (s, prompt, round) => {
     let job;
     try {
       if (group.cancelRequested) throw new Error("cancelled");
-      job = start(prepare(s.ad, { ...base(s.ad, a), role: round === 1 ? a.role : undefined, prompt, session_id: s.sessionId || undefined }), { group: group.id, onProgress: (m) => onProgress?.(`round ${round}, ${s.label}: ${m}`) });
+      job = start(prepare(s.ad, { ...base(s.ad, a, group), role: round === 1 ? a.role : undefined, prompt, session_id: s.sessionId || undefined }), { group: group.id, onProgress: (m) => onProgress?.(`round ${round}, ${s.label}: ${m}`) });
       group.add(job);
       s.history.push({ round, text: bare(await job.done), job: job.id });
       s.sessionId = job.sessionId;

@@ -6,6 +6,7 @@ import { mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, cpSync, ex
 import { join, basename, dirname, resolve, relative, isAbsolute } from "node:path";
 import { stateDir, jobsDir, shellQuote as q } from "./paths.mjs";
 import { git, gitTree, GIT_IDENTITY } from "./checkpoint.mjs";
+import { deniedFolder, deniedInside, deniedName } from "./deny.mjs";
 
 export const worktreesDir = () => join(stateDir(), "worktrees");
 const metaOf = (job) => join(worktreesDir(), `${job}.json`);
@@ -14,12 +15,6 @@ const MAX_COPY_FILES = 20_000;
 
 export function gitRoot(cwd) {
   try { return git(cwd, ["rev-parse", "--show-toplevel"]); } catch { return null; }
-}
-
-// "**/.env", "*.pem" -> regexps on file names: such files are not copied into a patch copy.
-function nameMatchers(denyPaths) {
-  return (denyPaths || []).filter((p) => !p.startsWith("~/") && !p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p))
-    .map((p) => new RegExp(`^${p.replace(/^\*\*\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`));
 }
 
 // A symlink in the copy that points outside it would let the agent write into the user's
@@ -54,14 +49,13 @@ function refuseEscaping(iso) {
 }
 
 function copyFolder(src, dest, denyPaths) {
-  const deny = nameMatchers(denyPaths);
   let n = 0;
   cpSync(src, dest, {
     recursive: true,
     verbatimSymlinks: true,
     filter: (p) => {
       const name = basename(p);
-      if (p !== src && (COPY_SKIP.has(name) || deny.some((r) => r.test(name)))) return false;
+      if (p !== src && (COPY_SKIP.has(name) || deniedName(p, denyPaths) || deniedFolder(p, denyPaths))) return false;
       if (++n > MAX_COPY_FILES) throw new Error(`more than ${MAX_COPY_FILES} files to copy: use a git repo for patch=true here`);
       return true;
     },
@@ -76,6 +70,9 @@ export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
   const root = gitRoot(cwd);
   if (root) {
     const { tree, head } = gitTree(root);
+    // The agent's own rules name these folders where they are, not in a copy.
+    const hidden = deniedInside(root, denyPaths).filter((p) => git(root, ["--literal-pathspecs", "ls-tree", "-r", "--name-only", tree, "--", p]));
+    if (hidden.length) throw new Error(`the copy would hold files of a denied path (${hidden.join(", ")}). Use write=true, where the path stays denied, or add it to .gitignore`);
     const base = git(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `brighella base ${job}`], GIT_IDENTITY);
     let prefix = "";
     try { prefix = git(cwd, ["rev-parse", "--show-prefix"]).replace(/\/$/, ""); } catch { /* root */ }
@@ -104,7 +101,7 @@ export function collect(iso, { message } = {}) {
   git(iso.wt, ["add", "-A"]);
   const status = git(iso.wt, ["diff", "--cached", "--name-status", "--no-ext-diff", "--no-textconv", "--no-renames", iso.base]);
   const stat = git(iso.wt, ["diff", "--cached", "--stat", "--no-ext-diff", "--no-textconv", iso.base]);
-  const patch = git(iso.wt, ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
+  const patch = git(iso.wt, ["diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
   const out = { added: [], modified: [], deleted: [], stat, patch, patchFile: null, commit: null };
   for (const line of status.split("\n").filter(Boolean)) {
     const [code, ...rest] = line.split("\t");
@@ -115,12 +112,16 @@ export function collect(iso, { message } = {}) {
   if (out.patch) {
     mkdirSync(jobsDir(), { recursive: true });
     out.patchFile = join(jobsDir(), `${iso.job}.patch`);
-    writeFileSync(out.patchFile, out.patch);
+    writeFileSync(out.patchFile, out.patch, { mode: 0o600 });
+    // The content of each file before and after: what "apply" and "undo" check first.
+    const raw = git(iso.wt, ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", iso.base], {}, { raw: true }).split("\0");
+    out.blobs = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) { const [oldMode, newMode, before, after] = raw[i].slice(1).split(" "); out.blobs.push({ path: raw[i + 1], oldMode, newMode, before, after }); }
   }
+  // One commit for the whole change, even after several tries: cherry-pick takes the last one.
+  if (iso.keep) git(iso.wt, ["reset", "-q", "--soft", iso.base]);
   if (iso.keep && out.patch) {
-    // Nothing new since the last commit when a second try changed nothing.
-    const staged = git(iso.wt, ["diff", "--cached", "--name-only", "HEAD"]);
-    if (staged) git(iso.wt, ["commit", "-q", "--no-verify", "-m", message || `brighella ${iso.job}`], GIT_IDENTITY);
+    git(iso.wt, ["commit", "-q", "--no-verify", "-m", message || `brighella ${iso.job}`], GIT_IDENTITY);
     out.commit = git(iso.wt, ["rev-parse", "HEAD"]);
   }
   return out;

@@ -121,7 +121,9 @@ function actions() {
   const j = current();
   if (!j) return;
   $("jTitle").textContent = j.title || j.id;
-  $("jInfo").innerHTML = status(j.status) + " " + esc(j.agent) + ", " + esc(j.mode || j.kind) + (used(j) ? ", " + used(j) + " " + esc(j.level) : "") + ", job " + esc(j.id) + (j.cwd ? "<br>" + esc(j.cwd) : "");
+  $("jInfo").innerHTML = status(j.status) + " " + esc(j.agent) + ", " + esc(j.mode || j.kind) + (used(j) ? ", " + used(j) + " " + esc(j.level) : "") + ", job " + esc(j.id) + (j.cwd ? "<br>" + esc(j.cwd) : "") +
+    kidsOf(j).map((k) => '<br><button class="link" data-act="show" data-id="' + esc(k.id) + '">' + esc(k.agent) + " " + esc(k.id) + "</button> " + status(k.status) + (k.patch ? ' <span class="tag">' + (k.applied ? "applied" : "patch") + "</span>" : "")).join("") +
+    (j.group && S.jobs.some((x) => x.id === j.group) ? '<br><button class="link" data-act="show" data-id="' + esc(j.group) + '">Back to the whole job</button>' : "");
   const single = S.agents.some((x) => x.id === j.agent) || ["read", "write", "patch", "worktree"].includes(j.mode);
   const b = [];
   if (j.status === "running") b.push('<button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button>');

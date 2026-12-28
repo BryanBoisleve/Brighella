@@ -15,14 +15,13 @@ for (const expose of ["ask_codex", "ask_claude", "ask_gemini"]) {
     git(s.work, "add", "-A"); git(s.work, "commit", "-qm", "init");
     writeFileSync(join(s.work, "a.txt"), "two\n"); // uncommitted change: must be in the checkpoint
     const indexBefore = readFileSync(join(s.work, ".git", "index"));
-    const srv = server(expose, { ...s.env, FAKE_WRITE: "new.txt" });
+    const srv = server(expose, { ...s.env, FAKE_WRITE: "a.txt", FAKE_WRITE_CONTENT: "agent\n" });
     try {
       const r = await srv.call(expose, { prompt: "x", cwd: s.work, write: true });
       assert.ok(!r.isError, r.text);
-      assert.match(r.text, /Files changed: 1\nadded \(1\): new\.txt/);
+      assert.match(r.text, /Files changed: 1\nmodified \(1\): a\.txt/);
       assert.deepEqual(readFileSync(join(s.work, ".git", "index")), indexBefore, "the user's index is untouched");
-      const undo = r.text.match(/Undo: (.+?)  \(then/)[1];
-      writeFileSync(join(s.work, "a.txt"), "changed later\n");
+      const undo = r.text.match(/Undo: (.+)/)[1];
       spawnSync(undo, { shell: true, encoding: "utf8" });
       // git may write CRLF on Windows (core.autocrlf): compare the content, not the line endings.
       assert.equal(readFileSync(join(s.work, "a.txt"), "utf8").replace(/\r\n/g, "\n"), "two\n", "undo restores the state before the call");

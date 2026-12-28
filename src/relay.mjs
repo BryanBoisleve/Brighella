@@ -1,8 +1,10 @@
 // ask_team mode=relay: steps one after the other, each by its own agent, with what came before.
 // When a step writes, all of them work in one git worktree on branch brighella/<job>: the user's
 // folder is not touched, and the last step reads the change made by the earlier ones.
-import { realpathSync } from "node:fs";
-import { start, prepare, promptLimit, bareAnswer, UserError } from "./run.mjs";
+import { existsSync, realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { deniedFolder } from "./deny.mjs";
+import { start, prepare, promptLimit, bareAnswer, folderId, UserError } from "./run.mjs";
 import { openGroup, closeGroup, pickAgents } from "./group.mjs";
 import { effective } from "./config.mjs";
 import { isolate, collect, discard, formatIsolated, diffOf, gitRoot } from "./worktree.mjs";
@@ -19,16 +21,27 @@ export function defaultSteps(adapters) {
   return [{ agent: a.id, role: "architect", prompt: PLAN }, { agent: b.id, write: true, prompt: CODE }, { agent: c.id, role: "reviewer", prompt: REVIEW }];
 }
 
-export function relay(exposed, a, { base, title, onProgress }) {
+// Who does what, checked: the same list for the preview and for the run.
+export function relaySteps(exposed, a) {
   const given = Array.isArray(a.steps) && a.steps.length;
   const steps = (given ? a.steps : defaultSteps(pickAgents(exposed, a.agents, "ask_team"))).map((s, i) => {
     if (!s || typeof s !== "object") throw new UserError(`steps[${i}] must be an object`);
     return { ...s, ad: pickAgents(exposed, [s.agent], `steps[${i}]`)[0] };
   });
   if (steps.length < 2 || steps.length > MAX_STEPS) throw new UserError(`a relay takes 2 to ${MAX_STEPS} steps`);
+  return steps;
+}
+
+export function relay(exposed, a, { base, title, onProgress }) {
+  const steps = relaySteps(exposed, a);
+  if (typeof a.cwd !== "string" || !isAbsolute(a.cwd) || !existsSync(a.cwd)) throw new UserError("cwd must be an absolute path to an existing folder");
+  const cwd = realpathSync.native(a.cwd);
+  const denyPaths = [...new Set(steps.flatMap((s) => effective(s.ad.id).values.deny_paths))];
+  const hit = deniedFolder(cwd, denyPaths); // before the copy, whose path no rule names
+  if (hit) throw new UserError(`Refused: cwd is inside a denied path (${hit}).`);
   const writes = steps.some((s) => s.write);
-  const { values: cfg } = effective(null);
-  if (writes && !cfg.allow_worktree) throw new UserError("A relay that edits files works in a git worktree, which your settings refuse (allow_worktree=false).");
+  const off = steps.find((s) => s.write && !effective(s.ad.id).values.allow_worktree);
+  if (off) throw new UserError(`A relay that edits files works in a git worktree, which your settings refuse for ${off.ad.label} (allow_worktree=false).`);
   if (writes && !gitRoot(a.cwd)) throw new UserError("A relay that edits files needs a git repository.");
   const group = openGroup({ kind: "relay", background: !!a.background, title, cwd: a.cwd });
 
@@ -37,7 +50,7 @@ export function relay(exposed, a, { base, title, onProgress }) {
     const done = [];
     let failed = null;
     try {
-      if (writes) iso = isolate(realpathSync.native(a.cwd), group.id, { keep: true, denyPaths: cfg.deny_paths });
+      if (writes) iso = isolate(cwd, group.id, { keep: true, denyPaths });
       for (const [i, s] of steps.entries()) {
         const what = `step ${i + 1}/${steps.length}`;
         let job;
@@ -53,8 +66,8 @@ export function relay(exposed, a, { base, title, onProgress }) {
             ...(diff ? ["The change so far:", "```diff", cut(diff), "```", ""] : []),
             "Your step:", s.prompt || (s.write ? CODE : "Take the task further from where the earlier steps left it."),
           ].join("\n");
-          const args = { ...base(s.ad, a), role: s.role, level: s.level ?? a.level, model: s.model, prompt, write: !!s.write, cwd: iso ? iso.agentCwd : a.cwd };
-          job = start(prepare(s.ad, args), { group: group.id, onProgress: (m) => onProgress?.(`${what}, ${s.ad.label}: ${m}`) });
+          const args = { ...base(s.ad, a, group), role: s.role, level: s.level ?? a.level, model: s.model, prompt, write: !!s.write, cwd: iso ? iso.agentCwd : a.cwd };
+          job = start(prepare(s.ad, args, { inWorktree: !!iso }), { group: group.id, onProgress: (m) => onProgress?.(`${what}, ${s.ad.label}: ${m}`) });
           group.add(job);
           done.push({ s, job, text: bareAnswer(await job.done) });
         } catch (e) { failed = `${what} (${s.ad.label}) failed: ${String(e.message).split("\n")[0].slice(0, 300)}`; break; }
@@ -67,7 +80,7 @@ export function relay(exposed, a, { base, title, onProgress }) {
           change = formatIsolated(iso, ch);
           const writer = done.findLast((d) => d.s.write);
           Object.assign(group, { model: writer?.job.model, author: writer?.job.agent,
-            review: { cwd: iso.agentCwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile }, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } } });
+            review: { cwd: iso.agentCwd, root: iso.root, snap: { kind: "patch", patchFile: ch.patchFile }, rootId: folderId(iso.root), blobs: ch.blobs, changes: { added: ch.added, modified: ch.modified, deleted: ch.deleted } } });
         } else {
           discard(iso);
           try { git(iso.root, ["branch", "-D", iso.branch]); } catch { /* best effort */ }

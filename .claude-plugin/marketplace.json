@@ -2,5 +2,5 @@
   "name": "brighella",
   "owner": { "name": "Bryan Boisleve" },
   "description": "Brighella: let your coding agents call each other.",
-  "plugins": [{ "name": "brighella", "source": "./", "description": "Ask Codex, Gemini, Mistral, Grok or Copilot from Claude Code." }]
+  "plugins": [{ "name": "brighella", "source": { "source": "github", "repo": "BryanBoisleve/Brighella", "ref": "plugin" }, "description": "Ask Codex, Gemini, Mistral, Grok or Copilot from Claude Code." }]
 }

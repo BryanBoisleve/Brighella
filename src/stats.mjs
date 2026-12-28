@@ -42,6 +42,7 @@ export function computeStats(days = 30) {
   const ev = events(days);
   const by = {}, ranks = {};
   const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0 });
+  const applied = new Map(); // job -> seat: applied, undone and applied again counts once
   let fallbacks = 0;
   for (const e of ev) {
     if (e.event === "fallback") { fallbacks++; continue; }
@@ -50,7 +51,7 @@ export function computeStats(days = 30) {
       continue;
     }
     if (e.event === "verdict" && ["KEEP", "FIX", "DISCARD"].includes(e.verdict)) { seat(e.agent, e.model)[e.verdict.toLowerCase()]++; continue; }
-    if (e.event === "apply" || e.event === "undo") { const r = seat(e.agent, e.model); r.applied = Math.max(0, r.applied + (e.event === "apply" ? 1 : -1)); continue; }
+    if (e.event === "apply" || e.event === "undo") { if (e.event === "apply") applied.set(e.job, seat(e.agent, e.model)); else applied.delete(e.job); continue; }
     if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); continue; }
     if (e.event !== "call") continue;
     if (!e.agent) continue;
@@ -67,6 +68,7 @@ export function computeStats(days = 30) {
     s.tokensIn += t.in; s.tokensOut += t.out; s.cached += t.cached; s.thinking += t.thinking;
     if (t.cost !== null) { s.cost += t.cost; s.withCost++; }
   }
+  for (const r of applied.values()) r.applied++;
   const agents = Object.values(by).map((s) => {
     const ms = s.ms.sort((a, b) => a - b);
     const { ms: _drop, ...rest } = s;

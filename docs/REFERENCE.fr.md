@@ -143,8 +143,8 @@ Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agen
 
 `brighella setup --auto-review` ajoute un hook à Claude Code. Quand Claude termine un tour en laissant des changements non commités dans un dépôt git, un autre agent les relit. Si tout va bien, tu ne vois rien. Sinon, Claude reçoit les problèmes et continue. C'est désactivé par défaut, car chaque relecture consomme le quota de cet agent.
 
-- Une relecture par tour, jamais deux fois pour les mêmes changements, et `auto_review_per_day` au plus (20).
-- `auto_review_by` choisit le relecteur.
+- Une relecture par tour où Claude a modifié quelque chose, jamais deux fois pour les mêmes changements, et `auto_review_per_day` au plus (20).
+- `auto_review_by` choisit le relecteur. S'il n'est pas disponible, le premier autre agent s'en charge.
 - Si la relecture échoue ou dépasse 5 minutes, Claude s'arrête comme d'habitude.
 
 ### Suivi
@@ -184,9 +184,9 @@ Détails dans [SECURITY.md](../SECURITY.md).
 
 - **Verrou par dossier** : un appel en écriture verrouille son dossier (et ses parents et sous-dossiers) pour toutes les conversations de la machine. Les autres attendent jusqu'à `lock_wait_s`, puis reçoivent « Folder busy ». La lecture seule n'est jamais bloquée.
 - **Hook de modification (facultatif, `setup --hook`)** : les modifications du maître sont bloquées pendant qu'un agent écrit dans ce dossier : Claude Code (Edit, Write), Codex (`apply_patch`) et Antigravity (`write_file`, `edit_file`). Codex ignore le hook tant que tu ne l'as pas approuvé (voir [Après setup](#après-setup)). Les commandes de terminal qui écrivent des fichiers ne sont pas couvertes.
-- **Modes patch et worktree** : l'agent travaille dans une copie, et tu décides de ce que tu appliques. Les fichiers ignorés par git (`node_modules`, `.env`...) ne sont pas dans un worktree.
+- **Modes patch et worktree** : l'agent travaille dans une copie, et tu décides de ce que tu appliques. Les fichiers ignorés par git (`node_modules`, `.env`...) ne sont pas dans un worktree. L'appel est refusé si git suit des fichiers d'un dossier interdit : ils seraient dans la copie.
 - **Relecture croisée** : avec `review_by`, un autre agent relit chaque diff avant que tu le gardes.
-- **Sauvegarde** : avant un appel en écriture dans un dépôt git, un instantané est rangé sous `refs/brighella/<job>` sans toucher ton index ni ton arbre de travail. La réponse liste les fichiers ajoutés, modifiés et supprimés, avec la commande `git restore` pour annuler.
+- **Sauvegarde** : avant un appel en écriture dans un dépôt git, un instantané est rangé sous `refs/brighella/<job>` sans toucher ton index ni ton arbre de travail. La réponse liste les fichiers ajoutés, modifiés et supprimés, avec la commande `git restore` qui remet ces fichiers en place.
 - **Annulation** : arrêter l'appel dans ton client tue l'agent et ses processus enfants, et libère le verrou.
 - **Pas de boucle** : un agent lancé par Brighella ne peut pas rappeler Brighella (`max_depth`).
 - **Longues tâches** : progression affichée, mode `background`, réponses complètes gardées sur disque et lues par pages.
