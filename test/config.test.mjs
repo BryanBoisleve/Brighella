@@ -86,3 +86,36 @@ test("brighella usage sums calls, tokens and cost per agent from the log", async
   assert.equal(j.agents.claude.cost, 0.0012);
   assert.match(cli(s.env, "usage", "--days", "x").stderr, /--days expects/);
 });
+
+// A real pseudo-terminal, through Python's pty module (macOS and Linux).
+const python = process.platform === "win32" ? null : ["python3"].find((x) => spawnSync(x, ["-c", "import pty"]).status === 0);
+test("questions show what the user types in a terminal", { skip: !python && "needs python3 with pty" }, () => {
+  const s = sandbox();
+  const script = `
+import os, pty, sys, time, select
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+out = b""
+def until(text):
+    global out
+    end = time.time() + 20
+    while text not in out and time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            try: out += os.read(fd, 4096)
+            except OSError: return
+until(b"[2]: ")
+out = b""
+os.write(fd, b"3")
+until(b"3")
+print("ECHO" if b"3" in out else "NO ECHO")
+os.write(fd, b"\\n")
+until(b"[y/N]: ")
+os.write(fd, b"n\\n")
+until(b"5 tasks at once")
+print("SAVED" if b"5 tasks at once" in out else "NOT SAVED")
+`;
+  const r = spawnSync(python, ["-c", script, process.execPath, BIN, "config", "security"], { env: s.env, encoding: "utf8", timeout: 60_000 });
+  assert.equal(r.stdout.trim(), "ECHO\nSAVED", r.stdout + r.stderr);
+  assert.equal(cli(s.env, "config", "get", "max_parallel").stdout.trim(), "5");
+});
