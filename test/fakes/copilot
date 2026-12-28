@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// Fake GitHub Copilot CLI for tests: same FAKE_* env as the other fakes. FAKE_ENV_FILE gets its
+// COPILOT_* variables and config.json. Output shaped like Copilot 1.0.129.
+import { writeFileSync, appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGS_FILE) appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(["copilot", ...args]) + "\n");
+if (args[0] === "--version") { console.log("GitHub Copilot CLI 1.0.129 (fake)"); process.exit(0); }
+if (args[0] === "--help") {
+  console.log("  -p, --prompt <text>\n  --output-format <format>\n" + (process.env.FAKE_NO_TOOLS ? "" : "  --available-tools[=tools...]\n") + "  --deny-tool[=tools...]\n  --disallow-temp-dir\n  --disable-builtin-mcps\n  --session-id <id>\n  --no-ask-user\n  --no-auto-update\n  --disable-client-telemetry\n  --sync-session <mode>\n  --stream <mode>\n  --reasoning-effort <level>");
+  process.exit(0);
+}
+if (!args.includes("-p")) process.exit(0);
+if (process.env.FAKE_ENV_FILE) {
+  let config = null;
+  try { config = JSON.parse(readFileSync(join(process.env.COPILOT_HOME, "config.json"), "utf8")); } catch { /* none */ }
+  writeFileSync(process.env.FAKE_ENV_FILE, JSON.stringify({ config, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("COPILOT_"))) }));
+}
+const out = (type, data, more = {}) => console.log(JSON.stringify({ type, data, ...more }));
+const sessionId = (args.find((a) => a.startsWith("--session-id=")) || "").slice(13);
+out("session.start", { sessionId });
+out("assistant.message", { model: "fake-model", content: "Let me look.", toolRequests: [{ name: "view" }], outputTokens: 3 });
+out("tool.execution_start", { toolName: "view", arguments: { path: "README.md" } });
+setTimeout(() => {
+  if (process.env.FAKE_QUOTA) { console.error("Error: you have exceeded your premium request quota"); process.exit(1); }
+  if (process.env.FAKE_WRITE) writeFileSync(join(process.cwd(), process.env.FAKE_WRITE), "written by fake copilot\n");
+  out("assistant.message", { model: "fake-model", content: "copilot-done", toolRequests: [], outputTokens: 4 });
+  out("result", undefined, { sessionId, exitCode: 0, usage: { premiumRequests: 1 } });
+}, Number(process.env.FAKE_MS || 50));

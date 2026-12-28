@@ -82,7 +82,11 @@ Le code lu par un agent part chez son fournisseur, comme quand tu utilises sa CL
 | Claude Code | oui | oui | |
 | Codex CLI | oui | oui | |
 | Google Antigravity (Gemini) | oui | oui | |
+| Grok | non | oui | Désactivé par défaut. Bac à sable système. macOS et Linux. |
+| GitHub Copilot | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Copilot, pas par un bac à sable système. |
 | Mistral Vibe | non | oui | Désactivé par défaut : ses limites sont appliquées par la CLI Vibe, pas par un bac à sable système. |
+
+Pour en activer un : `npx github:BryanBoisleve/Brighella#semver:x config set grok.enabled true` (ou `copilot`, `mistral`).
 
 ## Questions
 
@@ -103,4 +107,4 @@ Les bugs, les idées et les nouveaux agents sont les bienvenus dans les [issues]
 
 ## Licence
 
-MIT. Brighella n'est affilié ni à Anthropic, ni à OpenAI, ni à Google, ni à Mistral AI.
+MIT. Brighella n'est affilié ni à Anthropic, ni à OpenAI, ni à Google, ni à xAI, ni à GitHub, ni à Mistral AI.

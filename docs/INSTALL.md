@@ -10,6 +10,8 @@ Brighella connects these CLIs so that they can call each other over MCP:
 | Codex CLI | `codex` | `ask_claude`, `ask_gemini` | `ask_codex` |
 | Google Antigravity CLI | `agy` | `ask_claude`, `ask_codex` | `ask_gemini` |
 | Mistral Vibe CLI (optional) | `vibe` | none: it is only ever called | `ask_mistral` (off by default) |
+| Grok Build CLI (optional, not on Windows) | `grok` | none: it is only ever called | `ask_grok` (off by default) |
+| GitHub Copilot CLI (optional) | `copilot` | none: it is only ever called | `ask_copilot` (off by default) |
 
 Each connected CLI also gets `ask_all`, `ask_swarm`, `review_job`, `list_jobs` and `get_job`. At least two CLIs are needed, one of them Claude Code, Codex or Antigravity.
 
@@ -60,7 +62,7 @@ Tell the user which CLIs are installed and signed in. Then ask:
 1. If fewer than two are ready: which CLI(s) to add. Brighella needs at least two.
 2. If two are ready but the third is missing: whether to add the third one, or keep two. Two is fine; the missing agent's tools are simply not offered.
 3. Whether to turn on the edit lock hook (`--hook`, recommended): the master CLI's own edits (Claude Code, Codex, Antigravity) are then blocked in a folder where an agent is writing for another conversation. With Codex, the user must then trust the hook inside Codex (step 6): tell them now.
-4. Whether to add Mistral (Mistral Vibe CLI, `vibe`) as an optional called agent. Say plainly that it has **no OS sandbox**: its limits are enforced by the Vibe CLI only, and the code it reads goes to Mistral. The user signs in with their Mistral account through `vibe --setup`. Do not confuse `vibe` with the `mistral` CLI of Mistral Studio, which is not a coding agent. It stays off until the user turns it on.
+4. Whether to add Mistral (Mistral Vibe CLI, `vibe`) as an optional called agent. Say plainly that it has **no OS sandbox**: its limits are enforced by the Vibe CLI only, and the code it reads goes to Mistral. The user signs in with their Mistral account through `vibe --setup`. Do not confuse `vibe` with the `mistral` CLI of Mistral Studio, which is not a coding agent. It stays off until the user turns it on. Same question for Grok (`grok`: OS sandbox, the code it reads goes to xAI) and GitHub Copilot (`copilot`: **no OS sandbox**, the code it reads goes to GitHub and the provider of the model it picks). Both stay off until the user turns them on.
 5. **The security settings.** `setup` asks them in a terminal, but you run it without one, so ask the user yourself:
    - Which profile?
      - `careful`: agents only read, no web search, changes come as patches, effort up to medium, 30 calls per hour and 200 per day, Claude reads only inside the folder.
@@ -70,7 +72,7 @@ Tell the user which CLIs are installed and signed in. Then ask:
      - May agents edit the folder (`allow_write`)? Use patch mode (`allow_patch`) and worktrees (`allow_worktree`)? Search the web (`allow_web_search`)?
      - Any extra paths agents must never read (`deny_paths`, added to the default list of keys and `.env` files)?
      - Should Claude and Codex read only inside the working folder (`claude.strict_read`, `codex.strict_read`)?
-     - Which agents to offer (`<agent>.enabled`; Mistral is off by default)?
+     - Which agents to offer (`<agent>.enabled`; Mistral, Grok and Copilot are off by default)?
      - Highest effort (`max_effort`)? Calls per hour and per day (`max_calls_per_hour`, `max_calls_per_day`)? Tasks at once (`max_parallel`)?
      - Should another agent review every write (`review_by`)? Which agents to try on quota errors (`fallback`)?
 
@@ -84,6 +86,8 @@ Do not install a CLI without the user's yes.
 | Codex CLI | `npm install -g @openai/codex` | https://github.com/openai/codex |
 | Antigravity CLI | macOS/Linux: `curl -fsSL https://antigravity.google/cli/install.sh \| bash`; Windows: follow the Windows instructions on the docs page | https://antigravity.google/docs/cli/reference.md |
 | Mistral Vibe CLI (optional) | macOS/Linux: `curl -LsSf https://mistral.ai/vibe/install.sh \| bash`; any platform: `uv tool install mistral-vibe` | https://github.com/mistralai/mistral-vibe |
+| Grok Build CLI (optional) | macOS/Linux: `curl -fsSL https://x.ai/cli/install.sh \| bash`; also install [ripgrep](https://github.com/BurntSushi/ripgrep#installation), which it needs to search files | https://x.ai/cli |
+| GitHub Copilot CLI (optional) | `npm install -g @github/copilot` | https://github.com/github/copilot-cli |
 
 The Antigravity installer adds `~/.local/bin` to the shell profile; a shell that was already open may not see `agy` yet. Brighella also looks in `~/.local/bin` on its own.
 
@@ -99,6 +103,8 @@ Signing in opens a browser, so the user must do it. Give them the command and wa
 | Codex CLI | `codex login` |
 | Antigravity CLI | `agy login` |
 | Mistral Vibe CLI (optional) | `vibe --setup`, in their own terminal (account sign-in). If they use an API key instead, never ask them to paste it in the chat. |
+| Grok Build CLI (optional) | `grok login` |
+| GitHub Copilot CLI (optional) | `copilot login` |
 
 Then run the status commands from step 1 again.
 
@@ -153,7 +159,7 @@ Then run:
 npx -y github:BryanBoisleve/Brighella#semver:x doctor
 ```
 
-Expected: `ok` for each installed CLI (version, sign-in, MCP server registered), `ok` for the four self-tests, and `All good.` at the end. If it ends with `Left for you to do:` instead, pass that list on to the user and run `doctor` again afterwards. With Mistral turned on, a `warn` line reminds that it has no OS sandbox: this is expected. `warn` lines for a CLI the user chose not to install are normal. A `FAIL` line must be fixed (see below).
+Expected: `ok` for each installed CLI (version, sign-in, MCP server registered), `ok` for each self-test, and `All good.` at the end. If it ends with `Left for you to do:` instead, pass that list on to the user and run `doctor` again afterwards. With Mistral, Grok or Copilot turned on, a `warn` line reminds what that means: this is expected. `warn` lines for a CLI the user chose not to install are normal. A `FAIL` line must be fixed (see below).
 
 Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "Use ask_codex (or ask_claude, ask_gemini) with cwd set to the current folder and the prompt: reply with exactly: ok". The answer should contain `ok` and end with a `[session_id: ...]` line.
 

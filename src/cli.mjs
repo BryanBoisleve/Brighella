@@ -23,8 +23,8 @@ Usage: brighella <command>
   config             Interactive settings menu.
   config security [--profile careful|balanced|open]
                      The security questions of setup, again.
-  config list [codex|claude|gemini|mistral]
-  config get <key>   Keys: <setting> (all agents) or codex.<setting>, claude.<setting>, gemini.<setting>, mistral.<setting>.
+  config list [codex|claude|gemini|mistral|grok|copilot]
+  config get <key>   Keys: <setting> (all agents) or codex.<setting>, claude.<setting>, gemini, mistral, grok or copilot.<setting>.
   config set <key> <value>
   config reset <key> | --all
   config path
@@ -33,7 +33,7 @@ Usage: brighella <command>
                      Run the MCP server (started by Claude Code or Codex, not by hand).
   hook               Claude Code PreToolUse hook (installed by setup --hook).
 
-"codex.*" settings apply when Codex is the agent being called, "claude.*" for Claude, "gemini.*" for Gemini, "mistral.*" for Mistral.
+"codex.*" settings apply when Codex is the agent being called, "claude.*" for Claude, and so on for gemini, mistral, grok and copilot.
 `;
 
 function flag(args, name) { return args.includes(name); }
@@ -64,9 +64,9 @@ async function interactive() {
   const rl = prompter();
   try {
     for (;;) {
-      const sec = ((await rl.question("\nSection to edit: [g]lobal (all agents), [c]odex, c[l]aude, ge[m]ini, mi[s]tral (the agent being called), [q]uit: ")) ?? "q").trim().toLowerCase();
+      const sec = ((await rl.question("\nSection to edit: [g]lobal (all agents), [c]odex, c[l]aude, ge[m]ini, mi[s]tral, g[r]ok, co[p]ilot (the agent being called), [q]uit: ")) ?? "q").trim().toLowerCase();
       if (!sec || sec === "q") return;
-      const section = { g: "global", c: "codex", l: "claude", m: "gemini", s: "mistral" }[sec];
+      const section = { g: "global", c: "codex", l: "claude", m: "gemini", s: "mistral", r: "grok", p: "copilot" }[sec];
       if (!section) continue;
       const keys = Object.entries(SCHEMA).filter(([, s]) => (section === "global" || s.scope !== "global") && (section === "global" || !s.agents || s.agents.includes(section))).map(([k]) => k);
       for (;;) {

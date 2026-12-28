@@ -380,9 +380,9 @@ test("setup asks the security questions (piped answers with --wizard)", () => {
   const s = sandbox();
   const env = { ...s.env, HOME: s.home, USERPROFILE: s.home, CODEX_HOME: join(s.home, ".codex") };
   // profile 2, adjust: write no, patch yes, worktree yes, web no, background yes, extra path,
-  // strict_read yes, agents codex y claude y gemini n mistral y, effort high, 10/h, empty/day,
+  // strict_read yes, agents codex y claude y gemini n mistral y grok n copilot y, effort high, 10/h, empty/day,
   // parallel 4, review gemini, fallback claude.
-  const input = ["2", "y", "n", "", "", "n", "", "~/work/secret/**", "y", "y", "y", "n", "y", "high", "10", "", "4", "gemini", "claude", ""].join("\n") + "\n";
+  const input = ["2", "y", "n", "", "", "n", "", "~/work/secret/**", "y", "y", "y", "n", "y", "", "y", "high", "10", "", "4", "gemini", "claude", ""].join("\n") + "\n";
   const r = spawnSync(process.execPath, [join(import.meta.dirname, "..", "bin", "brighella.mjs"), "setup", "--wizard", "--no-hook"], { env, input, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(r.stdout, /Saved:/);
@@ -393,12 +393,14 @@ test("setup asks the security questions (piped answers with --wizard)", () => {
   assert.equal(get("claude.strict_read"), "true");
   assert.equal(get("gemini.enabled"), "false");
   assert.equal(get("mistral.enabled"), "true");
+  assert.match(get("grok.enabled"), /^false/);
+  assert.equal(get("copilot.enabled"), "true");
   assert.equal(get("max_effort"), '"high"');
   assert.equal(get("max_calls_per_hour"), "10");
   assert.equal(get("max_parallel"), "4");
   assert.equal(get("review_by"), '"gemini"');
   assert.equal(get("fallback"), '["claude"]');
-  assert.match(r.stdout, /agents offered: Codex, Claude, Mistral/);
+  assert.match(r.stdout, /agents offered: Codex, Claude, Mistral, Copilot/);
 });
 
 test("setup without a terminal keeps the settings and says how to choose them", () => {

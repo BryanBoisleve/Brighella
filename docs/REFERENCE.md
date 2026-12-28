@@ -9,6 +9,8 @@ Everything the [README](../README.md) leaves out: installation details, tool par
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
 - optional: [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), signed in with `vibe --setup`, as a called agent only
+- optional: [Grok Build CLI](https://x.ai/cli) (`grok`), signed in with `grok login`, as a called agent only, on macOS and Linux
+- optional: [GitHub Copilot CLI](https://github.com/github/copilot-cli) (`copilot`), signed in with `copilot login`, as a called agent only
 - at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later and sign in: the others offer it at their next start. Run `setup` again only to make the new CLI a master too.
 - macOS, Linux or Windows (PowerShell or cmd; WSL2 works too). On Windows, Claude Code needs Git for Windows.
 
@@ -65,7 +67,7 @@ Only the CLIs found are set up, each with the tools of the others. Options:
 - `--yes`: keep the current settings
 - `--wizard`: ask even when input is piped
 
-Mistral is set up when the `vibe` CLI is found. It is never a master, only an agent the others can call, and it stays **off** until you turn it on (see below).
+Mistral, Grok and Copilot are offered when their CLI (`vibe`, `grok`, `copilot`) is found. They are never masters, only agents the others can call, and each stays **off** until you turn it on (see below).
 
 Prefer a git clone or a global install? `git clone https://github.com/BryanBoisleve/Brighella && node Brighella/bin/brighella.mjs setup`: the clients then start Brighella from that folder.
 
@@ -127,6 +129,28 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 
 Mistral detail: Vibe has no OS sandbox, so its limits hold only as long as the Vibe CLI enforces them. Turn it on only for code you are fine sending to Mistral: `brighella config set mistral.enabled true`. Sign in once with `vibe --setup` (your Mistral account, or an API key). Brighella runs Vibe with its own strict settings and keeps only the model, provider and certificate settings of your `~/.vibe/config.toml`. `effort` `low` and `high` set Vibe's thinking level; `medium` leaves the model's default, since some models refuse that level. A resumed session keeps its model and level.
 
+### Grok and Copilot
+
+Both are off by default: `brighella config set grok.enabled true`, `brighella config set copilot.enabled true`.
+
+| | Grok | Copilot |
+|---|---|---|
+| Read-only call | OS sandbox profile, reading tools only | tools `view`, `glob` |
+| `write=true` | the profile opens writes in `cwd`; edit tools added | adds `create`, `edit`; edits accepted inside `cwd` only |
+| Shell | none | none, and no process may be started |
+| `web_search=true` | `web_search`, `web_fetch` | `web_fetch` |
+| `deny_paths` | refused by the OS sandbox | refused by deny rules |
+| Other reads outside `cwd` | refused | refused |
+| MCP servers, plugins, project settings | none (Brighella's own `GROK_HOME`) | none (Brighella's own `COPILOT_HOME`) |
+| Enforced by | the OS sandbox and Grok's rules | the Copilot CLI only |
+
+- Grok searches files with [ripgrep](https://github.com/BurntSushi/ripgrep): without `rg` in PATH it can only read and list them. `doctor` tells you.
+- When Grok wants something no rule covers, such as a link that leads outside `cwd`, its CLI ends the run. The answer says so.
+- Grok keeps the rights a session was started with: a write session needs `write=true` again.
+- Grok is refused on Windows, where its CLI has no sandbox.
+- Copilot cannot search inside files here: its search starts another program.
+- Free plans have low limits. A refused call counts as a quota error, so `fallback` applies.
+
 Gemini detail: in headless mode, an action that would need a permission prompt ends the run with no answer. Brighella therefore turns everything it refuses into explicit deny rules, which the model sees and works around; a write outside `cwd` still ends the run (nothing is written), and the answer says so.
 
 Anything that would need a permission prompt is refused automatically: nobody is there to answer it. See [SECURITY.md](../SECURITY.md) for what is sent to each provider, and for the limits.
@@ -155,7 +179,7 @@ brighella config set max_calls_per_hour 30    # both directions
 brighella config reset codex.allow_write
 ```
 
-A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gemini.<key>` and `mistral.<key>` apply when that agent is the one being called. Environment variables override the file: `BRIGHELLA_<KEY>` or `BRIGHELLA_<AGENT>_<KEY>` (for example `BRIGHELLA_CODEX_EFFORT=low`). Call arguments come last, and can never go past the `allow_*` and `max_*` caps.
+A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gemini.<key>`, `mistral.<key>`, `grok.<key>` and `copilot.<key>` apply when that agent is the one being called. Environment variables override the file: `BRIGHELLA_<KEY>` or `BRIGHELLA_<AGENT>_<KEY>` (for example `BRIGHELLA_CODEX_EFFORT=low`). Call arguments come last, and can never go past the `allow_*` and `max_*` caps.
 
 | Setting | Default | |
 |---|---|---|
@@ -163,7 +187,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `allow_web_search` | `true` | Allow `web_search=true`. |
 | `allow_background` | `true` | Allow `background=true`. |
 | `allow_patch`, `allow_worktree` | `true` | Allow `patch=true`, `worktree=true`. |
-| `enabled` | `true` (Mistral: `false`) | Offer this agent's tool. |
+| `enabled` | `true` (Mistral, Grok, Copilot: `false`) | Offer this agent's tool. |
 | `strict_read` | `false` | Claude and Codex: reads limited to `cwd` (Codex keeps the system files it needs). |
 | `deny_paths` | keys, `.env`, `~/.ssh`... | Paths never read or edited, for every agent. |
 | `subagents` | `false` | Codex only: sub-agents by default. |
@@ -174,7 +198,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `swarm_worktree` | `true` | Swarm write tasks in the same repo get their own worktree. |
 | `review_by` | none | Agent that reviews every write call's diff. |
 | `fallback` | `[]` | Agents to try on quota or rate-limit errors. |
-| `max_turns` | `40` | Mistral only: most turns of a run. |
+| `max_turns` | `40` | Mistral and Grok: most turns of a run. |
 | `max_budget_usd` | none | Claude only, API billing: cap per call. |
 | `timeout_s` / `max_timeout_s` | `600` / `600` | Default and highest time limit of a call, lock wait included. |
 | `background_max_timeout_s` | `3600` | Highest time limit of a background job. |
@@ -184,7 +208,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `output_max_chars` | `60000` | Longest answer returned at once. |
 | `retention_days` | `30` | Kept job outputs, session records, checkpoint refs. |
 | `log_level` | `info` | `off`, `error`, `info`, `debug`. Prompts and answers are never logged. |
-| `codex_bin`, `claude_bin`, `gemini_bin`, `mistral_bin` | found in PATH (`agy`, `vibe`: also `~/.local/bin`) | Set by `setup`. |
+| `codex_bin`, `claude_bin`, `gemini_bin`, `mistral_bin`, `grok_bin`, `copilot_bin` | found in PATH (`agy`, `vibe`, `grok`: also `~/.local/bin`) | Set by `setup`. |
 
 If you raise `max_timeout_s`, run `brighella setup` again so the clients' timeouts follow.
 

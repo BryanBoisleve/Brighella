@@ -88,7 +88,11 @@ What an agent reads goes to its own provider, as when you use its CLI directly. 
 | Claude Code | yes | yes | |
 | Codex CLI | yes | yes | |
 | Google Antigravity (Gemini) | yes | yes | |
+| Grok | no | yes | Off by default. OS sandbox. macOS and Linux. |
+| GitHub Copilot | no | yes | Off by default: its limits are enforced by the Copilot CLI, not by an OS sandbox. |
 | Mistral Vibe | no | yes | Off by default: its limits are enforced by the Vibe CLI, not by an OS sandbox. |
+
+Turn one on with `npx github:BryanBoisleve/Brighella#semver:x config set grok.enabled true` (or `copilot`, `mistral`).
 
 Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it.
 
@@ -121,4 +125,4 @@ CI runs on Linux and Windows (Node 20 and 22). macOS is tested locally, and by a
 
 ## License
 
-MIT. Brighella is not affiliated with Anthropic, OpenAI, Google or Mistral AI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.
+MIT. Brighella is not affiliated with Anthropic, OpenAI, Google, xAI, GitHub or Mistral AI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.

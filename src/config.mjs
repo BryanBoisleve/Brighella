@@ -1,7 +1,8 @@
 // User settings. Read again on every call, so a change applies without restarting anything.
 //
 // File: <config dir>/config.json
-//   { "global": { ... }, "codex": { ... }, "claude": { ... }, "gemini": { ... }, "mistral": { ... } }
+//   { "global": { ... }, "codex": { ... }, "claude": { ... }, "gemini": { ... }, "mistral": { ... },
+//     "grok": { ... }, "copilot": { ... } }
 // A section applies when that agent is the one being called: "codex" when Claude or Gemini
 // calls Codex, "claude" when Codex or Gemini calls Claude, "gemini" when Claude or Codex calls Gemini.
 //
@@ -12,8 +13,14 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "
 import { dirname } from "node:path";
 import { configFile } from "./paths.mjs";
 
-export const AGENTS = ["codex", "claude", "gemini", "mistral"];
-export const LABELS = { codex: "Codex", claude: "Claude", gemini: "Gemini", mistral: "Mistral" };
+export const AGENTS = ["codex", "claude", "gemini", "mistral", "grok", "copilot"];
+export const LABELS = { codex: "Codex", claude: "Claude", gemini: "Gemini", mistral: "Mistral", grok: "Grok", copilot: "Copilot" };
+// Called agents that are off until the user turns them on, and why.
+export const OPT_IN = {
+  mistral: "limits enforced by the Vibe CLI, no OS sandbox",
+  grok: "OS sandbox; xAI receives what it reads",
+  copilot: "limits enforced by the Copilot CLI, no OS sandbox",
+};
 const emptyFile = () => Object.fromEntries([["global", {}], ...AGENTS.map((a) => [a, {}])]);
 export const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 
@@ -26,7 +33,7 @@ export const DEFAULT_DENY = [
 // scope "global": only in the "global" section. agents: the setting only matters for those agents.
 // byAgent: a different default for some agents.
 export const SCHEMA = {
-  enabled:            { type: "bool", default: true, byAgent: { mistral: false }, desc: "Offer this agent's tool (Mistral: off by default, its CLI has no OS sandbox)." },
+  enabled:            { type: "bool", default: true, byAgent: { mistral: false, grok: false, copilot: false }, desc: "Offer this agent's tool (Mistral, Grok and Copilot: off until you turn them on)." },
   allow_write:        { type: "bool", default: true, desc: "Allow calls with write=true (agent may edit files in cwd)." },
   allow_web_search:   { type: "bool", default: true, desc: "Allow calls with web_search=true." },
   allow_background:   { type: "bool", default: true, desc: "Allow calls with background=true." },
@@ -44,7 +51,7 @@ export const SCHEMA = {
   swarm_worktree:     { type: "bool", default: true, scope: "global", desc: "ask_swarm: write tasks in a git repo get their own worktree, so they never wait for each other." },
   review_by:          { type: "enum", values: AGENTS, nullable: true, default: null, desc: "Agent that reviews the diff after every write call (null: no review unless review_by is passed)." },
   fallback:           { type: "list", default: [], desc: "Agents to try, in order, when this one fails for quota or rate limit and changed nothing." },
-  max_turns:          { type: "int", min: 1, default: 40, agents: ["mistral"], desc: "Most turns of a Mistral run (vibe --max-turns)." },
+  max_turns:          { type: "int", min: 1, default: 40, agents: ["mistral", "grok"], desc: "Most turns of a Mistral or Grok run." },
   max_budget_usd:     { type: "number", nullable: true, min: 0, default: null, agents: ["claude"], desc: "Spending cap per Claude call, in USD (API billing only)." },
   timeout_s:          { type: "int", min: 10, default: 600, desc: "Default time limit of a call, lock wait included." },
   max_timeout_s:      { type: "int", min: 10, default: 600, desc: "Highest timeout_s for a foreground call. Keep it under the client's MCP timeout." },
@@ -61,6 +68,8 @@ export const SCHEMA = {
   claude_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the claude binary (null: found in PATH)." },
   gemini_bin:         { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the agy binary, Google Antigravity CLI (null: found in PATH or ~/.local/bin)." },
   mistral_bin:        { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the vibe binary, Mistral Vibe CLI (null: found in PATH or ~/.local/bin)." },
+  grok_bin:           { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the grok binary, xAI's Grok Build CLI (null: found in PATH, ~/.grok/bin or ~/.local/bin)." },
+  copilot_bin:        { type: "string", nullable: true, default: null, scope: "global", desc: "Path to the copilot binary, GitHub Copilot CLI (null: found in PATH)." },
 };
 
 export class ConfigError extends Error {}

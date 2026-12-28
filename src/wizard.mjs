@@ -1,6 +1,6 @@
 // Security questions asked by `brighella setup` (and `brighella config security`): a profile,
 // then optionally each setting. Non-interactive: --profile careful|balanced|open.
-import { AGENTS, LABELS, EFFORTS, DEFAULT_DENY, SCHEMA, effective, setSetting, resetSetting, ConfigError } from "./config.mjs";
+import { AGENTS, LABELS, EFFORTS, DEFAULT_DENY, SCHEMA, effective, setSetting, resetSetting, ConfigError, OPT_IN } from "./config.mjs";
 import { prompter } from "./prompt.mjs";
 
 // Settings the wizard owns. Applying a profile resets them everywhere first.
@@ -121,9 +121,9 @@ export async function wizard({ found = AGENTS } = {}) {
       choice.agents.claude = { ...(choice.agents.claude || {}), strict_read: strict };
       say("Agents to offer:");
       for (const a of AGENTS) {
-        const weak = a === "mistral";
-        const note = `${found.includes(a) ? "" : " (not installed now)"}${weak ? ", no OS sandbox: limits enforced by the Vibe CLI, network open" : ""}`;
-        const en = await yesNo(`  ${LABELS[a]}${note}?`, weak ? false : true);
+        const weak = OPT_IN[a];
+        const note = `${found.includes(a) ? "" : " (not installed now)"}${weak ? `, ${weak}` : ""}`;
+        const en = await yesNo(`  ${LABELS[a]}${note}?`, !weak);
         choice.agents[a] = { ...(choice.agents[a] || {}), enabled: en };
       }
       choice.global.max_effort = await value(`Highest effort an agent may be asked for (${EFFORTS.slice(1).join(", ")})`, g("max_effort"),

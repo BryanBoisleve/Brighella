@@ -4,18 +4,43 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { effective, SCHEMA } from "./config.mjs";
-import { spawnSyncBin, resolveLaunch } from "./proc.mjs";
+import { spawnSyncBin, resolveLaunch, which } from "./proc.mjs";
 import { activeLocks } from "./lock.mjs";
 import { PKG_DIR, VERSION, configFile, stateDir } from "./paths.mjs";
 import { BY_ID, AGENT_LIST, MASTERS } from "./agents/index.mjs";
-import { LABELS } from "./config.mjs";
+import { AGENTS, LABELS, OPT_IN } from "./config.mjs";
+import { signedInAccount } from "./agents/copilot.mjs";
 import { worktreesDir } from "./worktree.mjs";
 import { readdirSync } from "node:fs";
-const { codex, claude, gemini, mistral } = BY_ID;
+const { codex, claude, gemini } = BY_ID;
 import { SERVER, findBin, codexHooks } from "./setup.mjs";
 
 // Versions checked live.
-export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6", mistral: "3.2" };
+export const TESTED = { codex: "0.180", claude: "2.1", gemini: "1.6", mistral: "3.2", grok: "1.0", copilot: "1.0" };
+const INSTALL = {
+  mistral: "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
+  grok: "curl -fsSL https://x.ai/cli/install.sh | bash",
+  copilot: "npm install -g @github/copilot",
+};
+
+// How each called-only agent is signed in (null: it is not), and how to sign in.
+const SIGN_IN = {
+  mistral() {
+    const vibe = process.env.VIBE_HOME_USER || join(homedir(), ".vibe");
+    let how = process.env.MISTRAL_API_KEY ? "MISTRAL_API_KEY" : null;
+    try { if (/MISTRAL_API_KEY/.test(readFileSync(join(vibe, ".env"), "utf8"))) how = "~/.vibe/.env"; } catch { /* none */ }
+    try { how = JSON.parse(readFileSync(join(vibe, "auth_mechanism.json"), "utf8")).mechanism === "oidc" ? "Mistral account" : "API key"; } catch { /* never signed in with vibe --setup */ }
+    return [how, "vibe --setup"];
+  },
+  grok() {
+    const f = process.env.GROK_AUTH_PATH || join(process.env.GROK_HOME || join(homedir(), ".grok"), "auth.json");
+    return [existsSync(f) ? "xAI account" : process.env.XAI_API_KEY ? "XAI_API_KEY" : null, "grok login"];
+  },
+  copilot() {
+    const token = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"].find((k) => process.env[k]);
+    return [token || (signedInAccount()?.loggedInUsers?.length ? "GitHub account" : null), "copilot login"];
+  },
+};
 
 function version(bin) {
   const r = spawnSyncBin(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
@@ -96,7 +121,7 @@ export async function doctor() {
     const bin = findBin(a, g);
     if (!bin) {
       if (MASTERS.includes(a.id)) warn(`${a.binName} not found: ${a.label} is not available (install it, or \`brighella config set ${a.binSetting} /path\`)`);
-      else console.log(`info  ${a.binName} not found: ${a.label} is optional (Mistral Vibe: \`curl -LsSf https://mistral.ai/vibe/install.sh | bash\`)`);
+      else console.log(`info  ${a.binName} not found: ${a.label} is optional (\`${INSTALL[a.id]}\`)`);
       continue;
     }
     if (MASTERS.includes(a.id)) found++;
@@ -111,15 +136,13 @@ export async function doctor() {
 
   const anyCalled = AGENT_LIST.some((a) => !MASTERS.includes(a.id) && findBin(a, g));
   if (found < 1 || found + (anyCalled ? 1 : 0) < 2) fail("at least two CLIs are needed, one of them codex, claude or agy");
-  const mistralBin = findBin(mistral, g);
-  if (mistralBin) {
-    const en = effective("mistral").values.enabled;
-    const vibe = process.env.VIBE_HOME_USER || join(homedir(), ".vibe");
-    let how = process.env.MISTRAL_API_KEY ? "MISTRAL_API_KEY" : null;
-    try { if (/MISTRAL_API_KEY/.test(readFileSync(join(vibe, ".env"), "utf8"))) how = "~/.vibe/.env"; } catch { /* none */ }
-    try { how = JSON.parse(readFileSync(join(vibe, "auth_mechanism.json"), "utf8")).mechanism === "oidc" ? "Mistral account" : "API key"; } catch { /* never signed in with vibe --setup */ }
-    (how ? ok : warn)(`Mistral: ${how ? `signed in (${how})` : "not signed in (run `vibe --setup`)"}`);
-    (en ? warn : ok)(`Mistral: ${en ? "turned on. Its CLI has no OS sandbox (limits enforced by Vibe itself): avoid private code you would not send to Mistral" : "turned off (\`brighella config set mistral.enabled true\` to offer ask_mistral)"}`);
+  for (const a of AGENT_LIST.filter((x) => !MASTERS.includes(x.id) && findBin(x, g))) {
+    const [how, signIn] = SIGN_IN[a.id]();
+    (how ? ok : warn)(`${a.label}: ${how ? `signed in (${how})` : `not signed in (run \`${signIn}\`)`}`);
+    const en = effective(a.id).values.enabled;
+    (en ? warn : ok)(`${a.label}: ${en ? `turned on (${OPT_IN[a.id]}): avoid private code you would not send there` : `turned off (\`brighella config set ${a.id}.enabled true\` to offer ${a.tool})`}`);
+    if (a.id === "grok" && en && process.platform === "win32") warn("Grok: refused on Windows, where it has no sandbox");
+    if (a.id === "grok" && en && !which("rg")) warn("Grok: ripgrep (`rg`) not found, so Grok can read files but not search in them (install ripgrep)");
   }
   const geminiBin = findBin(gemini, g);
   if (geminiBin) {
@@ -164,14 +187,14 @@ export async function doctor() {
     }
   }
 
-  for (const expose of ["ask_codex", "ask_claude", "ask_gemini", "ask_mistral"]) {
+  for (const expose of AGENT_LIST.map((a) => a.tool)) {
     const tools = await selfTest(expose);
     const good = tools && ["ask_all", "ask_swarm", "review_job", "list_jobs", "get_job"].every((t) => tools.includes(t));
     (good ? ok : fail)(`self-test serve --expose ${expose}: ${tools ? tools.join(", ") : "no answer"}`);
   }
 
   console.log(`\nSettings: ${configFile()}  (state: ${stateDir()})`);
-  for (const agent of ["codex", "claude", "gemini", "mistral"]) {
+  for (const agent of AGENTS) {
     const { values, sources, problems } = effective(agent);
     console.log(`\n  When ${LABELS[agent]} is called [${agent}]:`);
     for (const k of Object.keys(SCHEMA)) {

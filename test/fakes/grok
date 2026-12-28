@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+// Fake Grok Build CLI for tests: same FAKE_* env as the other fakes. FAKE_ENV_FILE gets its
+// GROK_* variables and sandbox.toml. Output shaped like Grok 1.0.116.
+import { writeFileSync, appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGS_FILE) appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(["grok", ...args]) + "\n");
+if (args[0] === "--version") { console.log("grok 1.0.116 (fake)"); process.exit(0); }
+if (args[0] === "--help") {
+  console.log("  -p, --single\n  --output-format <plain|json|streaming-json>\n  --tools <TOOLS>\n  --permission-mode <MODE>\n" + (process.env.FAKE_NO_SANDBOX ? "" : "  --sandbox <PROFILE>\n") + "  --session-id <ID>\n  --max-turns <N>\n  --reasoning-effort <E>\n  --no-subagents\n  --no-memory\n  --no-plan\n  --disable-web-search");
+  process.exit(0);
+}
+const get = (f) => { const i = args.indexOf(f); return i > -1 ? args[i + 1] : undefined; };
+if (!args.includes("-p")) process.exit(0);
+const cwd = get("--cwd") || process.cwd();
+const toml = (() => { try { return readFileSync(join(process.env.GROK_HOME, "sandbox.toml"), "utf8"); } catch { return ""; } })();
+if (process.env.FAKE_ENV_FILE) writeFileSync(process.env.FAKE_ENV_FILE, JSON.stringify({ toml, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("GROK_"))) }));
+// As the real one: an unknown profile refuses to start.
+if (!toml.includes(`[profiles.${get("--sandbox")}]`)) { console.error("Error: unknown sandbox profile"); process.exit(1); }
+const out = (o) => console.log(JSON.stringify(o));
+const sessionId = get("--resume") || get("--session-id");
+out({ type: "text", data: "Let me look." });
+out({ type: "tool_call", toolName: "read_file", rawInput: { target_file: "README.md" } });
+setTimeout(() => {
+  if (process.env.FAKE_QUOTA) { out({ type: "error", message: "resource-exhausted: Too many requests for team x" }); process.exit(1); }
+  if (process.env.FAKE_CANCEL) { out({ type: "end", stopReason: "cancelled", sessionId }); process.exit(0); }
+  if (process.env.FAKE_WRITE) writeFileSync(join(cwd, process.env.FAKE_WRITE), "written by fake grok\n");
+  out({ type: "text", data: "grok-" });
+  out({ type: "text", data: "done" });
+  out({ type: "end", stopReason: "end_turn", sessionId, usage: { input_tokens: 30, cache_read_input_tokens: 5, output_tokens: 7 }, total_cost_usd: 0.01 });
+}, Number(process.env.FAKE_MS || 50));

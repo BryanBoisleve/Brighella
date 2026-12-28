@@ -2,7 +2,7 @@
 
 Brighella talks to each agent CLI through an **adapter**: one file in `src/agents/` that knows how to start that CLI in headless mode, keep it inside Brighella's safety rules, and read its output. The server, the locks, checkpoints, patch and worktree modes, jobs, `ask_all`, `ask_swarm`, `review_job`, fallback, settings and setup do not depend on any particular CLI.
 
-The existing adapters are the reference: `src/agents/claude.mjs` (Claude Code), `src/agents/codex.mjs` (Codex CLI), `src/agents/gemini.mjs` (Google Antigravity CLI) and `src/agents/mistral.mjs` (Mistral Vibe CLI, a called agent only).
+The existing adapters are the reference: `src/agents/claude.mjs` (Claude Code), `src/agents/codex.mjs` (Codex CLI), `src/agents/gemini.mjs` (Google Antigravity CLI) and, as called agents only, `src/agents/mistral.mjs` (Mistral Vibe CLI), `src/agents/grok.mjs` (Grok Build CLI) and `src/agents/copilot.mjs` (GitHub Copilot CLI).
 
 ## What a CLI needs
 
@@ -14,7 +14,7 @@ A CLI can become a Brighella agent if it has:
 4. a way to **turn off its MCP servers** (or deny MCP tools) for the called agent, so it cannot call back through Brighella;
 5. ideally, **session resume** by id, and a way to deny sensitive paths.
 
-If one of 3 or 4 is missing, do not add the CLI. If the CLI has both but no OS sandbox behind them, like Mistral Vibe, keep it off by default (`byAgent` on `enabled` in `src/config.mjs`) and say so in its description, in `setup` and in `SECURITY.md`.
+If one of 3 or 4 is missing, do not add the CLI. If the CLI has both but no OS sandbox behind them, like Mistral Vibe and Copilot, keep it off by default (`byAgent` on `enabled` and `OPT_IN` in `src/config.mjs`) and say so in its description, in `setup` and in `SECURITY.md`.
 
 ## The adapter interface
 
@@ -39,7 +39,7 @@ An adapter is a default-exported object:
 | `usageText(st)` | One line for the answer footer (tokens, cost). The `st.usage` object is also logged and summed by `brighella usage`. |
 | `isQuotaError(text, st)` | Optional: whether a failure is a quota or rate limit, which triggers `fallback`. The default recognises the usual messages. |
 | `enforcesDenyPaths(caps)` | Whether `deny_paths` is actually enforced with this version. |
-| `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex). Such a write session is only continued with `write=true`. |
+| `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex, Grok). Such a write session is only continued with `write=true`. |
 
 The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets the lock hook recognise the agent's own edits); keep the inherited environment otherwise.
 
@@ -49,9 +49,9 @@ The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets 
 2. `src/agents/index.mjs`: add it to `AGENT_LIST`, and to `MASTERS` if Brighella can be registered in that CLI. The server, `ask_all`, `ask_swarm`, setup and doctor read these lists.
 3. `src/config.mjs`: add `<id>` to `AGENTS` and `LABELS`, the `<id>_bin` setting, and the agent to the `agents` list of any setting that applies to it.
 4. `src/setup.mjs`: add its name to `NAMES`. For a master, also add a block that registers Brighella as an MCP server in that CLI as a **master** (`serve --self <id>`), with a tool timeout of at least `max_timeout_s + 60` and, if the CLI asks before running MCP tools, a pre-approval for Brighella's tools only. Back up every file you edit and make `uninstall` restore it exactly (see `restoreJson`). If the CLI has a PreToolUse hook, install `brighella hook` with `--hook` and teach `src/hook.mjs` its payload.
-5. `src/doctor.mjs`: version, sign-in status and registration checks; add the tested version to `TESTED`.
+5. `src/doctor.mjs`: version, sign-in status and registration checks; add the tested version to `TESTED`, and for a called-only agent its entries in `INSTALL` and `SIGN_IN`.
 6. Tests: a fake CLI in `test/fakes/<binName>` (plus `<binName>.cmd` for Windows) that answers `--help`, `--version` and the headless mode with the same event format as the real one, and supports the `FAKE_*` variables the other fakes support. Add the tool to the loops in `test/protocol.test.mjs`, `test/lock.test.mjs` and `test/run.test.mjs`, and add a test for the arguments `build` produces in read-only and write mode.
-7. `test/live.mjs`: add the agent to the live pairs, including the "read-only call cannot write" and "sensitive files are denied" steps. Run `npm run test:live`: a new adapter is not done until these pass with the real CLI.
+7. `test/live.mjs` (or `test/live-called.mjs` for an agent that is only called): add the agent to the live pairs, including the "read-only call cannot write" and "sensitive files are denied" steps. Run `npm run test:live`: a new adapter is not done until these pass with the real CLI.
 8. Docs: README (which agents), `docs/REFERENCE.md` (requirements, the table of what the called agent may do), `docs/INSTALL.md`, `SECURITY.md`.
 
 ## Checking the safety rules

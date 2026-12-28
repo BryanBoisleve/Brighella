@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+**Two more agents to call**
+- Grok (xAI's Grok Build CLI): tool `ask_grok`, under Grok's OS sandbox. macOS and Linux.
+- GitHub Copilot (Copilot CLI): tool `ask_copilot`.
+- Both are off by default, are only ever called, get no shell, and run without your own settings, plugins and MCP servers. See [SECURITY.md](SECURITY.md).
+- New settings: `grok_bin`, `copilot_bin`. `max_turns` now also applies to Grok.
+- `doctor` shows whether each of these agents is signed in and turned on.
+- A path given in `BRIGHELLA_<AGENT>_BIN` that does not exist now means "not installed": no other place is tried.
+
 ## 0.4.4
 
 Fixes from an independent review of 0.4.3 by Codex, Claude, Gemini and Mistral, run through Brighella itself. Each has a test.

@@ -2,12 +2,13 @@
 
 ## What leaves your machine
 
-Brighella runs locally. It sends nothing anywhere itself: it starts the official CLIs (`codex`, `claude`, `agy`, `vibe`) with your prompt, and each of them talks to its own provider as it normally does.
+Brighella runs locally. It sends nothing anywhere itself: it starts the official CLIs (`codex`, `claude`, `agy`, `vibe`, `grok`, `copilot`) with your prompt, and each of them talks to its own provider as it normally does.
 
 - When Claude calls Codex, the prompt Claude writes and every file Codex reads go to OpenAI.
 - When Codex calls Claude, the prompt Codex writes and every file Claude reads go to Anthropic.
 - When Gemini is called, the prompt and every file it reads go to Google.
 - When Mistral is called (off by default), the prompt and every file it reads go to Mistral.
+- When Grok is called (off by default), they go to xAI. When Copilot is called (off by default), they go to GitHub and the provider of the model it picks.
 - `ask_all` sends the same prompt to every agent it asks, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider.
 
 So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
@@ -29,19 +30,33 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 
   All of this was checked live with Vibe 3.2.9 (`npm run test:live`), also through Vibe's `run_typescript` tool. Vibe's own sandbox option is experimental and not used. How you signed in (`auth_mechanism.json`, and `~/.vibe/.env` if you have one) is copied for the time of the call; sessions are kept in the state folder.
 
+- **Grok (Grok Build CLI)** runs under its own OS sandbox (Seatbelt on macOS, Landlock and bubblewrap on Linux), with a profile written by Brighella and based on Grok's `strict`. It is off by default. On Windows it has no sandbox, so Brighella refuses to call it.
+  - `deny_paths` and, on macOS, `~/Library` are refused by the kernel, for reads and writes. Files outside `cwd` are refused too. The system folders that `strict` leaves open (`/etc`, `/tmp`...) are refused by rules, symbolic links included. If `cwd` is itself inside one of them, a read elsewhere ends the run.
+  - Tools are an allowlist: reading tools, edit tools with `write=true`, web tools with `web_search=true`. No shell, subagent or MCP tool.
+  - It runs with a `GROK_HOME` of Brighella's own, so none of your Grok settings, hooks, plugins or MCP servers is loaded, nor those of Claude Code and Cursor, which Grok imports by default. The project folder is not trusted. `GROK_*` variables are not passed on; telemetry and trace upload are off.
+  - Your sign-in file stays in `~/.grok` and is never copied. The Grok process can read it, its tools cannot.
+  - Checked live with Grok 1.0.116 on macOS. The Linux sandbox has not been checked by us.
+
+- **Copilot (GitHub Copilot CLI)** has **no OS sandbox** for its file tools: limits hold only as long as the Copilot CLI enforces them. It is off by default.
+  - Tools are an allowlist: `view` and `glob`, plus edit tools with `write=true` and `web_fetch` with `web_search=true`. No shell, subagent or MCP tool, and the CLI is told not to start any process.
+  - Paths outside `cwd` are refused, symbolic links and the temporary folder included. `deny_paths` are deny rules, which win over every other rule.
+  - It runs with a `COPILOT_HOME` of Brighella's own: no setting, plugin or MCP server of yours is loaded, and the project folder is not trusted. Only the name of the signed-in account is copied; the token stays in the system keychain.
+  - Checked live with Copilot 1.0.129 on macOS.
+
 ## What each agent can change
 
 - Read-only calls (the default): no file changes. Codex runs under its `:read-only`-based profile (`-s read-only` on older Codex). Claude only has Read, Grep and Glob.
 - `write=true`: Codex runs under its `:workspace`-based profile (`-s workspace-write` on older Codex), writes limited to `cwd`, network off. Claude gets Edit and Write with `acceptEdits`, which accepts edits inside `cwd` only. Claude gets no shell.
 - Gemini: read-only calls deny every write and command. `write=true` uses `accept-edits` (edits inside `cwd`), `allowNonWorkspaceAccess=false` (a write outside `cwd` needs a prompt, which ends the run before anything is written) and the terminal sandbox (`proceed-in-sandbox`: no network, workspace writes only); `unsandboxed(*)` is denied.
 - Mistral: read-only calls disable `write_file`, `edit` and every shell tool. `write=true` allows file edits inside `cwd` (`outside_workdir = "deny"`), still without shell.
+- Grok and Copilot: read-only calls have no edit tool, and Grok's sandbox profile refuses writes. `write=true` allows file edits inside `cwd`, still without shell.
 - `patch=true` and `worktree=true`: the agent works in an isolated copy under the state folder, never in your folder, and gets no lock on it.
   - In a git repo, the copy is a git worktree checked out at a commit of your folder's current state. Uncommitted and untracked files are included; ignored files such as `node_modules` or `.env` are not.
   - Outside git (patch only), the copy is a plain copy of the folder, without `node_modules` and the like, and without the files whose names match `deny_paths` (`.env`, `*.pem`, `*.key`...).
   - A copy with symbolic links pointing outside the folder is refused: the agent could reach your files through them.
   - A patch copy is deleted after the call. A worktree is kept for you (its branch `brighella/<job>` stays) and removed after `retention_days`.
   - Nothing is applied to your folder unless you apply the patch or take the commit yourself.
-- A session is continued read-only unless `write=true`, and only in its own folder when it was a write session. Codex keeps the rights a session was created with: Brighella refuses to continue a Codex write session, or one it does not know, without `write=true`.
+- A session is continued read-only unless `write=true`, and only in its own folder when it was a write session. Codex and Grok keep the rights a session was created with: Brighella refuses to continue one of their write sessions, or one it does not know, without `write=true`.
 - `review_by`: the reviewer is always called read-only.
 - `fallback`: a task moves to another agent only when the first one changed nothing, files ignored by git included (`node_modules` and the like are not looked at).
 - Brighella runs git itself, outside the agents' sandbox, for checkpoints, patches and worktrees. Hooks, `core.fsmonitor`, signing, external diff tools and the filters of the repository's own configuration are turned off. Filters of your global git configuration (git-lfs) still run.

@@ -1,7 +1,7 @@
 // setup / uninstall: register Brighella in each installed CLI. Each one gets the tools of the
 // other installed agents: Claude Code ask_codex + ask_gemini, Codex ask_claude + ask_gemini,
-// Antigravity (Gemini) ask_claude + ask_codex, and every one of them ask_mistral when the Vibe CLI
-// is installed (Mistral is only ever a called agent). Every server also has ask_all,
+// Antigravity (Gemini) ask_claude + ask_codex, and every one of them ask_mistral, ask_grok and
+// ask_copilot when those CLIs are installed (they are only ever called agents). Every server also has ask_all,
 // ask_swarm, list_jobs and get_job.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync, realpathSync, cpSync, accessSync, constants } from "node:fs";
@@ -14,7 +14,7 @@ import { AGENT_LIST as ALL, BY_ID, MASTERS } from "./agents/index.mjs";
 
 // Masters first (the order setup reports them in), then called-only agents.
 const AGENT_LIST = [BY_ID.claude, BY_ID.codex, BY_ID.gemini, ...ALL.filter((a) => !MASTERS.includes(a.id))];
-const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)" };
+const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity (Gemini)", mistral: "Mistral (Vibe CLI)", grok: "Grok (Grok Build CLI)", copilot: "GitHub Copilot (Copilot CLI)" };
 const EXTRA_TOOLS = ["ask_all", "ask_swarm", "review_job", "list_jobs"];
 
 export const SERVER = "brighella";
@@ -134,8 +134,8 @@ function run(bin, args) {
 export function findBin(adapter, values = effective(null).values) {
   // A path recorded by an earlier setup may be gone (Node upgrade, CLI moved): look again.
   const set = [process.env[adapter.envBin], values[adapter.binSetting]].map((p) => p && which(adapter.binName, p)).find((p) => p && existsSync(p));
-  return set || (process.env[adapter.envBin] ? null : which(adapter.binName))
-    || (adapter.fallbackBins?.() || []).find((p) => existsSync(p)) || null;
+  if (set || process.env[adapter.envBin]) return set || null; // set in the environment: nothing else is tried
+  return which(adapter.binName) || (adapter.fallbackBins?.() || []).find((p) => existsSync(p)) || null;
 }
 
 function plan(opts) {

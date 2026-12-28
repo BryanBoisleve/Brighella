@@ -28,6 +28,8 @@ export function sandbox() {
   const vibeNames = process.platform === "win32" ? ["vibe.exe", "vibe.cmd"] : ["vibe"];
   dirs.env.PATH = (process.env.PATH || "").split(delimiter).filter((d) => !vibeNames.some((n) => existsSync(join(d, n)))).join(delimiter);
   delete dirs.env.MISTRAL_API_KEY;
+  // Same for Grok and Copilot: a path that does not exist means "not installed".
+  dirs.env.BRIGHELLA_GROK_BIN = dirs.env.BRIGHELLA_COPILOT_BIN = join(root, "not-installed");
   return dirs;
 }
 
