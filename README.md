@@ -1,6 +1,6 @@
 # Brighella
 
-**Claude Code, Codex CLI and Google Antigravity (Gemini) as each other's agents, over MCP.** Any of them can be the master and call the others: Claude Code gets `ask_codex` and `ask_gemini`, Codex gets `ask_claude` and `ask_gemini`, Antigravity gets `ask_claude` and `ask_codex`. The agent being called works for real (reads files, edits them when allowed, keeps its session), inside a sandbox, with the same safety rules in every direction. Two of the three CLIs are enough.
+**Claude Code, Codex CLI and Google Antigravity (Gemini) as each other's agents, over MCP.** Any of them can be the master and call the others: Claude Code gets `ask_codex` and `ask_gemini`, Codex gets `ask_claude` and `ask_gemini`, Antigravity gets `ask_claude` and `ask_codex`. The agent being called works for real (reads files, edits them when allowed, keeps its session), with the same safety rules in every direction. Two of the three CLIs are enough. Mistral (Vibe CLI) can be added as a called agent, with weaker protection: it has no OS sandbox and is off by default.
 
 [Version française](README.fr.md) · **Installing with an AI agent? Point it to [docs/INSTALL.md](docs/INSTALL.md).**
 
@@ -31,8 +31,8 @@ Use it to get a second opinion, hand a side task to the other agent, or let each
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), signed in
 - [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
 - [Google Antigravity CLI](https://antigravity.google) (`agy`, Gemini models), signed in with `agy login`
-- optional: [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), with a `MISTRAL_API_KEY`, as a called agent only
-- at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later, sign in, and run `setup` again to connect it.
+- optional: [Mistral Vibe CLI](https://github.com/mistralai/mistral-vibe) (`vibe`), with an API key (`vibe --setup`, or `MISTRAL_API_KEY`), as a called agent only
+- at least two of the three: `setup` only connects the CLIs it finds, each with the tools of the other installed agents (without Antigravity, Claude Code gets only `ask_codex` and Codex only `ask_claude`). Install a missing CLI later and sign in: the others offer it at their next start. Run `setup` again only to make the new CLI a master too.
 - macOS, Linux or Windows (PowerShell or cmd; WSL2 works too). On Windows, Claude Code needs Git for Windows.
 
 Why Antigravity and not Gemini CLI: Google is replacing Gemini CLI with Antigravity (see geminicli.com), and Gemini CLI no longer signs in personal Google accounts on the free tier or Google One.
@@ -44,7 +44,7 @@ Brighella has no dependencies.
 Asking an AI agent to install it for you? Give it [`docs/INSTALL.md`](docs/INSTALL.md): step-by-step checks, what to ask you, and troubleshooting.
 
 ```sh
-npx github:BryanBoisleve/Brighella setup     # add --hook for the edit lock in Claude Code (see below)
+npx github:BryanBoisleve/Brighella setup     # add --hook for the edit lock (see Safety nets)
 npx github:BryanBoisleve/Brighella doctor    # check that everything is in place
 ```
 
@@ -65,7 +65,21 @@ In a terminal, `setup` then asks the **security questions**. First a profile:
 
 Then, if you want, each setting: write, patch, worktree, web search, background, extra denied paths, `strict_read`, which agents to offer, highest effort, calls per hour and per day, parallel tasks, default reviewer and fallback. Ask them again any time with `brighella config security`.
 
-Restart the CLIs afterwards. Only the CLIs found are set up, each with the tools of the others. Options:
+### After setup
+
+1. **Quit and reopen every CLI window** (Claude Code, Codex, Antigravity). One that was open before setup keeps the old version.
+2. **With `--hook`, trust the hook in Codex:** type `/hooks`, open `PreToolUse` and trust "Brighella folder lock". Codex ignores it until you do. If it shows 0 installed, that Codex was not restarted.
+3. **Check:** `npx github:BryanBoisleve/Brighella doctor`. It says what is left to do, if anything.
+
+The commands below are written `brighella ...`. Without a global install, use `npx github:BryanBoisleve/Brighella ...`, or `node Brighella/bin/brighella.mjs ...` from a git clone.
+
+### Update
+
+Run `npx github:BryanBoisleve/Brighella setup --yes` again (it keeps your settings), or `git pull` in a git clone. Then reopen the CLIs. With npx the hook's path changes with the version, so Codex asks you to trust it again.
+
+### Options
+
+Only the CLIs found are set up, each with the tools of the others. Options:
 
 - `--only claude|codex|gemini`
 - `--hook` / `--no-hook`
@@ -134,16 +148,16 @@ Each answer ends with a footer: files changed (for write calls), tokens or cost,
 | MCP servers | your Codex config | none (`--strict-mcp-config`) | none (`mcp(*)` denied) | none (Brighella's own `VIBE_HOME`) |
 | Enforced by | the OS sandbox | Claude Code's permission rules | Antigravity's rules and terminal sandbox | the Vibe CLI only; network is open |
 
-Mistral detail: Vibe has no OS sandbox, so its limits hold only as long as the Vibe CLI enforces them. Turn it on only for code you are fine sending to Mistral: `brighella config set mistral.enabled true`. A headless run needs `MISTRAL_API_KEY`, in your environment or in `~/.vibe/.env`. Brighella runs Vibe with its own `VIBE_HOME` (state folder): your `~/.vibe/config.toml` minus its MCP servers, telemetry off, and your `.env` copied in.
+Mistral detail: Vibe has no OS sandbox, so its limits hold only as long as the Vibe CLI enforces them. Turn it on only for code you are fine sending to Mistral: `brighella config set mistral.enabled true`. A headless run needs an API key: saved with `vibe --setup`, or `MISTRAL_API_KEY` in your environment or in `~/.vibe/.env`. It has not been tested against the real Mistral service yet. Brighella runs Vibe with its own `VIBE_HOME` (state folder): your `~/.vibe/config.toml` minus its MCP servers, telemetry off, and your `.env` copied in.
 
 Gemini detail: in headless mode, an action that would need a permission prompt ends the run with no answer. Brighella therefore turns everything it refuses into explicit deny rules, which the model sees and works around; a write outside `cwd` still ends the run (nothing is written), and the answer says so.
 
-Anything that would need a permission prompt is refused automatically: nobody is there to answer it. See [SECURITY.md](SECURITY.md) for what is sent to OpenAI and Anthropic, and for the limits.
+Anything that would need a permission prompt is refused automatically: nobody is there to answer it. See [SECURITY.md](SECURITY.md) for what is sent to each provider, and for the limits.
 
 ## Safety nets
 
 - **Folder lock.** A write call locks its folder (with its parents and subfolders) for every conversation on the machine. Another write call there waits (up to `lock_wait_s`, 5 min), then gets "Folder busy". Read-only calls are never blocked. Locks are freed when a call ends, fails, is cancelled, or when its process dies.
-- **Edit hook (optional, `setup --hook`).** The master's own edits are blocked while an agent is writing in that folder for any conversation: Claude Code (Edit, Write), Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`). Codex asks you to trust a new hook once: run `/hooks` in Codex after setup. Shell commands that write files are not covered by the hook.
+- **Edit hook (optional, `setup --hook`).** The master's own edits are blocked while an agent is writing in that folder for any conversation: Claude Code (Edit, Write), Codex (`apply_patch`) and Antigravity (`write_file`, `edit_file`). Codex ignores a new hook until you trust it: see [After setup](#after-setup). Shell commands that write files are not covered by the hook.
 - **Patch and worktree modes.** The agent never touches your folder: it works in a copy and you decide what to apply. Ignored files (`node_modules`, `.env`...) are not in a worktree. Outside git, the copy leaves out the `deny_paths` file names.
 - **Cross review.** `review_by` (or the `review_by` setting) has a second model family read every diff before you take it.
 - **Checkpoint.** Before a write call in a git repo, Brighella records a snapshot commit under `refs/brighella/<job>` without touching your index or working tree. The answer lists the files added, modified and deleted, and gives the `git restore` command to undo. Outside git, the changed files are listed (no undo).
@@ -179,7 +193,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `effort` / `max_effort` | `medium` / `medium` | Default effort, and the highest a call may ask for. |
 | `model` | CLI default | Default model. |
 | `max_calls_per_hour`, `max_calls_per_day` | none | Cap per agent, all conversations together. |
-| `max_parallel` | `3` | Most agent calls a panel or swarm runs at once. |
+| `max_parallel` | `3` | Most agent calls an `ask_all` or `ask_swarm` runs at once. |
 | `swarm_worktree` | `true` | Swarm write tasks in the same repo get their own worktree. |
 | `review_by` | none | Agent that reviews every write call's diff. |
 | `fallback` | `[]` | Agents to try on quota or rate-limit errors. |
@@ -219,7 +233,7 @@ The CLIs' own files are under your home folder on every system (`%USERPROFILE%` 
 ## Uninstall
 
 ```sh
-npx github:BryanBoisleve/Brighella uninstall   # removes both registrations and the copy, restores settings.json and config.toml
+npx github:BryanBoisleve/Brighella uninstall   # removes the registrations, hooks and copy, restores the files setup edited
 ```
 
 Your settings file is kept; delete `~/.config/brighella` if you want.
@@ -239,4 +253,4 @@ Brighella reads the options each CLI offers (`--help`) and skips the ones it doe
 
 ## License
 
-MIT. Brighella is not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.
+MIT. Brighella is not affiliated with Anthropic, OpenAI, Google or Mistral AI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.

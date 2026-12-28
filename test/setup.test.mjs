@@ -141,3 +141,27 @@ test("hook blocks the master's edits in a folder an agent is writing in", async 
     assert.equal(runHook(join(h.s.work, "a.txt")).status, 0, "lock released: allowed");
   } finally { srv.kill(); }
 });
+
+test("setup ends with the steps left to the user, doctor checks that Codex trusts the hook", () => {
+  const h = home();
+  const on = cli(h.env, "setup", "--hook");
+  assert.equal(on.status, 0, on.stderr);
+  const last = on.stdout.split("What is left for you to do:")[1];
+  assert.match(last, /1\. Quit and reopen every Claude Code, Codex, Antigravity \(Gemini\) window/);
+  assert.match(last, /2\. In the reopened Codex, type \/hooks.*trust "Brighella folder lock"/);
+  assert.match(last, /3\. Check: .*brighella\.mjs['"]? doctor/);
+  assert.match(last, /AI agent/);
+
+  const doc = (trust) => cli({ ...h.env, ...(trust ? { FAKE_HOOK_TRUST: trust } : {}) }, "doctor").stdout;
+  assert.match(doc("trusted"), /ok {4}Codex: lock hook installed and trusted[\s\S]*All good\.\s*$/);
+  const not = doc("untrusted");
+  assert.match(not, /warn {2}Codex: lock hook installed but not active \(untrusted\)/);
+  assert.match(not, /Left for you to do:\n {2}- Reopen Codex, type \/hooks/);
+  assert.doesNotMatch(not, /All good/);
+  assert.match(doc("missing"), /lock hook not seen by Codex/);
+  assert.match(doc(), /did not say whether it is trusted/, "an older Codex: no false alarm");
+
+  const off = cli(h.env, "setup", "--no-hook");
+  assert.doesNotMatch(off.stdout.split("What is left for you to do:")[1], /\/hooks/, "no hook: nothing to trust");
+  assert.doesNotMatch(doc("untrusted"), /lock hook/);
+});
