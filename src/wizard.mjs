@@ -65,7 +65,7 @@ export function summary() {
     `  write in the folder: ${g.allow_write ? "allowed when asked" : "refused"}; patch: ${g.allow_patch ? "allowed" : "refused"}; worktree: ${g.allow_worktree ? "allowed" : "refused"}`,
     `  web search: ${g.allow_web_search ? "allowed when asked" : "refused"}; background jobs: ${g.allow_background ? "allowed" : "refused"}`,
     `  denied paths: default list${missing.length ? ` without ${missing.join(", ")}` : ""}${extra.length ? ` + ${extra.join(", ")}` : ""}${effective("claude").values.strict_read ? "; Claude reads only inside the folder" : ""}`,
-    ...(missing.length ? [`  Restore defaults: brighella config set deny_paths '${JSON.stringify([...new Set([...DEFAULT_DENY, ...g.deny_paths])])}'`] : []),
+    ...(missing.length ? [`  Restore defaults: brighella config set deny_paths "${[...new Set([...DEFAULT_DENY, ...g.deny_paths])].join(",")}"`] : []),
     `  agents offered: ${on.join(", ") || "none"}`,
     `  effort up to ${g.max_effort}; calls per agent: ${g.max_calls_per_hour ?? "no cap"} per hour, ${g.max_calls_per_day ?? "no cap"} per day; ${g.max_parallel} tasks at once`,
     `  review of every write by: ${g.review_by ? LABELS[g.review_by] : "nobody (unless review_by is passed)"}; fallback on quota errors: ${g.fallback.length ? g.fallback.map((x) => LABELS[x]).join(", ") : "none"}`,

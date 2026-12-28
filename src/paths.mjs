@@ -41,7 +41,9 @@ export function privateState() {
 }
 export const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // Printed commands are meant to be pasted: single quotes, so that nothing in a folder name runs.
-export const shellQuote = (s, platform = process.platform) => (platform === "win32" ? `"${s}"` : `'${String(s).replace(/'/g, `'\\''`)}'`);
+// Windows: double quotes, which cmd, PowerShell and Git Bash all take, except around a $ or a `,
+// that the last two would replace ("$id.tsx").
+export const shellQuote = (s, platform = process.platform) => (platform === "win32" && !/[$`]/.test(s) ? `"${s}"` : platform === "win32" ? `'${String(s).replace(/'/g, "''")}'` : `'${String(s).replace(/'/g, `'\\''`)}'`);
 export const callsDir = () => join(stateDir(), "calls");
 export const configFile = () => join(configDir(), "config.json");
 export const lockDir = () => join(stateDir(), "locks");

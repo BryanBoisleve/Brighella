@@ -22,6 +22,7 @@ macOS, Linux and Windows are supported. On Windows, use PowerShell (or cmd), or 
 Windows notes:
 - Claude Code needs Git for Windows (it runs its shell commands with Git Bash).
 - In the commands below, `~` is `%USERPROFILE%` (PowerShell understands `~`), and the PowerShell equivalent of `command -v x` is `Get-Command x` or `where.exe x`.
+- If PowerShell answers that `npx.ps1` (or `codex.ps1`, `claude.ps1`) "cannot be loaded because running scripts is disabled", type `npx.cmd` instead of `npx`, or use cmd. No need to change the execution policy.
 - npm installs the CLIs as `.cmd` shims (`codex.cmd`, `claude.cmd`); Brighella finds and starts them itself.
 
 ## 1. Check what is already there
@@ -41,7 +42,7 @@ On Windows (PowerShell):
 
 ```powershell
 node --version
-Get-Command claude, codex, agy -ErrorAction SilentlyContinue | Select-Object Name, Source
+Get-Command claude, codex, agy, vibe, copilot -ErrorAction SilentlyContinue | Select-Object Name, Source
 claude --version; codex --version; agy --version
 ```
 
@@ -126,7 +127,7 @@ Then apply each adjustment the user asked for, for example:
 
 ```sh
 npx -y brighella@latest config set allow_web_search false
-npx -y brighella@latest config set deny_paths '["~/.ssh/**","~/.aws/**","~/.gnupg/**","~/.config/gh/**","~/.config/gcloud/**","~/.azure/**","~/.kube/**","~/.docker/config.json","~/.netrc","~/AppData/Roaming/gh/**","~/AppData/Roaming/gnupg/**","~/AppData/Roaming/gcloud/**","~/AppData/Roaming/GitHub CLI/**","~/_netrc","**/.env","**/.env.*","**/*.pem","**/*.key","~/clients/**"]'
+npx -y brighella@latest config set deny_paths "~/.ssh/**,~/.aws/**,~/.gnupg/**,~/.config/gh/**,~/.config/gcloud/**,~/.azure/**,~/.kube/**,~/.docker/config.json,~/.netrc,~/AppData/Roaming/gh/**,~/AppData/Roaming/gnupg/**,~/AppData/Roaming/gcloud/**,~/AppData/Roaming/GitHub CLI/**,~/_netrc,**/.env,**/.env.*,**/*.pem,**/*.key,~/clients/**"
 npx -y brighella@latest config set mistral.enabled true
 npx -y brighella@latest config set review_by gemini
 ```
@@ -170,7 +171,7 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 - A CLI installed later: sign in to it, and the other CLIs offer it at their next start (no setup needed for that). Run `setup` again to make the new CLI a master too, and after raising `max_timeout_s`.
 - Watch jobs live: `brighella watch` (a local page to follow, stop and replay jobs, and apply their changes). Usage numbers: `brighella usage`.
 - Security questions again: `brighella config security`.
-- Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` or `npx -y brighella@latest config`.
+- Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` (Windows: `node "$env:LOCALAPPDATA\brighella\versions\<version>\bin\brighella.mjs" config`) or `npx -y brighella@latest config`.
 - Remove everything: `npx -y brighella@latest uninstall` (restores the edited files; the settings file is kept).
 
 ## Troubleshooting
