@@ -25,14 +25,14 @@ npx brighella@latest setup     # ajouter --hook pour le verrou des modifications
 npx brighella@latest doctor    # vérifier que tout est en place
 ```
 
-`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.0.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.0.1`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
 - Claude Code : un serveur MCP `brighella` (portée utilisateur) qui publie `ask_codex` et `ask_gemini`, et `MCP_TOOL_TIMEOUT` dans `~/.claude/settings.json` pour que les longs appels ne soient pas coupés ;
 - Codex : un serveur MCP `brighella` dans `~/.codex/config.toml` qui publie `ask_claude` et `ask_gemini`, avec un délai assorti, et ses outils pré-approuvés (`codex exec` ne peut demander à personne) ;
 - Antigravity : un serveur MCP `brighella` dans `~/.gemini/config/mcp_config.json` qui publie `ask_claude` et `ask_codex` (délai de 660 s au lieu de 180), et la règle `mcp(brighella/*)` dans `~/.gemini/antigravity-cli/settings.json` ;
-- un fichier de réglages, `~/.config/brighella/config.json`.
+- un fichier de réglages, `~/.config/brighella/config.json` (Windows : `%APPDATA%\brighella\config.json`).
 
 Dans un terminal, `setup` pose ensuite les **questions de sécurité**. D'abord un profil :
 
@@ -94,7 +94,7 @@ Autres paramètres :
 - `review_by` : après une écriture qui a changé des fichiers, le diff est relu par cet agent, en lecture seule, et sa relecture est ajoutée à la réponse.
 - `fallback` : une liste d'agents. Si l'agent échoue sur un quota ou une limite et n'a rien changé, la même tâche part au suivant.
 - `expect` : jusqu'à 10 points qui doivent être vrais à la fin (voir [Résultats vérifiés](#résultats-vérifiés)), avec `max_tries` essais au plus.
-- `images` : jusqu'à 5 images (png, jpg, gif, webp), en chemins absolus. Pas pour Gemini.
+- `images` : jusqu'à 5 images (png, jpg, gif, webp), en chemins absolus.
 - `short` : la réponse revient en résumé, et `get_job` donne le tout.
 - `preview` : n'envoie rien, montre l'agent, le modèle, l'effort, les droits et la taille, et avertit si la demande semble contenir une clé.
 - `wait_on_quota` : avec `background`, si le quota est épuisé, le job attend son retour puis repart, `quota_wait_max_h` au plus. Il s'arrête si sa CLI est fermée ; tu peux alors le rejouer depuis `brighella watch`.
@@ -123,7 +123,7 @@ Niveaux : l'agent qui dirige choisit un `level` pour chaque tâche, qui fixe le 
 
 `max_effort` vaut `medium` au départ : pour aller plus haut, `brighella config set max_effort high`. `effort` et `model` remplacent le choix du niveau pour un appel. Pour choisir les modèles toi-même : `model_quick` et `model_deep` ; si seul `model` est réglé, il sert à tous les niveaux. Une session reprise garde son premier modèle. Pour Gemini et Mistral, le modèle affiché est celui demandé ou celui de leurs réglages, car leur CLI ne l'indique pas.
 
-Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md`. `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
+Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md` (Windows : `%APPDATA%\brighella\roles`). `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
 
 Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe` et `/brighella:jobs`.
 
@@ -137,7 +137,7 @@ C'est l'avis d'un second modèle, pas une preuve : il ne lance aucun test.
 
 Un appel préparé une fois pour toutes : `pre-release` (tous relisent les changements en cours), `build-and-check` (plan, code, relecture), `second-opinion` (débat sur une décision), `find-bug` (plusieurs agents cherchent la cause, un jury classe leurs réponses).
 
-Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agent, ou avec `brighella run <nom> "de quoi il s'agit"` dans un terminal. `brighella recipes` les liste. Les tiennes vont dans `~/.config/brighella/recipes/<nom>.json` : voir l'exemple de la [référence anglaise](REFERENCE.md#recipes).
+Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agent, ou avec `brighella run <nom> "de quoi il s'agit"` dans un terminal. `brighella recipes` les liste. Les tiennes vont dans `~/.config/brighella/recipes/<nom>.json` (Windows : `%APPDATA%\brighella\recipes`) : voir l'exemple de la [référence anglaise](REFERENCE.md#recipes).
 
 ### Relecture automatique
 
@@ -162,7 +162,7 @@ Sur la page de `brighella watch`, ouvre un job pour voir sa réponse, ses change
 
 **Agents on your own tasks** compte, par agent et par modèle, les courses et jurys gagnés, les relectures KEEP, FIX ou DISCARD, les points d'`expect` remplis et les changements appliqués. Avec peu de cas, cela dit peu : les nombres sont toujours affichés. Un job rejoué tourne dans `brighella watch` : fermer la page dans le terminal l'arrête.
 
-Réglages liés : `notify` (notification quand un job de plus d'une minute se termine, désactivée par défaut), `keep_prompts` (garder ce qui a été demandé, pour pouvoir rejouer), `short_answers`.
+Réglages liés : `notify` (notification quand un job de plus d'une minute se termine, sur macOS, Linux et Windows, désactivée par défaut), `keep_prompts` (garder ce qui a été demandé, pour pouvoir rejouer), `short_answers`.
 
 Les sessions Codex lancées par Brighella sont archivées après chaque appel, pour ne pas remplir ta liste Codex (réglage `archive_sessions`). Elles peuvent toujours être reprises. `brighella open` les rouvre avec les bons droits, en lecture seule sauf avec `--write`. Ouvertes depuis la liste de Codex, elles échouent avec « Could not load saved permission profile `brighella` ».
 

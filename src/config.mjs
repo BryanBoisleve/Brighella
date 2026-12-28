@@ -70,7 +70,7 @@ export const SCHEMA = {
   auto_review_by:     { type: "enum", values: AGENTS, nullable: true, default: null, scope: "global", desc: "Automatic review (setup --auto-review): the reviewer (null: the first other agent)." },
   auto_review_per_day: { type: "int", min: 1, default: 20, scope: "global", desc: "Automatic review: most reviews per day." },
   keep_prompts:       { type: "bool", default: true, scope: "global", desc: "Keep what was asked with each job, on this machine only, so that the watch page can replay it." },
-  notify:             { type: "bool", default: false, scope: "global", desc: "Desktop notification when a job longer than a minute ends (macOS and Linux)." },
+  notify:             { type: "bool", default: false, scope: "global", desc: "Desktop notification when a job longer than a minute ends." },
   output_max_chars:   { type: "int", min: 1000, default: 60000, desc: "Longest answer returned at once; the rest is read with get_job offset." },
   retention_days:     { type: "int", min: 1, default: 30, desc: "Days to keep job outputs, session records and checkpoints." },
   log_level:          { type: "enum", values: ["off", "error", "info", "debug"], default: "info", desc: "Log detail. Prompts and answers are never logged." },

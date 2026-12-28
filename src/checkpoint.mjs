@@ -191,7 +191,7 @@ export function diffText(snap, { denyPaths = [], files } = {}) {
     if (files && !files.length) return "";
     const only = files ? files.map((f) => `:(top,literal)${rel === "." ? f : `${rel}/${f}`}`) : [rel === "." ? ":/" : `:(top,literal)${rel}`];
     const out = [];
-    for (let i = 0; i < only.length; i += 200) out.push(git(snap.root, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", ...only.slice(i, i + 200), ...gitExcludes(snap.root, denyPaths)], {}, { raw: true }));
+    for (let i = 0; i < only.length; i += 100) out.push(git(snap.root, ["diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", ...only.slice(i, i + 100), ...gitExcludes(snap.root, denyPaths)], {}, { raw: true }));
     return out.join("");
   } catch { return null; }
 }

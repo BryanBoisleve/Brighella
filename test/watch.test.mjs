@@ -121,5 +121,17 @@ test("notifications name the agent, never the task, and pass text as arguments",
   assert.equal(args.at(-1), 'x" & do shell script "id');
   assert.ok(!args.slice(0, -1).some((x) => x.includes("shell script")));
   assert.equal(notifyCommand("a", "b", "linux")[0], "notify-send");
-  assert.equal(notifyCommand("a", "b", "win32"), null);
+  const [ps, a, env] = notifyCommand("Brighella", "codex: done $(calc)", "win32");
+  assert.match(ps, /powershell\.exe$/);
+  assert.equal(env.BRIGHELLA_NOTE_BODY, "codex: done $(calc)");
+  assert.ok(!Buffer.from(a.at(-1), "base64").toString("utf16le").includes("calc"));
+});
+
+test("Windows: the notification really goes through PowerShell", { skip: process.platform !== "win32" }, async () => {
+  const [bin, args, env] = notifyCommand("Brighella", "codex: done after 2 min", "win32");
+  const r = spawnSync(bin, args, { env: { ...process.env, ...env }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  // And the way a job starts it: on its own, without a window.
+  const code = await new Promise((done) => spawn(bin, args, { env: { ...process.env, ...env }, stdio: "ignore", detached: true, windowsHide: true }).on("exit", done).on("error", done));
+  assert.equal(code, 0);
 });

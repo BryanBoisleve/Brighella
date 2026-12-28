@@ -73,6 +73,8 @@ So a file one of them would not have sent can reach the other provider. Keep tha
 
 Brighella's own protections (deny rules, permission profiles, folder lock, checkpoints, loop guard, cancellation of the whole process tree with `taskkill /T`) work the same on Windows. The sandboxes belong to the CLIs: Codex's Windows sandbox and Antigravity's terminal sandbox (Windows 11 24H2 with the August 2026 update or later) only apply where those CLIs support them. `brighella doctor` shows whether Codex's permission profile is active; where a sandbox is missing, the deny rules still apply to the agents' file tools.
 
+File modes do not exist there: the state folder is private because it sits in `%LOCALAPPDATA%`, which Windows keeps for your account. Keep that in mind if you move it with `BRIGHELLA_STATE_DIR`.
+
 ## Other protections
 
 - The automatic review (off by default) is a hook that runs when Claude Code ends a turn. What the reviewer writes is given to Claude, which may then edit files with the rights your session has. So text hidden in a repository could try to influence Claude through the reviewer, as it could directly. Nothing is reviewed inside an agent called by Brighella.
@@ -80,7 +82,7 @@ Brighella's own protections (deny rules, permission profiles, folder lock, check
 - `brighella watch` listens on 127.0.0.1 only, on a random port, behind a random token in the URL, and checks the `Host` header (DNS rebinding). Its buttons (stop, replay, apply, undo) also need the token in a header and the page's own `Origin`, so another site cannot press them. The page loads nothing from outside, and what agents wrote is shown as text. Anyone who has the full address of the page and can reach it, so a program running as you, can use it until you close it.
 - **Apply** runs `git apply` on the patch of that job in the folder it was made from, only when every file it touches is exactly as it was when the job started. **Undo** asks the same of the files it left. **Replay** never edits your folder: a call that did is replayed as a patch.
 - The log holds metadata only (time, duration, exit code, options, token usage), never prompts or answers. The state folder is readable by your user only. Full answers are stored there for `get_job`, with what each job was asked (`keep_prompts=false` turns this off) and its steps. All of it is deleted after `retention_days`.
-- Notifications (off by default) give the agent and the result, never the task.
+- Notifications (off by default) give the agent and the result, never the task. On Windows they go through Windows PowerShell, with a fixed script; the text is never part of it.
 - The edit hook (`setup --hook`) is a safety net, not a sandbox. It covers the masters' edit tools, not files written by shell commands, and lets the edit through if it fails. Codex runs it only once you trusted it with `/hooks`; `brighella doctor` tells you when it is not trusted.
 - `setup` backs up every file it edits (`*.bak-brighella`): Claude Code's `settings.json`, Codex's `config.toml` and `hooks.json`, Antigravity's `mcp_config.json`, `settings.json` and `hooks.json`. It only touches its own entries.
 

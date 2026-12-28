@@ -27,14 +27,14 @@ npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
 npx brighella@latest doctor    # check that everything is in place
 ```
 
-`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.0.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.0.1`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
 - Claude Code: an MCP server `brighella` (user scope) exposing `ask_codex` and `ask_gemini`, and `MCP_TOOL_TIMEOUT` in `~/.claude/settings.json` so long calls are not cut off;
 - Codex: an MCP server `brighella` in `~/.codex/config.toml` exposing `ask_claude` and `ask_gemini`, with a matching tool timeout, and its tools pre-approved (`codex exec` cannot ask a human);
 - Antigravity: an MCP server `brighella` in `~/.gemini/config/mcp_config.json` exposing `ask_claude` and `ask_codex` (tool timeout 660 s instead of 180), and the rule `mcp(brighella/*)` in `~/.gemini/antigravity-cli/settings.json`;
-- a settings file, `~/.config/brighella/config.json`.
+- a settings file, `~/.config/brighella/config.json` (Windows: `%APPDATA%\brighella\config.json`).
 
 In a terminal, `setup` then asks the **security questions**. First a profile:
 
@@ -110,7 +110,7 @@ Tool parameters (same in both directions):
 | `fallback` | A list of agents. If this one fails on a quota or rate limit and changed nothing, the same task goes to the next one, and the answer says so. |
 | `expect` | Up to 10 points that must be true at the end: see [Checked results](#checked-results). |
 | `max_tries` | With `expect`: most tries of this call. Your `max_tries` setting is the default and the limit. |
-| `images` | Up to 5 images (png, jpg, gif, webp), as absolute paths. Not for Gemini. `deny_paths` applies. |
+| `images` | Up to 5 images (png, jpg, gif, webp), as absolute paths. `deny_paths` applies. |
 | `short` | The answer comes back as a summary; `get_job` gives the whole of it. |
 | `preview` | Sends nothing: shows the agent, model, effort, rights and size, and warns when the prompt looks like it holds a key. |
 | `wait_on_quota` | With `background`: if the quota is used up, wait for it to come back and go on, `quota_wait_max_h` at most. The job stops waiting if its CLI is closed; replay it from `brighella watch`. |
@@ -163,7 +163,7 @@ A recipe is a call prepared once.
 
 Use `/brighella:recipe` in Claude Code, ask your agent for it, or run `brighella run <name> "what it is about"` in a terminal. `brighella recipes` lists them, `brighella recipes <name>` shows one.
 
-Yours go in `~/.config/brighella/recipes/<name>.json`:
+Yours go in `~/.config/brighella/recipes/<name>.json` (Windows: `%APPDATA%\brighella\recipes`):
 
 ```json
 {
@@ -316,7 +316,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `auto_review_by` | none | Reviewer of the [automatic review](#automatic-review): by default, the first other agent installed. |
 | `auto_review_per_day` | `20` | Most automatic reviews in a day. |
 | `keep_prompts` | `true` | Keep what each job was asked, to replay it. Deleted after `retention_days`. |
-| `notify` | `false` | A desktop notification when a job of more than a minute ends (macOS and Linux). |
+| `notify` | `false` | A desktop notification when a job of more than a minute ends (Windows: as a toast; Linux: needs `notify-send`). |
 | `max_turns` | `40` | Mistral and Grok: most turns of a run. |
 | `max_budget_usd` | none | Claude only, API billing: cap per call. |
 | `timeout_s` / `max_timeout_s` | `600` / `600` | Default and highest time limit of a call, lock wait included. |
@@ -356,4 +356,4 @@ The CLIs' own files are under your home folder on every system (`%USERPROFILE%` 
 npx brighella@latest uninstall   # removes the registrations, hooks and copy, restores the files setup edited
 ```
 
-Your settings file is kept; delete `~/.config/brighella` if you want.
+Your settings file is kept; delete `~/.config/brighella` (Windows: `%APPDATA%\brighella`) if you want.
