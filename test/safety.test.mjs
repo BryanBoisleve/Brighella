@@ -136,6 +136,20 @@ test("race: an agent that says nothing does not win", async () => {
   } finally { srv.kill(); }
 });
 
+test("printed commands on Windows: a $ in a file name is not replaced by the shell", { skip: process.platform !== "win32" }, async () => {
+  const s = sandbox();
+  repo(s.work, { "$id.txt": "one\n" });
+  const srv = server("ask_codex", { ...s.env, FAKE_WRITE: "$id.txt", FAKE_WRITE_CONTENT: "two\n" });
+  try {
+    const undo = (await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true })).text.match(/Undo: (.+)/)[1];
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", undo], { encoding: "utf8" });
+    assert.equal(readFileSync(join(s.work, "$id.txt"), "utf8"), "one\n", undo + r.stderr);
+    // The same settings command as INSTALL.md, as PowerShell passes it.
+    spawnSync("powershell.exe", ["-NoProfile", "-Command", `node "${BIN}" config set deny_paths "~/.ssh/**,**/.env"`], { env: s.env });
+    assert.match(cli(s.env, "config", "get", "deny_paths").stdout, /\["~\/\.ssh\/\*\*","\*\*\/\.env"\]/);
+  } finally { srv.kill(); }
+});
+
 test("cutBytes and fit stay under the limit and share it", () => {
   assert.equal(cutBytes("short", 100), "short");
   const cut = cutBytes("é".repeat(100), 51, "!");
@@ -261,7 +275,7 @@ test("a link that leads to a denied folder is denied too", { skip: process.platf
 test("install example contains every default denied path", async () => {
   const { DEFAULT_DENY } = await import("../src/config.mjs");
   const text = readFileSync(new URL("../docs/INSTALL.md", import.meta.url), "utf8");
-  const paths = JSON.parse(text.match(/config set deny_paths '([^']+)'/)[1]);
+  const paths = text.match(/config set deny_paths "([^"]+)"/)[1].split(",");
   for (const p of DEFAULT_DENY) assert.ok(paths.includes(p), p);
   assert.ok(paths.includes("~/clients/**"));
 });

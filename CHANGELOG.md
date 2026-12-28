@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- Windows: `notify` works there too.
+- `images` works with Gemini, in read-only, write and patch calls.
+- Windows: the undo and apply commands work when a file name holds a `$`, such as `$id.tsx`.
+- The commands that set `deny_paths` use a plain list, which PowerShell passes correctly. The JSON form lost its quotes there.
+- The new features of 1.0.0 were checked with the real Gemini.
+
 ## 1.0.0
 
 **Results you can rely on**
