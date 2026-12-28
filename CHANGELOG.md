@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.4
+
+Fixes from an independent review of 0.4.3 by Codex, Claude, Gemini and Mistral, run through Brighella itself. Each has a test.
+
+**Answers and calls**
+- An error is always reported as one. A quota message or half an answer could be returned as a normal result, and `fallback` was not used.
+- Cancelling during a fallback stopped the whole server, with its other jobs.
+- `review_job` works on a call that had `review_by`.
+- A call that times out, fails or is cancelled gives the partial answer and the `session_id`. A finished answer is saved before its review.
+- Reviews and fallbacks share the time limit of the call. Cancelling a call that waits for a folder is immediate. A cancelled swarm keeps the results of its finished tasks.
+- `get_job` with `wait_s` follows jobs of other conversations.
+- Accents and emoji are no longer damaged when they fall between two chunks of output.
+
+**Safety**
+- Settings that cannot be read, or a limit with a wrong value, stop the calls. Before, the defaults were used.
+- Continuing a session: it stays in its folder, and is read-only unless `write=true`. Codex keeps the rights a session was created with, so a Codex write session needs `write=true`.
+- No `fallback` when the first agent changed files that git ignores. The answer lists these files.
+- Nothing in a repository runs through Brighella's own git commands: no hook, no filter of its `.git/config`, no signing.
+- A folder stays locked while its agent runs, even if the server was killed. A server that stops kills its agents first.
+- Claude Code and Antigravity are refused when their CLI lacks the options that restrict them.
+- Printed commands are safe to paste whatever the folder is called.
+- The state folder is readable by its user only. What a killed server left behind is removed at the next start.
+- Worktrees with uncommitted work, or used recently, are never removed.
+
+**Install**
+- `setup` and `uninstall` could delete tables the user had added to Codex's `config.toml` after Brighella's.
+- `setup` checks every file before changing anything. `uninstall` keeps files the user edited, goes on when one file is broken, and works without its record.
+- Codex and Antigravity start Brighella with the user's PATH, git, `CODEX_HOME` and the `BRIGHELLA_*_DIR` / `XDG_*` folders.
+- Windows: a setup run through npx copies Brighella out of the temporary cache. Prompts never go through cmd.exe.
+- A CLI that moved is found again. The hook choice is remembered for each CLI. `--only=claude` and `--profile=careful` work.
+
 ## 0.4.3
 
 - Mistral tested with the real service, signed in with a Mistral account (no API key needed). Fixed on the way:

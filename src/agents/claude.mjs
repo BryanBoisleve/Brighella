@@ -53,6 +53,9 @@ export default {
   },
 
   build(o, caps) {
+    // Without these the limits below would silently not apply.
+    const missing = ["tools", "allowedTools", "settings", "strictMcp"].filter((k) => !caps[k]);
+    if (missing.length) throw new Error(`this Claude Code has no option for ${missing.join(", ")}, so Brighella cannot restrict it. Update Claude Code.`);
     const tools = ["Read", "Grep", "Glob"];
     const allowed = o.strictRead ? [] : ["Read", "Grep", "Glob"];
     if (o.write) tools.push("Edit", "Write", "NotebookEdit");

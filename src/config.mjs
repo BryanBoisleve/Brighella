@@ -122,7 +122,7 @@ export function readFile() {
   const f = configFile();
   if (!existsSync(f)) return emptyFile();
   let raw;
-  try { raw = JSON.parse(readFileSync(f, "utf8")); } catch (e) {
+  try { raw = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, "")); } catch (e) {
     throw new ConfigError(`${f} is not valid JSON (${e.message}). Fix it or run \`brighella config reset --all\`.`);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError(`${f} must contain a JSON object`);

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, symlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, symlinkSync, utimesSync, rmSync, chmodSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, server, cli, fake, sleep, jobId } from "./helpers.mjs";
 
@@ -428,6 +428,16 @@ test("old worktrees are pruned at server start", async () => {
   const f = readdirSync(metaDir).find((x) => x.endsWith(".json"));
   const m = JSON.parse(readFileSync(join(metaDir, f), "utf8"));
   writeFileSync(join(metaDir, f), JSON.stringify({ ...m, created: Date.now() - 40 * 86_400_000 }));
+  const old = new Date(Date.now() - 40 * 86_400_000);
+  const start = async () => { const x = server("ask_codex", s.env); try { await x.request("tools/list").promise; } finally { x.kill(); } };
+  await start();
+  assert.ok(existsSync(wt), "used recently: kept");
+  writeFileSync(join(wt, "more.txt"), "not committed\n");
+  for (const p of [wt, join(wt, ".git")]) utimesSync(p, old, old);
+  await start();
+  assert.ok(existsSync(join(wt, "more.txt")), "uncommitted work: kept");
+  rmSync(join(wt, "more.txt"));
+  for (const p of [wt, join(wt, ".git")]) utimesSync(p, old, old);
   const srv2 = server("ask_codex", s.env);
   try {
     await srv2.request("tools/list").promise;
@@ -468,19 +478,25 @@ test("a patch keeps trailing spaces on its last line", async () => {
   } finally { srv.kill(); }
 });
 
-test("a write session cannot be resumed once allow_write is false", async () => {
+test("continuing a session: Codex write sessions need write=true, the others go back to read-only", async () => {
   const s = sandbox();
-  const srv = server("ask_codex", s.env);
-  let sidv;
+  const argsFile = join(s.root, "args.jsonl");
+  const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_ARGS_FILE: argsFile });
+  const id = (r) => r.text.match(/\[session_id: ([^\]]+)\]/)[1];
   try {
-    const r = await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
-    sidv = r.text.match(/\[session_id: ([^\]]+)\]/)[1];
+    const w = await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    const no = await srv.call("ask_codex", { prompt: "go on", cwd: s.work, session_id: id(w) });
+    assert.ok(no.isError && /started with write=true/.test(no.text), no.text);
+    assert.ok(!(await srv.call("ask_codex", { prompt: "go on", cwd: s.work, session_id: id(w), write: true })).isError);
+    const ro = await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    assert.ok(!(await srv.call("ask_codex", { prompt: "go on", cwd: s.work, session_id: id(ro) })).isError);
+    const other = await srv.call("ask_codex", { prompt: "x", cwd: s.work, session_id: "0199-unknown" });
+    assert.ok(other.isError && /does not know this Codex session/.test(other.text), other.text);
+    const c = await srv.call("ask_claude", { prompt: "x", cwd: s.work, write: true });
+    assert.ok(!(await srv.call("ask_claude", { prompt: "go on", cwd: s.work, session_id: id(c) })).isError);
+    const last = JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n").pop());
+    assert.ok(last.includes("--resume") && !last.join(" ").includes("acceptEdits"), "read-only again");
   } finally { srv.kill(); }
-  const srv2 = server("ask_codex", { ...s.env, BRIGHELLA_ALLOW_WRITE: "false" });
-  try {
-    const r = await srv2.call("ask_codex", { prompt: "go on", cwd: s.work, session_id: sidv });
-    assert.ok(r.isError && /started with write=true/.test(r.text), r.text);
-  } finally { srv2.kill(); }
 });
 
 test("watch survives a malformed token", async () => {
@@ -511,4 +527,187 @@ test("Mistral is refused when its CLI cannot disable tools", async () => {
     const r = await srv.call("ask_mistral", { prompt: "x", cwd: s.work });
     assert.ok(r.isError && /no --disabled-tools option/.test(r.text), r.text);
   } finally { srv.kill(); }
+});
+
+// ---- Defects found by the v0.4.3 review, each with the way it showed ----
+
+// A CLI made for one test, in place of a fake. `body` is the script, `a` its arguments.
+function special(s, name, body) {
+  const js = join(s.root, `${name}-special.mjs`);
+  writeFileSync(js, `import { spawnSync } from "node:child_process"; import * as fs from "node:fs"; const a = process.argv.slice(2);
+const real = () => { const r = spawnSync(process.execPath, [${JSON.stringify(join(import.meta.dirname, "fakes", name))}, ...a], { stdio: "inherit" }); process.exit(r.status ?? 1); };
+${body}`);
+  if (process.platform === "win32") { const p = join(s.root, `${name}-special.cmd`); writeFileSync(p, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`); return p; }
+  const p = join(s.root, `${name}-special`);
+  writeFileSync(p, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`); chmodSync(p, 0o755);
+  return p;
+}
+
+test("a quota message given as an answer is an error, and the fallback answers", async () => {
+  const s = sandbox();
+  const claude = special(s, "claude", `if (a[0] !== "-p") real();
+console.log(JSON.stringify({ type: "result", is_error: true, result: "You've hit your limit", session_id: "11111111-1111-1111-1111-111111111111" })); process.exitCode = 1;`);
+  const srv = server("ask_claude,ask_gemini", { ...s.env, BRIGHELLA_CLAUDE_BIN: claude });
+  try {
+    const alone = await srv.call("ask_claude", { prompt: "x", cwd: s.work });
+    assert.ok(alone.isError && /hit your limit/.test(alone.text), alone.text);
+    const r = await srv.call("ask_claude", { prompt: "x", cwd: s.work, fallback: ["gemini"] });
+    assert.ok(!r.isError && /this answer is from Gemini/.test(r.text) && /gemini-done/.test(r.text), r.text);
+  } finally { srv.kill(); }
+});
+
+test("half an answer followed by an error is an error, with the partial text and the session", async () => {
+  const s = sandbox();
+  const codex = special(s, "codex", `if (a[0] !== "exec" || a.includes("--help")) real();
+const out = (o) => console.log(JSON.stringify(o));
+out({ type: "thread.started", thread_id: "0199-abc" });
+out({ type: "item.completed", item: { type: "agent_message", text: "I will start by reading the \u00e9t\u00e9 file" } });
+out({ type: "turn.failed", error: { message: "stream disconnected" } }); process.exitCode = 1;`);
+  const srv = server("ask_codex", { ...s.env, BRIGHELLA_CODEX_BIN: codex });
+  try {
+    const r = await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    assert.ok(r.isError, r.text);
+    assert.match(r.text, /stream disconnected[\s\S]*Partial answer:\nI will start by reading the \u00e9t\u00e9 file[\s\S]*session_id: 0199-abc/);
+  } finally { srv.kill(); }
+});
+
+test("no fallback when a file ignored by git was changed, and the answer names it", async () => {
+  const s = sandbox();
+  repo(s.work);
+  writeFileSync(join(s.work, ".gitignore"), "local.cfg\n");
+  writeFileSync(join(s.work, "local.cfg"), "before");
+  const codex = special(s, "codex", `if (a[0] !== "exec" || a.includes("--help")) real();
+fs.writeFileSync(${JSON.stringify(join(s.work, "local.cfg"))}, "changed by the agent"); console.error("429 usage limit reached"); process.exitCode = 1;`);
+  const srv = server("ask_codex,ask_gemini", { ...s.env, BRIGHELLA_CODEX_BIN: codex });
+  try {
+    const r = await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true, fallback: ["gemini"] });
+    assert.ok(r.isError && !/gemini-done/.test(r.text), r.text);
+    assert.match(r.text, /ignored by git[^\n]*local\.cfg/);
+  } finally { srv.kill(); }
+});
+
+test("cancelling during a fallback does not kill the server; review_job works after review_by", async () => {
+  const s = sandbox();
+  repo(s.work);
+  const codex = special(s, "codex", `if (a[0] !== "exec" || a.includes("--help")) real(); console.error("429 usage limit reached"); process.exitCode = 1;`);
+  const srv = server("ask_codex,ask_gemini", { ...s.env, BRIGHELLA_CODEX_BIN: codex, FAKE_MS: "20000", BRIGHELLA_CANCEL_POLL_MS: "50" });
+  try {
+    const id = jobId((await srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true, fallback: ["gemini"], background: true })).text);
+    const metaOf = () => JSON.parse(readFileSync(join(s.state, "jobs", `${id}.json`), "utf8"));
+    for (let i = 0; i < 200 && metaOf().agent !== "gemini"; i++) await sleep(50);
+    assert.equal(metaOf().agent, "gemini");
+    writeFileSync(join(s.state, "jobs", `${id}.cancel`), "1");
+    const r = await srv.call("get_job", { job_id: id, wait_s: 15 });
+    assert.match(r.text, /cancelled/i);
+    assert.equal(srv.proc.exitCode, null, "the server is still there");
+  } finally { srv.kill(); }
+  const srv2 = server("ask_codex,ask_claude", { ...s.env, FAKE_WRITE: "n.txt" });
+  try {
+    const w = await srv2.call("ask_codex", { prompt: "x", cwd: s.work, write: true, review_by: "claude" });
+    const r = await srv2.call("review_job", { job_id: w.text.match(/job_id: ([0-9a-f]{8})/)[1] });
+    assert.ok(!r.isError, r.text);
+  } finally { srv2.kill(); }
+});
+
+test("cancelling a call that waits for a folder is immediate; a cancelled swarm keeps its results", async () => {
+  const s = sandbox();
+  const srv = server("ask_codex,ask_claude", { ...s.env, FAKE_MS: "6000", BRIGHELLA_LOCK_POLL_MS: "5000" });
+  try {
+    const first = srv.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    await sleep(1500);
+    const id = jobId((await srv.call("ask_claude", { prompt: "x", cwd: s.work, write: true, background: true })).text);
+    await sleep(500);
+    const t0 = Date.now();
+    await srv.call("get_job", { job_id: id, cancel: true });
+    assert.ok(Date.now() - t0 < 2500, `${Date.now() - t0} ms`);
+    await first;
+  } finally { srv.kill(); }
+  const srv2 = server("ask_codex", { ...s.env, FAKE_MS: "1500", BRIGHELLA_MAX_PARALLEL: "1" });
+  try {
+    const id = jobId((await srv2.call("ask_swarm", { tasks: [1, 2, 3].map((i) => ({ agent: "codex", prompt: `t${i}`, cwd: s.work })) })).text);
+    for (let i = 0; i < 200 && !/1\/3/.test((await srv2.call("get_job", { job_id: id })).text); i++) await sleep(50);
+    await srv2.call("get_job", { job_id: id, cancel: true });
+    const r = await srv2.call("get_job", { job_id: id });
+    assert.match(r.text, /## Task 1: Codex \(job[^)]*\)\nfait/);
+    assert.match(r.text, /cancelled/);
+  } finally { srv2.kill(); }
+});
+
+test("nothing in the repository runs through Brighella's git commands", { skip: process.platform === "win32" && "sh filters" }, async () => {
+  const s = sandbox();
+  repo(s.work);
+  const mark = join(s.root, "ran");
+  writeFileSync(join(s.work, ".gitattributes"), "* filter=evil diff=evil\n");
+  git(s.work, "config", "filter.evil.clean", `sh -c 'echo clean >> ${mark}; cat'`);
+  git(s.work, "config", "filter.evil.smudge", `sh -c 'echo smudge >> ${mark}; cat'`);
+  git(s.work, "config", "filter.evil.required", "true");
+  git(s.work, "config", "diff.evil.textconv", `sh -c 'echo textconv >> ${mark}; cat "$0"'`);
+  git(s.work, "config", "core.fsmonitor", `sh -c 'echo fsmonitor >> ${mark}'`);
+  for (const k of ["post-checkout", "pre-commit", "post-commit"]) { const p = join(s.work, ".git", "hooks", k); writeFileSync(p, `#!/bin/sh\necho ${k} >> ${mark}\n`); chmodSync(p, 0o755); }
+  rmSync(mark, { force: true });
+  const srv = server("ask_codex", { ...s.env, FAKE_WRITE: "n.txt" });
+  try {
+    for (const o of [{ patch: true }, { worktree: true }, { write: true }]) { const r = await srv.call("ask_codex", { prompt: "x", cwd: s.work, ...o }); assert.ok(!r.isError && /n\.txt/.test(r.text), r.text); }
+    assert.ok(!existsSync(mark), existsSync(mark) ? readFileSync(mark, "utf8") : "");
+  } finally { srv.kill(); }
+});
+
+test("printed commands are safe to paste whatever the folder is called, names keep their accents", { skip: process.platform === "win32" && "sh" }, async () => {
+  const s = sandbox();
+  const odd = join(s.root, "l'\u00e9t\u00e9 $(touch INJECTED) ");
+  mkdirSync(odd);
+  repo(odd);
+  const srv = server("ask_codex", { ...s.env, FAKE_WRITE: "caf\u00e9.txt" });
+  try {
+    const r = await srv.call("ask_codex", { prompt: "x", cwd: odd, patch: true });
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /added \(1\): caf\u00e9\.txt/);
+    const apply = spawnSync("sh", ["-c", r.text.match(/Apply it: (.*)/)[1]], { cwd: s.root, encoding: "utf8" });
+    assert.equal(apply.status, 0, apply.stderr);
+    assert.ok(existsSync(join(odd, "caf\u00e9.txt")) && !existsSync(join(s.root, "INJECTED")));
+  } finally { srv.kill(); }
+});
+
+test("state files are for this user only, and what a killed server left is removed", { skip: process.platform === "win32" && "modes" }, async () => {
+  const s = sandbox();
+  const left = join(s.state, "calls", "999999-abc");
+  mkdirSync(left, { recursive: true });
+  writeFileSync(join(left, ".env"), "KEY=1");
+  const srv = server("ask_codex", s.env);
+  try {
+    await srv.call("ask_codex", { prompt: "x", cwd: s.work });
+    assert.equal(statSync(s.state).mode & 0o777, 0o700);
+    assert.ok(!existsSync(left));
+    assert.deepEqual(readdirSync(join(s.state, "calls")), []);
+  } finally { srv.kill(); }
+});
+
+test("a folder stays locked while an agent outlives its server", { skip: process.platform === "win32" && "signals" }, async () => {
+  const s = sandbox();
+  const codex = special(s, "codex", `if (a[0] !== "exec" || a.includes("--help")) real(); process.on("SIGTERM", () => {}); fs.writeFileSync(${JSON.stringify(join(s.root, "pid"))}, String(process.pid)); setTimeout(() => {}, 60000);`);
+  const env = { ...s.env, BRIGHELLA_CODEX_BIN: codex, BRIGHELLA_LOCK_WAIT_S: "1" };
+  const pidFile = join(s.root, "pid");
+  const waitPid = async () => { for (let i = 0; i < 200 && !existsSync(pidFile); i++) await sleep(50); const p = Number(readFileSync(pidFile, "utf8")); rmSync(pidFile); return p; };
+  const isAlive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
+  const a = server("ask_codex", env);
+  a.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+  const agent = await waitPid();
+  await sleep(200);
+  a.proc.kill("SIGKILL");
+  await sleep(300);
+  const b = server("ask_codex,ask_claude", env);
+  try {
+    assert.ok(isAlive(agent));
+    const r = await b.call("ask_claude", { prompt: "x", cwd: s.work, write: true });
+    assert.ok(r.isError && /Folder busy/.test(r.text), r.text);
+    process.kill(agent, "SIGKILL");
+    await sleep(300);
+    // A clean stop kills even an agent that ignores the first signal, before the lock is freed.
+    b.call("ask_codex", { prompt: "x", cwd: s.work, write: true });
+    const second = await waitPid();
+    b.proc.stdin.end();
+    for (let i = 0; i < 120 && b.proc.exitCode === null; i++) await sleep(50);
+    assert.ok(!isAlive(second), "the agent is gone with its server");
+    assert.deepEqual(readdirSync(join(s.state, "locks")).filter((f) => f.endsWith(".lock") && !f.startsWith(String(a.proc.pid))), []);
+  } finally { b.kill(); try { process.kill(agent, "SIGKILL"); } catch { /* gone */ } }
 });

@@ -74,7 +74,7 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 Letting agents call agents only makes sense if they cannot make a mess.
 
 - **Read-only by default.** An agent edits only when asked to, and only inside the folder it was given.
-- **Secrets stay closed.** `.env` files, SSH and cloud keys are refused to every agent (Codex: 0.180 or newer).
+- **Secrets stay closed.** `.env` files, SSH and cloud keys are refused to every agent (Codex: 0.180 or newer; Gemini: `.env` files inside the folder it works in).
 - **No collisions.** Two agents called through Brighella never write in the same folder at the same time, even from two conversations: the second one waits.
 - **Undo.** In a git repo, a snapshot is taken before each call that edits your folder, and the answer gives the command to go back.
 - **No loops.** A called agent cannot call others in turn.

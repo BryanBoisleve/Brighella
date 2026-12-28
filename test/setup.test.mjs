@@ -165,3 +165,66 @@ test("setup ends with the steps left to the user, doctor checks that Codex trust
   assert.doesNotMatch(off.stdout.split("What is left for you to do:")[1], /\/hooks/, "no hook: nothing to trust");
   assert.doesNotMatch(doc("untrusted"), /lock hook/);
 });
+
+test("setup and uninstall keep everything the user added to config.toml after our tables", async () => {
+  const { removeCodexTables } = await import("../src/setup.mjs");
+  const ours = '[mcp_servers.brighella]\ncommand = "x"\n\n[mcp_servers.brighella.tools.ask_all] # ours\napproval_mode = "approve"\n\n';
+  const theirs = '[[skills.config]]\nname = "mine"\n\n[profiles.work] # note\nmodel = "y"\n\n[hooks.state."/a/b]c:pre_tool_use:0:0"]\nenabled = true\n\n[mcp_servers.brighella2]\ncommand = "z"\n';
+  assert.equal(removeCodexTables(ours + theirs), theirs);
+});
+
+test("a file that cannot be edited stops setup before anything changes; uninstall does the rest", () => {
+  const h = home();
+  const hooks = join(h.s.home, ".codex", "hooks.json");
+  writeFileSync(hooks, "{ // comment\n}");
+  const r = cli(h.env, "setup", "--hook");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr + r.stdout, /Nothing was changed[\s\S]*hooks\.json/);
+  assert.equal(readFileSync(h.tomlFile, "utf8"), h.toml);
+  assert.equal(readFileSync(h.settingsFile, "utf8"), h.settings);
+  writeFileSync(hooks, "\uFEFF{}"); // as PowerShell writes it
+  assert.equal(cli(h.env, "setup", "--hook").status, 0);
+  writeFileSync(h.settingsFile, "{ broken");
+  const u = cli(h.env, "uninstall");
+  assert.equal(u.status, 0, u.stderr);
+  assert.match(u.stdout, /could not be edited/);
+  assert.equal(readFileSync(h.tomlFile, "utf8"), h.toml, "Codex cleaned all the same");
+  assert.equal(readFileSync(h.agySettings, "utf8"), h.agySettingsText, "Antigravity too");
+});
+
+test("uninstall keeps files the user edited since, and works without its record", () => {
+  const h = home();
+  const hooks = join(h.s.home, ".codex", "hooks.json");
+  cli(h.env, "setup", "--hook");
+  writeFileSync(hooks, JSON.stringify({ ...JSON.parse(readFileSync(hooks, "utf8")), notes: {} }));
+  spawnSync(process.execPath, ["-e", "require('fs').rmSync(process.argv[1])", join(h.s.config, "install.json")]);
+  const u = cli(h.env, "uninstall");
+  assert.equal(u.status, 0, u.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(hooks, "utf8")), { notes: {} });
+  for (const f of [h.agyMcp, h.agySettings, h.tomlFile, h.settingsFile]) assert.doesNotMatch(readFileSync(f, "utf8"), /brighella/, f);
+});
+
+test("--only and --no-hook leave the other CLIs' hooks alone, --name=value works", () => {
+  const h = home();
+  const hooks = join(h.s.home, ".codex", "hooks.json");
+  cli(h.env, "setup", "--hook");
+  assert.equal(cli(h.env, "setup", "--only=claude", "--no-hook").status, 0);
+  assert.doesNotMatch(readFileSync(h.settingsFile, "utf8"), /brighella/);
+  assert.equal(cli(h.env, "setup").status, 0);
+  assert.match(readFileSync(hooks, "utf8"), /brighella/, "Codex keeps its hook");
+  assert.doesNotMatch(readFileSync(h.settingsFile, "utf8"), /brighella/, "Claude Code stays without");
+  cli(h.env, "setup", "--profile=careful");
+  assert.equal(cli(h.env, "config", "get", "allow_write").stdout.trim(), "false");
+  assert.match(cli(h.env, "setup", "--profile").stderr, /--profile expects a value/);
+});
+
+test("the servers get git, the user's PATH and the folders the user moved", () => {
+  const h = home();
+  const extra = join(h.s.root, "tools");
+  mkdirSync(extra);
+  cli({ ...h.env, PATH: `${extra}${process.platform === "win32" ? ";" : ":"}${h.env.PATH}` }, "setup");
+  const env = JSON.parse(readFileSync(h.agyMcp, "utf8")).mcpServers.brighella.env;
+  assert.ok(env.PATH.includes(extra));
+  assert.equal(env.CODEX_HOME, h.env.CODEX_HOME);
+  assert.equal(env.BRIGHELLA_CONFIG_DIR, h.s.config);
+});

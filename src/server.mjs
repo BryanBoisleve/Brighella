@@ -4,13 +4,13 @@ import { createInterface } from "node:readline";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BY_TOOL } from "./agents/index.mjs";
-import { prepare, start, getJob, pruneJobs, cancelAll, listJobs, formatJobList, UserError, agentBin, reviewPrompt } from "./run.mjs";
+import { prepare, start, getJob, pruneJobs, pruneCalls, cancelAll, listJobs, formatJobList, UserError, agentBin, reviewPrompt } from "./run.mjs";
 import { panel, swarm } from "./group.mjs";
 import { pruneWorktrees } from "./worktree.mjs";
 import { effective, AGENTS } from "./config.mjs";
 import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mjs";
-import { killAll, depth } from "./proc.mjs";
-import { spawnedDir, VERSION } from "./paths.mjs";
+import { killAll, anyRunning, depth } from "./proc.mjs";
+import { spawnedDir, VERSION, privateState } from "./paths.mjs";
 import { log } from "./log.mjs";
 
 export const ADAPTERS = BY_TOOL;
@@ -32,7 +32,7 @@ function agentTool(adapter) {
         properties: {
           prompt: { type: "string", description: `Full instructions for ${adapter.label}.` },
           cwd: { type: "string", description: "Absolute path of the working folder." },
-          write: { type: "boolean", description: "Allow editing files inside cwd (default false)." },
+          write: { type: "boolean", description: "Allow editing files inside cwd (default false, also when continuing a session)." },
           web_search: { type: "boolean", description: "Allow web search (default false)." },
           session_id: { type: "string", description: `Continue an earlier ${adapter.label} session.` },
           timeout_s: { type: "number", description: "Time limit in seconds, lock wait included (default and cap from settings)." },
@@ -49,7 +49,7 @@ function reviewTool(adapters) {
   return {
     name: "review_job",
     description: "Have an agent review, read-only, the changes a write call made (its diff against the checkpoint taken before it), before you keep them. " +
-      "By default the reviewer is a different agent from the author. The answer starts with KEEP, FIX or DISCARD, then the problems with file:line.",
+      "By default the reviewer is a different agent from the author, when there is one. The answer starts with KEEP, FIX or DISCARD, then the problems with file:line.",
     inputSchema: {
       type: "object",
       properties: {
@@ -154,6 +154,8 @@ const INSTRUCTIONS = [
 ].join("\n");
 
 function housekeeping() {
+  privateState();
+  pruneCalls();
   try {
     const { values } = effective(null);
     pruneJobs(values.retention_days);
@@ -195,8 +197,20 @@ export function serve(opts = {}) {
   const inflight = new Map(); // request id -> job
   const cancelled = new Set();
 
-  const shutdown = (code) => { cancelAll(); killAll(); releaseAllLocks(); setTimeout(() => process.exit(code), 200).unref(); };
-  process.on("exit", () => { killAll(); releaseAllLocks(); });
+  // The folders stay locked until the agents have really stopped. An agent that ignores the first
+  // signal is killed after 3 s.
+  let closing = false;
+  const shutdown = async (code) => {
+    if (closing) return;
+    closing = true;
+    cancelAll(); killAll();
+    for (const t0 = Date.now(); anyRunning() && Date.now() - t0 < 3000;) await new Promise((r) => setTimeout(r, 50));
+    if (anyRunning()) { killAll("SIGKILL"); await new Promise((r) => setTimeout(r, 200)); }
+    await new Promise((r) => setTimeout(r, 100)); // jobs write their last state
+    releaseAllLocks();
+    process.exit(code);
+  };
+  process.on("exit", () => { if (anyRunning()) killAll("SIGKILL"); releaseAllLocks(); });
   const signals = process.platform === "win32" ? ["SIGINT", "SIGBREAK", "SIGHUP"] : ["SIGTERM", "SIGINT", "SIGHUP"];
   for (const sig of signals) process.on(sig, () => shutdown(128));
 
@@ -286,7 +300,7 @@ export function serve(opts = {}) {
     if (!line.trim()) return;
     let msg;
     try { msg = JSON.parse(line); } catch { return send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "invalid JSON" } }); }
-    handle(msg);
+    handle(msg).catch((e) => log("error", { event: "handle", message: String(e?.message || e).slice(0, 300) }));
   });
   rl.on("close", () => shutdown(0)); // the client is gone: stop agents, free locks
 }

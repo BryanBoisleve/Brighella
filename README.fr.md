@@ -68,7 +68,7 @@ Dis-le simplement. Ton agent choisit le bon outil.
 Laisser des agents appeler des agents n'a de sens que s'ils ne peuvent pas tout casser.
 
 - **Lecture seule par défaut.** Un agent ne modifie que si on le lui demande, et seulement dans le dossier donné.
-- **Les secrets restent fermés.** Les fichiers `.env` et les clés SSH et cloud sont refusés à tous les agents (Codex : 0.180 ou plus récent).
+- **Les secrets restent fermés.** Les fichiers `.env` et les clés SSH et cloud sont refusés à tous les agents (Codex : 0.180 ou plus récent ; Gemini : les `.env` du dossier où il travaille).
 - **Pas de collision.** Deux agents appelés par Brighella n'écrivent jamais en même temps dans le même dossier, même depuis deux conversations : le second attend.
 - **Annulation.** Dans un dépôt git, un instantané est pris avant chaque appel qui modifie ton dossier, et la réponse donne la commande pour revenir en arrière.
 - **Pas de boucle.** Un agent appelé ne peut pas en appeler d'autres.

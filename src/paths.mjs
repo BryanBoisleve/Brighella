@@ -2,7 +2,7 @@
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, chmodSync } from "node:fs";
 
 export const NAME = "brighella";
 export const PKG_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +35,13 @@ export function stateDir() {
 export function dataDir() {
   return process.env.BRIGHELLA_DATA_DIR || defaultDirs().data;
 }
+// The state folder holds answers, diffs and copies of source code: for this user only.
+export function privateState() {
+  try { mkdirSync(stateDir(), { recursive: true, mode: 0o700 }); chmodSync(stateDir(), 0o700); } catch { /* best effort */ }
+}
+// Printed commands are meant to be pasted: single quotes, so that nothing in a folder name runs.
+export const shellQuote = (s, platform = process.platform) => (platform === "win32" ? `"${s}"` : `'${String(s).replace(/'/g, `'\\''`)}'`);
+export const callsDir = () => join(stateDir(), "calls");
 export const configFile = () => join(configDir(), "config.json");
 export const lockDir = () => join(stateDir(), "locks");
 export const jobsDir = () => join(stateDir(), "jobs");

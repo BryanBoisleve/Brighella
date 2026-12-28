@@ -37,7 +37,14 @@ Usage: brighella <command>
 `;
 
 function flag(args, name) { return args.includes(name); }
-function opt(args, name) { const i = args.indexOf(name); return i > -1 ? args[i + 1] : undefined; }
+function opt(args, name) {
+  const eq = args.find((a) => a.startsWith(`${name}=`)); // --only=claude
+  const i = args.indexOf(name);
+  if (!eq && i < 0) return undefined;
+  const v = eq ? eq.slice(name.length + 1) : args[i + 1];
+  if (!v || (!eq && v.startsWith("--"))) throw new ConfigError(`${name} expects a value`);
+  return v;
+}
 
 function listSettings(agent) {
   const agents = agent ? [agent] : AGENTS;

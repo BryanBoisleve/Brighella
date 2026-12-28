@@ -4,7 +4,7 @@
 // copy of the folder, made into a throwaway git repo so the diff comes from git too.
 import { mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, cpSync, existsSync, statSync, realpathSync, lstatSync, readlinkSync } from "node:fs";
 import { join, basename, dirname, resolve, relative, isAbsolute } from "node:path";
-import { stateDir, jobsDir } from "./paths.mjs";
+import { stateDir, jobsDir, shellQuote as q } from "./paths.mjs";
 import { git, gitTree, GIT_IDENTITY } from "./checkpoint.mjs";
 
 export const worktreesDir = () => join(stateDir(), "worktrees");
@@ -102,9 +102,9 @@ export function isolate(cwd, job, { keep = false, denyPaths = [] } = {}) {
 // What the agent changed in the isolated copy: { added, modified, deleted, stat, patch, patchFile, commit }.
 export function collect(iso, { message } = {}) {
   git(iso.wt, ["add", "-A"]);
-  const status = git(iso.wt, ["diff", "--cached", "--name-status", "--no-renames", iso.base]);
-  const stat = git(iso.wt, ["diff", "--cached", "--stat", iso.base]);
-  const patch = git(iso.wt, ["diff", "--cached", "--binary", "--no-color", iso.base], {}, { raw: true });
+  const status = git(iso.wt, ["diff", "--cached", "--name-status", "--no-ext-diff", "--no-textconv", "--no-renames", iso.base]);
+  const stat = git(iso.wt, ["diff", "--cached", "--stat", "--no-ext-diff", "--no-textconv", iso.base]);
+  const patch = git(iso.wt, ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", iso.base], {}, { raw: true });
   const out = { added: [], modified: [], deleted: [], stat, patch, patchFile: null, commit: null };
   for (const line of status.split("\n").filter(Boolean)) {
     const [code, ...rest] = line.split("\t");
@@ -140,8 +140,6 @@ export function discard(iso) {
   rmSync(metaOf(iso.job), { force: true });
 }
 
-const q = (s) => (process.platform === "win32" ? `"${s}"` : JSON.stringify(s));
-
 // Text for the answer's footer.
 export function formatIsolated(iso, c) {
   const n = c.added.length + c.modified.length + c.deleted.length;
@@ -153,11 +151,18 @@ export function formatIsolated(iso, c) {
   }
   return `${files}Worktree: ${iso.agentCwd} (branch ${iso.branch}${c.commit ? `, commit ${c.commit.slice(0, 10)}` : ""}). Your folder was not touched.` +
     (c.patchFile ? `\nApply into your folder: git -C ${q(iso.root)} apply ${q(c.patchFile)}\nOr take the commit: git -C ${q(iso.root)} cherry-pick ${iso.branch}` : "") +
+    (existsSync(join(iso.wt, ".gitmodules")) ? "\nNote: git submodules are empty in a worktree." : "") +
     `\nContinue there: same session_id with cwd=${iso.agentCwd} and write=true.` +
     `\nRemove it when done: git -C ${q(iso.root)} worktree remove ${q(iso.wt)}`;
 }
 
-// Worktrees older than retention_days are removed (their branches are kept).
+function lastUse(wt) {
+  let t = 0;
+  for (const p of [wt, join(wt, ".git")]) { try { t = Math.max(t, statSync(p).mtimeMs); } catch { /* gone */ } }
+  return t;
+}
+
+// Worktrees unused for retention_days are removed (their branches are kept).
 export function pruneWorktrees(retentionDays) {
   const min = Date.now() - retentionDays * 86_400_000;
   let files;
@@ -165,7 +170,11 @@ export function pruneWorktrees(retentionDays) {
   for (const f of files) {
     try {
       const m = JSON.parse(readFileSync(join(worktreesDir(), f), "utf8"));
-      if (m.created < min) discard(m);
+      // A patch copy whose call was interrupted is of no use after a day.
+      if (!m.keep) { if (m.created < Date.now() - 86_400_000) discard(m); continue; }
+      if (Math.max(m.created, lastUse(m.wt)) >= min) continue;
+      if (existsSync(m.wt) && git(m.wt, ["status", "--porcelain"])) continue; // uncommitted work: never deleted
+      discard(m);
     } catch { /* ignore */ }
   }
   // A folder without its record (crash during a patch call): remove it once old enough.

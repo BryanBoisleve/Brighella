@@ -3,8 +3,9 @@
 // tree are never touched), kept under refs/brighella/<job>. Elsewhere: a scan of mtimes and sizes.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, readdirSync, lstatSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, devNull } from "node:os";
 import { join, relative } from "node:path";
+import { shellQuote } from "./paths.mjs";
 
 const GIT_ID = {
   GIT_AUTHOR_NAME: "brighella", GIT_AUTHOR_EMAIL: "brighella@localhost",
@@ -14,11 +15,28 @@ const IGNORED = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__",
 const MAX_FILES = 50_000;
 
 export const GIT_IDENTITY = GIT_ID;
+// These git commands run outside the agent's sandbox, so nothing stored in the repository may run
+// through them: no hooks, no fsmonitor, no signing, and no filter defined in the repository's own
+// .git/config, which an agent could have written. Filters of the user's global config
+// (git-lfs) still work.
+const SAFE = ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false"];
+const NO_FILES = new Set(["rev-parse", "update-ref", "for-each-ref", "branch", "commit-tree"]); // any other may run a filter, even write-tree
+function repoFilters(cwd, args) {
+  if (NO_FILES.has(args[0])) return [];
+  const r = spawnSync("git", ["config", "--list", "--show-scope", "--name-only", "-z", "--includes"], { cwd, encoding: "utf8" });
+  const out = [];
+  const parts = (r.stdout || "").split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const m = ["local", "worktree"].includes(parts[i]) && parts[i + 1].match(/^filter\.(.+)\.(clean|smudge|process|required)$/);
+    if (m) out.push("-c", `filter.${m[1]}.${m[2]}=${m[2] === "required" ? "false" : ""}`);
+  }
+  return out;
+}
 // raw=true: stdout as is (diffs: trailing spaces on the last line matter).
 export function git(cwd, args, env, { raw = false } = {}) {
-  const r = spawnSync("git", args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const r = spawnSync("git", [...SAFE, ...repoFilters(cwd, args), ...args], { cwd, env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (r.error || r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || String(r.error)).trim()}`);
-  return raw ? r.stdout : r.stdout.trim();
+  return raw ? r.stdout : r.stdout.replace(/(\r?\n)+$/, ""); // not trim(): a folder name may end with a space
 }
 
 export function gitTree(root) {
@@ -50,6 +68,22 @@ function scan(cwd) {
   return files;
 }
 
+// Files git ignores are not in the snapshot. Their size and date tell whether the agent touched
+// them (no undo). null: too many to look at.
+function ignoredFiles(cwd) {
+  let list;
+  try { list = git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {}, { raw: true }).split("\0").filter(Boolean); } catch { return null; }
+  list = list.filter((f) => !f.split("/").some((d) => IGNORED.has(d)));
+  if (list.length > MAX_FILES) return null;
+  const out = new Map();
+  for (const f of list) { try { const s = lstatSync(join(cwd, f)); out.set(f, `${s.mtimeMs}:${s.size}`); } catch { /* vanished */ } }
+  return out;
+}
+
+const undoCommand = (snap, rel) => `git -C ${shellQuote(snap.root)} restore --source=${snap.sha} --worktree -- ${shellQuote(rel)}`;
+// The undo command alone, when the changes cannot be listed.
+export const undoOf = (snap) => (snap?.kind === "git" ? undoCommand(snap, (snap.prefix || "").replace(/\/$/, "") || ".") : null);
+
 export function snapshot(cwd, job, retentionDays = 30) {
   let root = null;
   try { root = git(cwd, ["rev-parse", "--show-toplevel"]); } catch { /* not a repo or no git */ }
@@ -63,7 +97,7 @@ export function snapshot(cwd, job, retentionDays = 30) {
       // with a short (RUNNER~1) or long name, so path.relative() is not reliable.
       let prefix = "";
       try { prefix = git(cwd, ["rev-parse", "--show-prefix"]); } catch { /* repo root */ }
-      return { kind: "git", root, cwd, sha, tree, prefix };
+      return { kind: "git", root, cwd, sha, tree, prefix, ignored: ignoredFiles(cwd) };
     } catch (e) { return { kind: "none", reason: e.message }; }
   }
   const files = scan(cwd);
@@ -89,8 +123,8 @@ export function changes(snap) {
     const { tree } = gitTree(snap.root);
     const prefix = (snap.prefix || "").replace(/\/$/, "");
     const rel = prefix || ".";
-    const status = git(snap.root, ["diff", "--name-status", "--no-renames", snap.tree, tree, "--", rel]);
-    const stat = git(snap.root, ["diff", "--stat", snap.tree, tree, "--", rel]);
+    const status = git(snap.root, ["diff", "--name-status", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", rel]);
+    const stat = git(snap.root, ["diff", "--stat", "--no-ext-diff", "--no-textconv", snap.tree, tree, "--", rel]);
     const out = { added: [], modified: [], deleted: [], stat };
     for (const line of status.split("\n").filter(Boolean)) {
       const [code, ...rest] = line.split("\t");
@@ -98,8 +132,10 @@ export function changes(snap) {
       const p = prefix && full.startsWith(`${prefix}/`) ? full.slice(prefix.length + 1) : full;
       (code[0] === "A" ? out.added : code[0] === "D" ? out.deleted : out.modified).push(p);
     }
-    const q = (s) => (process.platform === "win32" ? `"${s}"` : JSON.stringify(s));
-    out.undo = `git -C ${q(snap.root)} restore --source=${snap.sha} --worktree -- ${q(rel)}` +
+    const before = snap.ignored, after = before && ignoredFiles(snap.cwd);
+    out.ignored = !before || !after ? null
+      : [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
+    out.undo = undoCommand(snap, rel) +
       (out.added.length ? "  (then delete the added files)" : "");
     return out;
   }
@@ -116,10 +152,11 @@ export function changes(snap) {
 export function formatChanges(c) {
   if (!c) return "";
   const n = c.added.length + c.modified.length + c.deleted.length;
-  if (!n) return "Files changed: none.";
+  const ig = c.ignored?.length ? `\nAlso changed, ignored by git, so not in the undo (${c.ignored.length}): ${c.ignored.slice(0, 20).join(", ")}${c.ignored.length > 20 ? ", ..." : ""}` : "";
+  if (!n) return `Files changed: none${ig ? " in git's view" : ""}.${ig}`;
   const list = (label, a) => (a.length ? `${label} (${a.length}): ${a.slice(0, 50).join(", ")}${a.length > 50 ? ", ..." : ""}\n` : "");
   return `Files changed: ${n}\n` + list("added", c.added) + list("modified", c.modified) + list("deleted", c.deleted) +
-    (c.undo ? `Undo: ${c.undo}` : "No git repo: no automatic undo.");
+    (c.undo ? `Undo: ${c.undo}` : "No git repo: no automatic undo.") + ig;
 }
 
 // Unified diff between the snapshot and the folder now (new files included), for a review.
@@ -129,7 +166,7 @@ export function diffText(snap, maxChars = 200_000) {
   try {
     const { tree } = gitTree(snap.root);
     const rel = (snap.prefix || "").replace(/\/$/, "") || ".";
-    const d = git(snap.root, ["diff", "--no-color", "--no-renames", snap.tree, tree, "--", rel], {}, { raw: true });
+    const d = git(snap.root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", snap.tree, tree, "--", rel], {}, { raw: true });
     return d.length > maxChars ? `${d.slice(0, maxChars)}\n[diff truncated at ${maxChars} characters]` : d;
   } catch { return null; }
 }

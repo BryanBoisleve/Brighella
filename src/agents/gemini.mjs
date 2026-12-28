@@ -136,6 +136,8 @@ export default {
   },
 
   build(o, caps) {
+    // Without these the limits would silently not apply.
+    if (!caps.settings || (o.write && !caps.sandbox)) throw new Error(`this Antigravity CLI has no ${caps.settings ? "--sandbox" : "--settings"} option, so Brighella cannot restrict it. Update it.`);
     const args = ["--print", o.prompt, "--output-format", "stream-json"];
     if (caps.settings) args.push("--settings", JSON.stringify(sessionSettings(o)));
     if (caps.sandbox && o.write) args.push("--sandbox");
