@@ -27,7 +27,7 @@ npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
 npx brighella@latest doctor    # check that everything is in place
 ```
 
-`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.1.1`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.2.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -124,6 +124,7 @@ More tools, in every server:
   - `mode="race"`: all start at once (at most `max_parallel`), the first good answer wins, the others are stopped. With `patch=true`, the first diff wins. The stopped agents still used some quota.
   - `mode="debate"`: 2 to 4 agents answer, then each reads the others' answers and says what it keeps or changes. `rounds` is 2 (default) or 3. It costs agents x rounds calls.
   - `mode="jury"`: 2 to 4 agents answer (or make a patch, with `patch=true`), then mark each other's answers from 0 to 10 for being correct, complete and simple, without knowing who wrote what. An agent's mark for itself is not counted. Brighella computes the ranking and says when it is a tie. It costs agents x 2 calls.
+  - `mode="research"`: 2 to 4 agents search the web, each without seeing the others, then one writes a single report: the answer, what several confirmed, what they disagree on, what is not verified, the sources. Brighella then lists the addresses, says which agents gave each one, and flags those of the report that no search gave. That tells you who cited a source, not that it is right. It costs one call per agent, plus one, and needs `allow_web_search`.
   - `mode="relay"`: steps in order, each one reading the results before it. By default plan, code, review; or give `steps`, 2 to 6 of `{ agent, prompt, role?, level?, write?, pause? }`, where `agent` can be `"auto"`. In a git repo the steps share a worktree on a branch of its own. A failed step stops the relay and keeps what was done. To approve the plan, or to go on after a stop: see [Relays that wait](#relays-that-wait).
 - `run_recipe(name, input?, cwd)`: see [Recipes](#recipes).
 - `review_job(job_id, reviewer?, focus?)`: another agent reviews, read-only, what an earlier write, patch or worktree job changed, and answers KEEP, FIX or DISCARD with the problems at file:line. By default the reviewer is not the author. `review_by` does the same automatically, right after the write.
@@ -162,13 +163,14 @@ brighella bench add --prompt "Where is the cache cleared?" --kind question --exp
 brighella bench run                       # every task, on every agent: the number of calls is shown first
 brighella bench run fix-dates --agents codex,gemini --level deep
 brighella bench                           # tasks and results. Also: show, remove, results --json
+brighella bench history                   # how the results change over time (--json)
 ```
 
 - `add` takes the request of an earlier job and the code it started from (its commit is kept until `remove`). For a read-only job, whose code is not recorded, that is the folder as it is now: name another start with `--commit`. **Keep as a test** on the watch page does the same, without a test command.
 - With `--test`, the command decides: exit code 0 passes. It runs on the starting code first: when it already passes there, cannot run or hits its time limit, the task is left out and no call is made. `--protect` puts files back as they were before the test, so that no agent passes by changing them. A test command needs `bench_commands=true` and your approval in the terminal: read [SECURITY.md](../SECURITY.md#the-bench-and-its-test-commands) first.
 - Without `--test`, another agent checks each `--expect` point. A point it could not check is not a pass.
 - An agent that runs out of time or changes nothing fails the task. One that is out of quota is not counted.
-- One result counts per agent and task, the last one. Changing a task drops its old results. A run makes at most `bench_max_calls` calls (30), checks included.
+- One result counts per agent and task, the last one. `bench history` shows the earlier ones too: the success of each run, and the model used. Two runs are compared only on the tasks both had, unchanged since. Changing a task drops its old results. A run makes at most `bench_max_calls` calls (30), checks included.
 - No agent can start the bench: it is only in the terminal and on the watch page.
 
 `ask_auto` leaves out the agents that are off, that lead, that cannot do the task, or that are known to be out of quota. It then compares the others on the bench tasks of this `kind`, or on the whole bench, or on reviews and `expect` points of the last 90 days. It uses the first of these where two agents have at least 3 results each (for the bench: on the same tasks), and prefers the faster one when they are equal. An agent with fewer results ranks in the middle: after a good one, before one that mostly fails. Without enough results it keeps the usual order and says so. The next agents take over on a quota error. No model is called to choose, and `preview` shows the choice. A handful of results is a hint, not a proof: the counts are always given.
@@ -205,6 +207,7 @@ A recipe is a call prepared once.
 | `build-and-check` | A relay: plan, code, review. |
 | `second-opinion` | A debate on a decision. |
 | `find-bug` | Several agents look for the cause of a bug, and a jury ranks their answers. |
+| `research` | Several agents search the web, and one writes a single report with the sources. |
 
 Use `/brighella:recipe` in Claude Code, ask your agent for it, or run `brighella run <name> "what it is about"` in a terminal. `brighella recipes` lists them, `brighella recipes <name>` shows one.
 
@@ -270,9 +273,31 @@ Open a job to see its answer, its changes, its steps (**Play** runs through them
 - **Apply the change** of a patch or worktree job, and **Undo the change**. Both are refused, without touching any file, when these files have changed since.
 - **Replay** it with the same agent or another one, at another level. You see the preview first. A call that edited files is replayed as a patch.
 - **Keep as a test** adds the job to the [bench](#bench-and-automatic-choice).
+- **Good** / **Bad** gives your own opinion, as `brighella rate <job_id> good|bad|clear` does. It replaces the automatic review of that job in the counts and in `ask_auto`. No agent can rate.
 - **On your own tasks** counts, per agent and model, races and juries won, reviews that ended with KEEP, FIX or DISCARD, points of `expect` met, and changes applied. With few cases it says little: the counts are always shown.
 
 A job started from the page runs inside `brighella watch`: stopping it with Ctrl+C stops the job.
+
+### Chat
+
+The **Chat** tab of the watch page shows the conversations of each CLI on this machine: Claude Code, Codex, Antigravity, Vibe, Grok and Copilot, those that are turned on. The page asks before it reads them the first time (`chat`). Conversations of the websites (chatgpt.com, claude.ai, gemini.google.com) are not there.
+
+- **It is one conversation, not a copy.** What you write in the CLI appears on the page after a few seconds. What you write on the page is there when you open the conversation in the CLI again: **Copy the command** gives you the command (for PowerShell on Windows).
+- **One window at a time.** While the conversation is open in a terminal, the page shows it but does not write in it. When Brighella cannot tell (on Windows, for some CLIs), it asks you. Codex can keep a conversation for a few minutes after you close it. If something was added since you looked, the message is not sent and the page shows what is new.
+- **Rights.** The AI can read the folder of the conversation, not edit it, unless you tick **Can edit files**. The limits are those of any call (`deny_paths`, `max_effort`, calls per hour...), and the footer of the answer gives the command to undo. The project memory and `short_answers` are not added: the AI gets your words only.
+- **Continue with another AI** starts a new conversation there with what you and the first AI said, without what its tools returned. You first see the size and the provider that will receive it, with a warning if something looks like a key. Above 300,000 bytes, the middle is left out and the page says how many messages. It also says when an entry was too large to be read. The first conversation does not change.
+- Nothing is sent, so no quota is used, before you press **Send**.
+
+| CLI | On the page | Good to know |
+|---|---|---|
+| Claude Code | read, continue, new | A conversation started on the page is not in the list of `/resume`: use the command. |
+| Codex | read, continue, new | Brighella lowers the rights for its message, then puts back the conversation's own settings. If that fails, the page says so and tries again at its next start. A conversation that uses a permission profile of yours can only be read and passed on. One started on the page may be filed by Codex with those of programs: use the command. |
+| Antigravity | read, continue, new | |
+| Vibe | read, continue, new | The model is the one of your Vibe settings. |
+| Copilot | read, continue, new | |
+| Grok | read, new | Your own Grok conversations can be read and passed on, not continued: Grok keeps the rights they were created with. Those started on the page stay on the page. |
+
+Conversations started by programs, Brighella's calls included, are hidden until you ask for them. The format of these files belongs to each CLI and can change: a conversation Brighella cannot read is not shown as if it were complete.
 
 `brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
 
@@ -372,6 +397,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `keep_prompts` | `true` | Keep what each job was asked, to replay it. Deleted after `retention_days`. |
 | `notify` | `false` | A desktop notification when a job of more than a minute ends (Windows: as a toast; Linux: needs `notify-send`). |
 | `open_dashboard` | `once` | The watch page opens by itself: `once` ever, `always` (first call of each session) or `never`. |
+| `chat` | `ask` | The [chat](#chat) of the watch page: `ask` (the page asks you first), `on` or `off`. |
 | `bench_commands` | `false` | Let `brighella bench` run the test commands you wrote and approved. |
 | `bench_max_calls` | `30` | Most calls of one bench run, checks included. |
 | `memory_suggest` | `false` | Let agents suggest a line for the [project memory](#project-memory). |

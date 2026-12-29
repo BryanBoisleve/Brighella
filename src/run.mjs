@@ -45,11 +45,11 @@ export const cancelFileOf = (id) => join(jobsDir(), `${id}.cancel`);
 export function saveMeta(job) {
   try {
     mkdirSync(jobsDir(), { recursive: true });
-    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid } = job;
+    const { id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title, mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid, fromChat } = job;
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid, pid: process.pid, footer: job.footer }), { mode: 0o600 });
+      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid, fromChat, pid: process.pid, footer: job.footer }), { mode: 0o600 });
     renameSync(t, f);
   } catch { /* best effort */ }
 }
@@ -120,7 +120,8 @@ function checkRate(agent, maxHour, maxDay) {
 export const promptLimit = (platform = process.platform) => (platform === "win32" ? 24_000 : platform === "darwin" ? 600_000 : 120_000);
 
 // inWorktree: a relay already works in a worktree of its own.
-export function prepare(adapter, a, { inWorktree = false } = {}) {
+// chat: a message of the user from the watch page, in a conversation shared with their CLI.
+export function prepare(adapter, a, { inWorktree = false, chat = false } = {}) {
   const { values: cfg, problems } = effective(adapter.id);
   // A limit the user set and that cannot be read must not quietly become the default.
   if (problems.length) {
@@ -156,7 +157,9 @@ export function prepare(adapter, a, { inWorktree = false } = {}) {
     throw new UserError(`This ${adapter.label} session was started with write=true in ${sessionDir}. Continue it with that cwd.`);
   // Codex keeps the rights a session was created with, whatever is asked when it is continued
   // (checked live), so a call that did not ask for write must not continue a write session.
-  if (a.session_id && adapter.resumeKeepsWrite && !a.write) {
+  // From the page the conversation may be the user's own: chats.mjs checks that the permission
+  // profile, which does apply to a continued session, is there.
+  if (a.session_id && adapter.resumeKeepsWrite && !a.write && !(chat && adapter.profileOnResume)) {
     if (sessionDir) throw new UserError(`This ${adapter.label} session was started with write=true, and ${adapter.label} keeps that right when a session is continued. Pass write=true to continue it, or start a new session to stay read-only.`);
     if (!writeSessionDir(`${adapter.id}:read`, a.session_id))
       throw new UserError(`Brighella does not know this ${adapter.label} session (started elsewhere, or too old), so it cannot tell whether it may write. Start a new session, or pass write=true.`);
@@ -220,7 +223,7 @@ export function prepare(adapter, a, { inWorktree = false } = {}) {
   if (!a.preview) checkRate(adapter.id, cfg.max_calls_per_hour, cfg.max_calls_per_day);
 
   return {
-    expect, maxTries, images, waitOnQuota, short, memory, suggests,
+    chat, expect, maxTries, images, waitOnQuota, short, memory, suggests,
     adapter, cfg, cwd, write, webSearch, background, effort, timeoutMs, bin, depth: d, patch, worktree,
     reviewBy, fallback: fallback.filter((x) => x !== adapter.id),
     sessionId: a.session_id || null,
@@ -255,7 +258,7 @@ export function start(p, { onProgress, group } = {}) {
   const id = newJobId();
   const job = {
     id, agent: p.adapter.id, kind: "agent", status: "running", started: Date.now(), background: p.background, cancelRequested: false,
-    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group, chosen: p.chosen,
+    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group, chosen: p.chosen, fromChat: !!p.chat || undefined,
     mode: p.patch ? "patch" : p.worktree ? "worktree" : p.write ? "write" : "read",
   };
   let proc = null;
@@ -363,9 +366,9 @@ export function verdictOf(text) {
   return String(text || "").trim().split("\n", 1)[0].match(/\b(KEEP|FIX|DISCARD)\b/)?.[1] || null;
 }
 // For the ranking in `usage` and in the watch page.
-export function noteVerdict(author, model, text) {
+export function noteVerdict(author, model, text, job) {
   const verdict = verdictOf(text);
-  if (verdict) log("info", { event: "verdict", agent: author, model, verdict });
+  if (verdict) log("info", { event: "verdict", agent: author, model, job, verdict });
 }
 
 async function runReview(p, job, { diff, files, cwd, leftMs }) {
@@ -380,7 +383,7 @@ async function runReview(p, job, { diff, files, cwd, leftMs }) {
   try {
     const text = await child.done;
     const body = bareAnswer(text);
-    noteVerdict(p.adapter.id, job.model, body);
+    noteVerdict(p.adapter.id, job.model, body, job.id);
     return `## Review by ${reviewer.label} (job ${child.id})\n${body}`;
   } catch (e) {
     return `## Review by ${reviewer.label} (job ${child.id})\n(failed: ${String(e.message).slice(0, 500)})`;
@@ -424,7 +427,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     const deadline = t0 + p.timeoutMs;
     if (budget < 5_000) throw new Error(`No time left after waiting ${Math.round(waited / 1000)} s for the folder.`);
     const o = {
-      prompt: p.prompt, cwd: workCwd, write: p.write, webSearch: p.webSearch, sessionId: p.sessionId,
+      chat: p.chat, prompt: p.prompt, cwd: workCwd, write: p.write, webSearch: p.webSearch, sessionId: p.sessionId,
       effort: p.effort, subagents: p.subagents, model: p.model, outFile, outDir: join(tmp, "out"),
       denyPaths: [...cfg.deny_paths, pageFile()], strictRead: cfg.strict_read, maxBudgetUsd: cfg.max_budget_usd,
       maxTurns: cfg.max_turns, timeLimitS: budget / 1000 - 5,
@@ -549,6 +552,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
 // One run of the CLI. o.sessionId continues a session.
 async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }) {
   const { adapter, cfg } = p;
+  o.bin = p.bin;
   const args = adapter.build(o, caps);
   // Shown while it runs as it was asked, then as the CLI reports it. null: the CLI's own default.
   job.level = p.level;
@@ -556,7 +560,7 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   job.model = p.model || adapter.defaultModel?.() || null;
   job.effort = adapter.effortUsed ? adapter.effortUsed(o, caps) : caps.effort === false ? null : p.effort;
   saveMeta(job);
-  const toArchive = o.sessionId ? !!adapter.beforeResume?.(p.bin, o.sessionId, caps) : cfg.archive_sessions;
+  const toArchive = o.sessionId ? !!adapter.beforeResume?.(p.bin, o.sessionId, caps) : cfg.archive_sessions && !p.chat; // the user's own list keeps the conversations of the page
   const env = { ...process.env, ...(adapter.env?.(o) || {}), BRIGHELLA_DEPTH: String(p.depth + 1), BRIGHELLA_JOB: job.id };
   delete env.CLAUDECODE; // a nested `claude -p` refuses to start otherwise
 
@@ -564,9 +568,11 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   const t0 = Date.now(), budget = deadline - t0;
   if (budget < 1_000) throw new Error("No time left in this call: use a longer timeout_s, or background=true.");
   const st = { sessionId: o.newSessionId || o.sessionId || null, final: "", usage: null, error: null, write: o.write, outDir: o.outDir };
+  let told = !p.chat?.onSession;
+  const tell = () => { if (told || !st.sessionId) return; try { p.chat.onSession(st.sessionId, job); told = true; } catch (e) { log("error", { event: "chat", job: job.id, error: e.message }); } };
   const proc = runProcess(p.bin, args, {
     cwd: o.cwd, env, timeoutMs: budget,
-    onLine: (line) => { const m = adapter.parse(line, st); if (m) onProgress(m); },
+    onLine: (line) => { const m = adapter.parse(line, st); tell(); if (m) onProgress(m); },
   });
   setProc(proc);
   onPid(proc.pid);
@@ -575,6 +581,7 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   const r = await proc.done;
   r.ms = Date.now() - t0;
   adapter.afterRun?.(st, r);
+  tell();
   if (st.model) job.model = st.model;
   if (st.effort) job.effort = st.effort;
   if (toArchive && st.sessionId) adapter.archive?.(p.bin, st.sessionId, caps);

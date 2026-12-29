@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sandbox, server, fake } from "./helpers.mjs";
+import { sandbox, server, fake, special } from "./helpers.mjs";
 import grok, { denyEntries, profiles } from "../src/agents/grok.mjs";
 import copilot, { denyRules } from "../src/agents/copilot.mjs";
 
@@ -135,4 +135,28 @@ test("Copilot is refused when it cannot be restricted, and its deny rules cover 
   const ssh = join(homedir(), ".ssh");
   assert.deepEqual(denyRules(["~/.ssh/**", "**/.env", "*.pem"]), [ssh, `${ssh}/**`, "**/.env", ".env", "*.pem", "**/*.pem"]);
   assert.ok(existsSync(fake("copilot")));
+});
+
+test("Copilot: an effort only with a named model, its automatic choice refuses one", () => {
+  const caps = { tools: true, denyTool: true, noTemp: true, json: true, noMcp: true, effort: true };
+  const args = (o) => copilot.build({ prompt: "x", cwd: "/tmp", denyPaths: [], ...o }, caps).includes("--reasoning-effort");
+  assert.equal(args({ effort: "low" }), false);
+  assert.equal(args({ effort: "low", model: "auto" }), false);
+  assert.equal(args({ effort: "high", model: "gpt-x" }), true);
+  assert.equal(copilot.effortUsed({ effort: "low" }, caps), null);
+});
+
+test("Grok: an expired sign-in is renewed before the call, and one that cannot be is said at once", { skip: win }, async () => {
+  const s = sandbox(), home = join(s.root, "user-grok"), auth = join(home, "auth.json"), at = (ms) => JSON.stringify({ x: { expires_at: new Date(Date.now() + ms).toISOString() } });
+  mkdirSync(home, { recursive: true });
+  const bin = special(s, "grok", `if (a[0] === "models") { fs.appendFileSync(process.env.RENEWED, "x"); if (process.env.CAN_RENEW) fs.writeFileSync(process.env.GROK_AUTH, ${JSON.stringify(at(3_600_000))}); } else real();`);
+  const env = { ...grokEnv(s), BRIGHELLA_GROK_BIN: bin, RENEWED: join(s.root, "renewed"), GROK_AUTH: auth };
+  const ask = async (extra) => { const srv = server("ask_grok", { ...env, ...extra }); try { return await srv.call("ask_grok", { prompt: "x", cwd: s.work }); } finally { srv.kill(); } };
+  writeFileSync(auth, at(3_600_000));
+  assert.match((await ask({})).text, /grok-done/);
+  assert.equal(existsSync(env.RENEWED), false, "still valid: nothing more is run");
+  writeFileSync(auth, at(-1000));
+  assert.match((await ask({})).text, /sign-in has expired[\s\S]*grok login/);
+  assert.match((await ask({ CAN_RENEW: "1" })).text, /grok-done/);
+  assert.equal(readFileSync(env.RENEWED, "utf8"), "xx");
 });

@@ -27,6 +27,11 @@ export const BUILT_IN = {
     tool: "ask_team",
     args: { mode: "debate", level: "deep", prompt: "{{input}}" },
   },
+  "research": {
+    description: "Several agents search the web, one writes a report with the sources and what is disputed.",
+    tool: "ask_team",
+    args: { mode: "research", level: "standard", prompt: "{{input}}" },
+  },
   "find-bug": {
     description: "Each agent looks for the cause of a bug, then they score each other's answers.",
     tool: "ask_team",

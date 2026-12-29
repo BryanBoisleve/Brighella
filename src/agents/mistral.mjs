@@ -12,6 +12,7 @@
 //     kept; VIBE_* environment variables are dropped.
 import { spawnSyncBin } from "../proc.mjs";
 import { stateDir } from "../paths.mjs";
+import { vibeSessions } from "../chat-sources.mjs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, isAbsolute } from "node:path";
@@ -72,8 +73,9 @@ export function vibeConfig(userText, o) {
     'outside_workdir = "deny"',
     "enable_mcp = false",
     "enable_connectors = false",
-    "enable_subagents = false",
-    "enable_background_processes = false",
+    // Vibe opens a session again only with the settings it was made with: in a conversation shared
+    // with the user's Vibe these two stay as Vibe has them, and their tools are off (see build).
+    ...(o.chat ? userText.split(/^\s*\[/m)[0].split("\n").filter((l) => /^\s*enable_(subagents|background_processes)\s*=\s*(true|false)\s*(#.*)?$/.test(l)) : ["enable_subagents = false", "enable_background_processes = false"]),
     "bypass_tool_permissions = false",
     "enable_auto_approve = false",
     "enable_auto_update = false",
@@ -81,7 +83,7 @@ export function vibeConfig(userText, o) {
     ...top,
     "",
     "[session_logging]",
-    `save_dir = ${t(join(vibeHome(), "sessions"))}`,
+    `save_dir = ${t(o.chat ? vibeSessions() : join(vibeHome(), "sessions"))}`,
     "",
     ...SHELLS.flatMap((x) => tool(x, "never")),
     ...FILE_TOOLS.flatMap((x) => tool(x, x === "read_file" || o.write ? "always" : "never", [`denylist = ${t(deny)}`])),
@@ -169,6 +171,8 @@ export default {
       const off = [...SHELL_TOOLS, ...(o.write ? [] : WRITE_TOOLS), ...(o.webSearch ? [] : WEB_TOOLS)];
       for (const t of off) args.push("--disabled-tools", t);
     }
+    // A shared conversation: nothing but these tools exists, subagents and background jobs included.
+    if (o.chat) for (const t of ["read_file", ...(o.write ? WRITE_TOOLS : []), ...(o.webSearch ? WEB_TOOLS : [])]) args.push("--enabled-tools", t);
     if (caps.outputDir && o.outDir) args.push("--output-dir", o.outDir);
     // Vibe takes these two for a new session only. "medium" is left to the model's own default:
     // some Mistral models refuse that level.
@@ -215,6 +219,7 @@ export default {
     return null;
   },
 
+  async models() { return [...readFileSync(join(userVibeHome(), "config.toml"), "utf8").matchAll(/^\s*alias\s*=\s*"([^"]+)"/gm)].map((m) => m[1]); },
   // Not in the output: the model of the user's Vibe config.
   defaultModel() {
     try { return readFileSync(join(userVibeHome(), "config.toml"), "utf8").match(/^active_model\s*=\s*"([^"]+)"/m)?.[1] || null; } catch { return null; }

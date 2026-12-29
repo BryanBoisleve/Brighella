@@ -74,6 +74,7 @@ export default {
   tool: "ask_codex",
   binName: "codex",
   resumeKeepsWrite: true,
+  profileOnResume: true, // checked live with 0.180, on conversations started with every right
   binSetting: "codex_bin",
   envBin: "BRIGHELLA_CODEX_BIN",
   // Enforced through a Codex permission profile when the installed Codex supports them (0.180+).
@@ -155,6 +156,37 @@ export default {
     return spawnSyncBin(bin, ["unarchive", id], { stdio: "ignore", timeout: 20_000 }).status === 0;
   },
   archive(bin, id, caps) { if (caps.archive) spawnSyncBin(bin, ["archive", id], { stdio: "ignore", timeout: 20_000 }); },
+  async models() { return JSON.parse(readFileSync(join(codexHome(), "models_cache.json"), "utf8")).models.filter((m) => m.visibility === "list").map((m) => m.slug); },
+  // Gives a conversation the settings it had: s { sandbox, approvalPolicy, approvalsReviewer, model,
+  // effort }. Through Codex's own server, which writes them down without asking a model.
+  restoreSettings(bin, id, s, spawnBin) {
+    return new Promise((resolve, reject) => {
+      const c = spawnBin(bin, ["app-server"], { stdio: ["pipe", "pipe", "ignore"] });
+      const end = (e) => { clearTimeout(timer); if (e) { c.kill(); reject(e); } else c.stdin.end(); };
+      const timer = setTimeout(() => end(new Error("Codex did not answer")), 30_000);
+      const ask = (m) => c.stdin.write(`${JSON.stringify(m)}\n`);
+      let text = "", ok = false;
+      c.on("error", end);
+      c.stdin.on("error", () => {});
+      c.on("close", () => { clearTimeout(timer); if (ok) resolve(); else reject(new Error("Codex stopped before the end")); });
+      c.stdout.setEncoding("utf8");
+      c.stdout.on("data", (d) => {
+        const lines = (text += d).split("\n");
+        text = lines.pop();
+        for (const l of lines) {
+          let m;
+          try { m = JSON.parse(l); } catch { continue; }
+          if (m.id === 1 && m.result) {
+            ask({ method: "initialized" });
+            ask({ id: 2, method: "thread/resume", params: { threadId: id, excludeTurns: true, sandbox: s.sandbox, ...(s.approvalPolicy ? { approvalPolicy: s.approvalPolicy } : {}),
+              ...(s.approvalsReviewer ? { approvalsReviewer: s.approvalsReviewer } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { config: { model_reasoning_effort: s.effort } } : {}) } });
+          } else if (m.id === 2 && m.result) { ok = true; end(); }
+          else if (m.error && (m.id === 1 || m.id === 2)) end(new Error(m.error.message || "refused by Codex"));
+        }
+      });
+      ask({ id: 1, method: "initialize", params: { clientInfo: { name: "brighella", version: "1" }, capabilities: { experimentalApi: true } } });
+    });
+  },
   openArgs(o, caps) { return ["resume", o.sessionId, ...(caps.permissionProfiles ? profileArgs(o.write, o.denyPaths, o.strictRead) : ["-s", o.write ? "workspace-write" : "read-only"])]; },
 
   afterRun(st) {

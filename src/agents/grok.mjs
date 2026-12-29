@@ -26,6 +26,18 @@ export const grokHome = () => join(stateDir(), "grok-home");
 const userHome = () => process.env.GROK_HOME || join(homedir(), ".grok");
 const authPath = () => process.env.GROK_AUTH_PATH || join(userHome(), "auth.json");
 
+// The sign-in lasts a few hours, and Grok cannot renew it from inside the sandbox: it would wait five
+// minutes, then fail. An expired one is renewed first by the user's own Grok, with a command that
+// asks no model.
+const expired = () => {
+  try { const l = Object.values(JSON.parse(readFileSync(authPath(), "utf8"))).map((x) => Date.parse(x?.expires_at)).filter(Number.isFinite); return l.length > 0 && Math.max(...l) < Date.now() + 60_000; } catch { return false; }
+};
+export function renewSignIn(bin) {
+  if (!expired()) return;
+  spawnSyncBin(bin, ["models"], { stdio: "ignore", timeout: 20_000, cwd: homedir() });
+  if (expired()) throw new Error("the Grok sign-in has expired and could not be renewed. Run `grok login` in a terminal.");
+}
+
 // deny_paths -> entries of a Grok profile. Relative patterns apply at any depth.
 export function denyEntries(denyPaths, platform = process.platform) {
   const out = [];
@@ -132,6 +144,7 @@ export default {
   },
 
   env(o) {
+    if (o.bin) renewSignIn(o.bin);
     const home = grokHome(), f = join(home, "sandbox.toml");
     let { text } = profiles(o.denyPaths, o.cwd);
     mkdirSync(home, { recursive: true, mode: 0o700 });

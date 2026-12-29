@@ -74,6 +74,7 @@ export const SCHEMA = {
   memory_suggest:     { type: "bool", default: false, scope: "global", desc: "Let the agents suggest a line for the project memory. Nothing is used before you accept it." },
   keep_prompts:       { type: "bool", default: true, scope: "global", desc: "Keep what was asked with each job, on this machine only, so that the watch page can replay it." },
   notify:             { type: "bool", default: false, scope: "global", desc: "Desktop notification when a job longer than a minute ends." },
+  chat:               { type: "enum", values: ["ask", "on", "off"], default: "ask", scope: "global", desc: "The chat of the watch page, which reads the conversations of your CLIs and continues them: ask (the page asks you first), on, off." },
   open_dashboard:     { type: "enum", values: ["once", "always", "never"], default: "once", scope: "global", desc: "The watch page opens by itself: once ever, at the first call; at the first call of each session; or never." },
   output_max_chars:   { type: "int", min: 1000, default: 60000, desc: "Longest answer returned at once; the rest is read with get_job offset." },
   retention_days:     { type: "int", min: 1, default: 30, desc: "Days to keep job outputs, session records and checkpoints." },

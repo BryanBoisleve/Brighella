@@ -25,7 +25,9 @@ Usage: brighella <command>
                      Go on by hand with the session of a call, in the agent's own CLI (Codex: read-only unless --write).
   run <recipe> ["what it is about"] [--level quick|standard|deep]
                      Run a recipe in the current folder and print the answer.
-  bench              Your own tasks, given again to each agent: which one does them best. add, run, show, remove, results.
+  bench              Your own tasks, given again to each agent: which one does them best. add, run, show, remove, results, history.
+  rate <job> good|bad|clear
+                     Your own opinion of a finished job. It counts in the choice of ask_auto, in place of the reviews of that job.
   resume <job> ["what you say"] [--plan file]
                      Go on with a relay that waits for you, or that stopped. --plan: your version of its last step.
   memory             What every agent is told about the project of the current folder. add, edit, forget, accept, reject.
@@ -198,6 +200,7 @@ export async function main(argv) {
       }
       case "memory": { const { memory } = await import("./memory.mjs"); return await memory(args); }
       case "digest": { const { digest } = await import("./digest.mjs"); return digest(args); }
+      case "rate": { const { rate } = await import("./ratings.mjs"); return console.log(rate(args[0], args[1])); }
       case "bench": { const { bench } = await import("./bench-cli.mjs"); return await bench(args); }
       case "recipes": {
         const { listRecipes, recipe } = await import("./recipes.mjs");
