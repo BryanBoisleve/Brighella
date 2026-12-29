@@ -76,11 +76,11 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 - **Recipes:** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, or your own in a small JSON file.
 - **The right model for each task:** `quick`, `standard` or `deep` sets the model and effort, and every answer shows what was used.
 - **Roles:** `reviewer`, `security`, `tester`, `skeptic` and more, or your own in a text file.
-- **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`.
+- **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`, `/brighella:watch`.
 - **Three ways to edit:** in your folder with an undo command, as a patch, or on a separate git branch.
 - **Cross review:** on demand, after every change of an agent, or after every turn of Claude Code itself (`setup --auto-review`).
 - **Images:** show a screenshot or a mockup to Codex, Claude, Mistral, Grok or Copilot.
-- **A page to follow it all:** `brighella watch` shows each step, replays a job with another agent, applies or undoes a patch in one click, and compares the agents on your own tasks, as charts or tables. `brighella digest` sums up the week.
+- **A page to follow it all:** `brighella watch` shows each step, replays a job with another agent, applies or undoes a patch in one click, and compares the agents on your own tasks, as charts or tables. It opens by itself once, at your first call; later, `/brighella:watch`. `brighella digest` sums up the week.
 - **Quota care:** a preview before sending, short answers, a fallback agent, or a job that waits for the quota to come back.
 - **Your limits:** calls per hour and per day, reasoning effort, tasks at once, forbidden paths.
 - **Light:** no dependencies, no server to host, no account to create.

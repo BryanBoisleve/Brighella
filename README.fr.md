@@ -70,11 +70,11 @@ Dis-le simplement. Ton agent choisit le bon outil.
 - **Recettes :** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, ou les tiennes dans un petit fichier JSON.
 - **Le bon modèle pour chaque tâche :** `quick`, `standard` ou `deep` fixe le modèle et l'effort, et chaque réponse indique ce qui a servi.
 - **Rôles :** `reviewer`, `security`, `tester`, `skeptic` et d'autres, ou les tiens dans un fichier texte.
-- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`.
+- **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`, `/brighella:watch`.
 - **Trois façons de modifier :** dans ton dossier avec une commande d'annulation, en patch, ou sur une branche git à part.
 - **Relecture croisée :** à la demande, après chaque modification d'un agent, ou après chaque tour de Claude Code lui-même (`setup --auto-review`).
 - **Images :** montre une capture ou une maquette à Codex, Claude, Mistral, Grok ou Copilot.
-- **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et compare les agents sur tes propres tâches, en graphiques ou en tableaux. `brighella digest` résume la semaine.
+- **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et compare les agents sur tes propres tâches, en graphiques ou en tableaux. Elle s'ouvre toute seule une fois, à ton premier appel ; ensuite, `/brighella:watch`. `brighella digest` résume la semaine.
 - **Quota ménagé :** un aperçu avant l'envoi, des réponses courtes, un agent de secours, ou un job qui attend le retour du quota.
 - **Tes limites :** appels par heure et par jour, effort de réflexion, tâches simultanées, chemins interdits.
 - **Léger :** aucune dépendance, aucun serveur à héberger, aucun compte à créer.

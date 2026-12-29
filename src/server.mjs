@@ -15,6 +15,7 @@ import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mj
 import { killAll, anyRunning, depth } from "./proc.mjs";
 import { spawnedDir, VERSION, privateState } from "./paths.mjs";
 import { log } from "./log.mjs";
+import { openByItself, openOnRequest } from "./dashboard.mjs";
 
 export const ADAPTERS = BY_TOOL;
 // Tools every server adds to the agent tools it exposes.
@@ -159,7 +160,7 @@ function toolList(adapters) {
     {
       name: "list_jobs",
       description: "Running and recent jobs of every conversation on this machine.",
-      inputSchema: { type: "object", properties: { limit: num("Default 20.") } },
+      inputSchema: { type: "object", properties: { limit: num("Default 20."), open_page: bool("Open the watch page in the user's browser. Only when they ask to see it.") } },
     },
     {
       name: "get_job",
@@ -192,7 +193,7 @@ const INSTRUCTIONS = [
   "- role=<name>: a ready-made brief before the prompt. review_by=<agent>: the diff goes to another agent for review. images=[paths]: screenshots or mockups.",
   "- fallback=[...]: other agents to try on a quota error; wait_on_quota=true (with background=true): wait for the quota instead.",
   "- short=true: a summary, the rest with get_job. preview=true: what would be sent, for the user to approve.",
-  "Long work: background=true, then get_job with wait_s. The user can follow, replay and apply jobs with `brighella watch`.",
+  "Long work: background=true, then get_job with wait_s. The user can follow, replay and apply jobs on the watch page: list_jobs open_page=true opens it when they ask.",
   "Prefer patch=true or review_by when the change matters; never pass secrets in prompts.",
 ].join("\n");
 
@@ -270,10 +271,12 @@ export function serve(opts = {}) {
       const { values } = effective(null);
       return getJob(a, values.output_max_chars);
     }
+    if (params.name === "list_jobs" && a.open_page === true) return openOnRequest();
     if (params.name === "list_jobs") return formatJobList(listJobs({ limit: Math.min(Math.max(Number(a.limit) || 20, 1), 200) }));
     const r = launch(adapters, params.name, a, { onProgress });
     if (r.text !== undefined) return r.text;
-    if (r.background) return `Started ${r.what} job ${r.job.id} in the background${r.detail}. Read it with get_job job_id="${r.job.id}" (wait_s to wait, cancel=true to stop), or follow it with \`brighella watch\`.`;
+    openByItself();
+    if (r.background) return `Started ${r.what} job ${r.job.id} in the background${r.detail}. Read it with get_job job_id="${r.job.id}" (wait_s to wait, cancel=true to stop), or the user can follow it on the watch page (list_jobs open_page=true opens it).`;
     inflight.set(id, r.job);
     try { return r.prefix + await r.job.done; } finally { inflight.delete(id); }
   }

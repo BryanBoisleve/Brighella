@@ -20,6 +20,7 @@ Usage: brighella <command>
                      Calls, failures, timeouts, quota errors, durations, tokens and cost per agent, from the local log (default: 30 days).
   watch [--port N] [--no-open]
                      Local page with every job (all conversations): steps, answers, diffs to apply or undo, replay, ranking and usage.
+                     It opens by itself once, at your first call (setting: open_dashboard).
   open <job> [--write]
                      Go on by hand with the session of a call, in the agent's own CLI (Codex: read-only unless --write).
   run <recipe> ["what it is about"] [--level quick|standard|deep]
@@ -219,12 +220,27 @@ export async function main(argv) {
       case "stats": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "watch": {
         const { startWatch } = await import("./watch.mjs");
-        const port = Number(opt(args, "--port") || 0);
-        const w = await startWatch({ port, open: !flag(args, "--no-open") });
+        const { firstTime, forgetPage, onePage, openBrowser, runningPage, savePage } = await import("./dashboard.mjs");
+        const port = Number(opt(args, "--port") || 0), auto = flag(args, "--auto"), asked = flag(args, "--asked"), open = !flag(args, "--no-open");
+        firstTime(); // the user knows the page now
+        // One page for everybody, unless a port or a page without a browser is asked for.
+        const begin = async () => { const x = await startWatch({ port, open, auto: auto && !asked }); savePage(x); return x; };
+        let w = await onePage(begin);
+        if (!w && open && !port) {
+          const live = await runningPage();
+          if (live) {
+            const link = await live.link(auto && !asked);
+            if (link) openBrowser(link);
+            console.log(`Brighella watch is already running: ${live.url}`);
+            return;
+          }
+        }
+        w ||= await startWatch({ port, open, auto: auto && !asked }); // its own page: the shared one keeps its place
         // Replayed jobs run in this process: stop their agents and free their folders on the way out.
-        const { cancelAll } = await import("./run.mjs");
+        const { cancelAll, listJobs } = await import("./run.mjs");
         const { killAll, anyRunning } = await import("./proc.mjs");
         const { releaseAllLocks } = await import("./lock.mjs");
+        process.on("exit", forgetPage);
         let closing = false;
         const stop = async () => {
           if (closing) return;
@@ -237,6 +253,20 @@ export async function main(argv) {
           process.exit(0);
         };
         for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, stop);
+        if (auto) {
+          // Nobody started it by hand: it ends by itself, ten checks in a row without a tab that asks
+          // for anything, and without a job started from the page. Checks and not minutes: after the
+          // computer slept, the tab gets the time to ask again.
+          const every = Number(process.env.BRIGHELLA_WATCH_CHECK_MS) || 60_000;
+          let seen = w.asked(), idle = 0;
+          setInterval(() => {
+            const busy = w.asked() !== seen || anyRunning() || listJobs({ limit: Infinity, all: true }).some((j) => j.status === "running" && j.pid === process.pid);
+            seen = w.asked();
+            idle = busy ? 0 : idle + 1;
+            if (idle >= 10) stop();
+          }, every);
+          return;
+        }
         console.log(`Brighella watch: ${w.url}\nOpen it in your browser (the token in the URL is needed). Ctrl+C to stop.`);
         return;
       }

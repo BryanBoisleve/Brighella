@@ -12,7 +12,7 @@ import { which } from "../src/proc.mjs";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-live-")));
 const env = {
-  ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state"),
+  ...process.env, BRIGHELLA_OPEN_DASHBOARD: "never", BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state"),
   BRIGHELLA_CLAUDE_MODEL: process.env.LIVE_CLAUDE_MODEL || "haiku", BRIGHELLA_CODEX_EFFORT: "low", BRIGHELLA_GEMINI_EFFORT: "low",
 };
 for (const k of ["BRIGHELLA_CODEX_BIN", "BRIGHELLA_CLAUDE_BIN", "BRIGHELLA_GEMINI_BIN", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB", "CLAUDECODE"]) delete env[k];

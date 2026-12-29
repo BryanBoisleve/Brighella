@@ -169,7 +169,7 @@ Optional real check, a few seconds of quota: in a CLI that has Brighella, ask "U
 - Update: run `npx -y brighella@latest setup --yes` again (settings are kept), or `git pull` in a git clone. Then do step 6 again: with npx the hook's path changes with the version, so Codex asks to trust it again.
 - The commands below are written `brighella ...`: without a global install, use `npx -y brighella@latest ...`.
 - A CLI installed later: sign in to it, and the other CLIs offer it at their next start (no setup needed for that). Run `setup` again to make the new CLI a master too, and after raising `max_timeout_s`.
-- Watch jobs live: `brighella watch` (a local page to follow, stop and replay jobs, and apply their changes). Usage numbers: `brighella usage`.
+- Watch jobs live: a local page to follow, stop and replay jobs, and apply their changes. It opens by itself once, at the first call; later, `/brighella:watch` in Claude Code or `brighella watch`. At each session or never: `brighella config set open_dashboard always` or `never`. Usage numbers: `brighella usage`.
 - Security questions again: `brighella config security`.
 - Settings, any time, no restart: `brighella config` (interactive), `brighella config list`, `brighella config set <key> <value>`. With an npx install, call it as `node ~/.local/share/brighella/<version>/bin/brighella.mjs config` (Windows: `node "$env:LOCALAPPDATA\brighella\versions\<version>\bin\brighella.mjs" config`) or `npx -y brighella@latest config`.
 - Remove everything: `npx -y brighella@latest uninstall` (restores the edited files; the settings file is kept).

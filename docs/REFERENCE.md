@@ -27,7 +27,7 @@ npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
 npx brighella@latest doctor    # check that everything is in place
 ```
 
-`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.1.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.1.1`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -249,6 +249,7 @@ Yours go in `~/.config/brighella/recipes/<name>.json` (Windows: `%APPDATA%\brigh
 | `/brighella:patch [agent] <task>` | A change as a diff, applied only after your yes. |
 | `/brighella:split <tasks>` | Splits the work between the agents. |
 | `/brighella:jobs` | What is running, finished or failed. |
+| `/brighella:watch` | Opens the page that shows what the agents do. |
 
 Watch and measure:
 
@@ -260,6 +261,8 @@ brighella resume <job_id> # go on with a relay
 brighella open <job_id>  # go on by hand with the session of a call, in the agent's own CLI
 ```
 
+The page opens by itself once, at the first call that starts an agent. After that, use `/brighella:watch`, ask your agent to open the Brighella page, or run `brighella watch`. To have it at each session, or never, set `open_dashboard` or use the choice at the bottom of the page. Every conversation shares one page. The one that opened by itself stops after about ten minutes without a tab, unless a job started from it is still running; a tab left open says "Not connected" then.
+
 On the page of `brighella watch`, **Show charts** draws the calls per day, the success, speed and tokens of each agent, and the bench. Point at a bar, or reach it with the Tab key, for its numbers. Relays that wait for you are at the top; the bench and the project memory are at the bottom.
 
 Open a job to see its answer, its changes, its steps (**Play** runs through them) and what it was asked. From there:
@@ -269,7 +272,7 @@ Open a job to see its answer, its changes, its steps (**Play** runs through them
 - **Keep as a test** adds the job to the [bench](#bench-and-automatic-choice).
 - **On your own tasks** counts, per agent and model, races and juries won, reviews that ended with KEEP, FIX or DISCARD, points of `expect` met, and changes applied. With few cases it says little: the counts are always shown.
 
-A job started from the page runs inside `brighella watch`: closing it stops the job.
+A job started from the page runs inside `brighella watch`: stopping it with Ctrl+C stops the job.
 
 `brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
 
@@ -368,6 +371,7 @@ A key without prefix applies to every agent; `codex.<key>`, `claude.<key>`, `gem
 | `auto_review_per_day` | `20` | Most automatic reviews in a day. |
 | `keep_prompts` | `true` | Keep what each job was asked, to replay it. Deleted after `retention_days`. |
 | `notify` | `false` | A desktop notification when a job of more than a minute ends (Windows: as a toast; Linux: needs `notify-send`). |
+| `open_dashboard` | `once` | The watch page opens by itself: `once` ever, `always` (first call of each session) or `never`. |
 | `bench_commands` | `false` | Let `brighella bench` run the test commands you wrote and approved. |
 | `bench_max_calls` | `30` | Most calls of one bench run, checks included. |
 | `memory_suggest` | `false` | Let agents suggest a line for the [project memory](#project-memory). |

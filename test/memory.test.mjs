@@ -91,6 +91,7 @@ test("digest: causes, comparison with the days before, and nothing concluded fro
   assert.match(out, /Codex does worse than the 7 days before: 50% of calls ended well, 100% then/);
   assert.match(out, /Claude +0 of 3 ended well \(1 quota, 2 failed otherwise\)/);
   assert.ok(!/- Claude/.test(out), "three calls prove nothing");
+  assert.match(out, /ask_auto cannot compare your agents yet: it takes 3 results for two of them \(now Codex 0, Claude 0\)/);
   assert.equal(JSON.parse(cli(s.env, "digest", "--days", "30", "--json").stdout).calls, 15);
   assert.match(cli(sandbox().env, "digest").stdout, /No calls/);
   assert.equal(cli(s.env, "digest", "--days", "x").status, 1);
