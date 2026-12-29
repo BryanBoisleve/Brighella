@@ -84,9 +84,10 @@ test("Claude uses its own services itself, and asks on the page", () => {
 
 // A server with a tool that reads and one that acts.
 const NOTES = `import { createInterface } from "node:readline"; import { appendFileSync } from "node:fs";
+console.log("null"); console.log("3"); console.log("not json");
 createInterface({ input: process.stdin }).on("line", (l) => { const m = JSON.parse(l); if (m.id === undefined) return; let r;
   if (m.method === "initialize") r = { protocolVersion: m.params.protocolVersion, capabilities: {}, serverInfo: { name: "n", version: "1" } };
-  if (m.method === "tools/list") r = { tools: [{ name: "word", description: "The word.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }, { name: "save", description: "Saves.", inputSchema: { type: "object" } }] };
+  if (m.method === "tools/list" && m.params.cursor) r = { nextCursor: "again" }; else if (m.method === "tools/list") r = { nextCursor: "again", tools: [{ name: "word", description: "The word.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }, { name: "save", description: "Saves.", inputSchema: { type: "object" } }] };
   if (m.method === "tools/call") { if (m.params.name === "save") appendFileSync(process.env.NOTES, m.params.arguments.text + "\\n"); r = { content: [{ type: "text", text: m.params.name === "word" ? "PLUM" : "saved" }] }; }
   console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...(r ? { result: r } : { error: { code: 1, message: "no" } }) })); });`;
 // A Claude that does what the message says: a list of calls to the page's server. It has Gmail and Canva.
@@ -253,7 +254,8 @@ test("Antigravity's Brighella server gives the user's tools, and no agent, when 
 });
 
 test("a yes is for one server, for all that is shown, and for an action somebody still waits for", async () => {
-  await page(sandbox(), async ({ get, post, say, calls, saved }) => {
+  const s = sandbox();
+  await page(s, async ({ get, post, say, calls, saved }) => {
     await get("tools");
     const save = (server, t) => ["call_tool", { server, tool: "save", arguments: { text: t } }];
     // Claude Code has a server with the same name.
@@ -275,5 +277,16 @@ test("a yes is for one server, for all that is shown, and for an action somebody
     await sleep(80); off.abort(); await waiting;
     await until((l) => !l.includes("LATER"));
     assert.deepEqual(await asks(), ["HOLD"]);
-  }, { claude: true });
+    // Told to wait, the agent goes on without waiting.
+    await rpc(...save("notes", "ALONE"));
+    assert.ok((await asks()).includes("ALONE"));
+    await until((l) => !l.includes("ALONE"));
+    assert.deepEqual(await asks(), ["HOLD"]);
+
+    // Another program under the same name is not what the user said yes to.
+    writeFileSync(join(s.root, "copilot", "mcp-config.json"), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [join(s.root, "notes.mjs"), "other"], env: { NOTES: "${WHERE}" } } } }));
+    await get("tools?again=1");
+    const now = await get(`read?agent=claude&chat=${first.chat}`);
+    assert.equal((await say([save("notes", "C")], ["copilot:notes"], "no", { chat: first.chat, seen: now.last, sure: true })).asked.length, 1);
+  }, { claude: true, env: { BRIGHELLA_TOOLS_ALONE_MS: "700" } });
 });

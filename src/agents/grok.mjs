@@ -46,7 +46,7 @@ export function denyEntries(denyPaths, platform = process.platform) {
     if (!p) continue;
     if (p.startsWith("~/") || isAbsolute(p)) {
       const dir = p.replace(/\/\*\*$/, "");
-      // On Linux Grok creates what a missing exact entry names: only list what exists.
+      // On Linux Grok creates what a missing exact entry of a profile names: only list what exists.
       if (platform === "linux" && !/[*?[]/.test(dir) && !existsSync(dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir)) continue;
       out.push(dir);
     } else out.push(p.startsWith("**/") ? p : `**/${p}`);
@@ -130,7 +130,7 @@ export default {
     if (plain) for (const d of open) args.push("--deny", `Read(${d}/**)`, "--deny", `Grep(${d}/**)`, ...(o.write ? ["--deny", `Edit(${d}/**)`] : []));
     if (o.webSearch) args.push("--allow", "WebSearch", "--allow", "WebFetch"); else args.push("--disable-web-search");
     // The user's own conversation runs in the sandbox it was made with: what ours refuses is refused by rule.
-    if (o.chat?.own) for (const p of denyEntries(o.denyPaths)) for (const x of p.startsWith("**/") || /[*?[]/.test(p) ? [p] : [p, `${p}/**`]) { const abs = x.startsWith("~/") ? join(homedir(), x.slice(2)) : x; for (const k of ["Read", "Grep", "Edit"]) args.push("--deny", `${k}(${abs})`); }
+    if (o.chat?.own) for (const p of denyEntries(o.denyPaths, "rules")) for (const x of p.startsWith("**/") || /[*?[]/.test(p) ? [p] : [p, `${p}/**`]) { const abs = x.startsWith("~/") ? join(homedir(), x.slice(2)) : x; for (const k of ["Read", "Grep", "Edit"]) args.push("--deny", `${k}(${abs})`); }
     // The process reads the sign-in, the tools must not.
     for (const d of new Set([dirname(authPath()), grokHome()])) args.push("--deny", `Read(${d}/**)`, "--deny", `Grep(${d}/**)`, "--deny", `Edit(${d}/**)`);
     args.push("--deny", "Bash", ...(o.chat?.tools ? ["--allow", "MCPTool(*)"] : ["--deny", "MCPTool(*)"])); // ours is the only server of this GROK_HOME; a wrong name must be an error, not a question that ends the run

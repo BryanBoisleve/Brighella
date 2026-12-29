@@ -90,7 +90,7 @@ The **Chat** tab reads the conversations your CLIs keep on this machine, and can
 **Use my tools and skills** lets the AI act outside the folder, with your MCP servers. It is off for each new conversation, and gives only what you tick.
 
 - The agents reach the page at `/mcp` on 127.0.0.1, with a key made for one message, which stops working when the message ends. A request from a web page is refused. The key is passed in a private file or an environment variable, never on a command line.
-- A tool that its server does not declare as read-only waits for your yes on the page, with what it will be given. Brighella believes this declaration: only tick servers you trust. An action the agent has stopped waiting for is dropped, not done later.
+- A tool that its server does not declare as read-only waits for your yes on the page, with what it will be given. Brighella believes this declaration: only tick servers you trust. An action the agent has stopped waiting for is dropped, not done later. A yes for a conversation is for that tool of that server, as it is set up now.
 - Read what you accept. A page or a mail the AI has read can contain instructions meant to make it use your tools, and **Allow in this conversation** covers the next uses of that tool, whatever they contain.
 - The servers run with your rights, as they do in your CLIs, not in the sandbox of the agent. Brighella never offers itself as a tool there.
 - Brighella does not read, copy or pass on any sign-in kept by a CLI. The services you signed in to through Claude Code are used by Claude Code. It then asks through the page, unless your own Claude Code settings already allow the tool; the settings of the project are not loaded.

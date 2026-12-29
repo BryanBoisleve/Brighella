@@ -14,9 +14,9 @@ async function readAnswer(res, f) {
     if (!stream) continue;
     const events = text.replace(/\r\n?/g, "\n").split("\n\n");
     text = events.pop();
-    for (const e of events) { const data = e.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n"); if (data && f(JSON.parse(data))) return; }
+    for (const e of events) { const data = e.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n"); const m = data && JSON.parse(data); if (m && typeof m === "object" && f(m)) return; }
   }
-  if (!stream && text.trim()) for (const m of [JSON.parse(text)].flat()) if (f(m)) return;
+  if (!stream && text.trim()) for (const m of [JSON.parse(text)].flat()) if (m && typeof m === "object" && f(m)) return;
 }
 
 function overHttp(s) {
@@ -59,6 +59,7 @@ function overStdio(s, cwd) {
     for (const l of lines) {
       let m;
       try { m = JSON.parse(l); } catch { continue; }
+      if (!m || typeof m !== "object") continue;
       if (m.method && m.id !== undefined) c.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: m.id, ...(m.method === "ping" ? { result: {} } : { error: { code: -32601, message: "not offered here" } }) })}\n`);
       else if (waiting.has(m.id)) { waiting.get(m.id).ok(m); waiting.delete(m.id); }
     }
@@ -78,8 +79,11 @@ function overStdio(s, cwd) {
 }
 
 // s: { url, headers } or { command, args, env, cwd }
-export async function connect(s, cwd) {
+// off: ends it at any time, while it starts too.
+export async function connect(s, cwd, off) {
+  if (off?.aborted) throw new Error("closed");
   const way = s.url ? overHttp(s) : overStdio(s, cwd);
+  off?.addEventListener("abort", way.close, { once: true });
   let n = 0;
   const ask = async (method, params, ms) => {
     const m = await way.ask({ jsonrpc: "2.0", id: ++n, method, params }, ms);
@@ -90,9 +94,14 @@ export async function connect(s, cwd) {
   try {
     await ask("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "brighella", version: VERSION } }, START_MS);
     await way.ask({ jsonrpc: "2.0", method: "notifications/initialized" }, START_MS);
-    const tools = [];
-    let cursor;
-    do { const r = await ask("tools/list", cursor ? { cursor } : {}, START_MS); tools.push(...(r.tools || [])); cursor = r.nextCursor; } while (cursor && tools.length < 2_000);
-    return { tools, call: (name, args) => ask("tools/call", { name, arguments: args || {} }, CALL_MS), close: way.close };
+    const tools = [], seen = new Set();
+    for (let cursor; ;) {
+      const r = await ask("tools/list", cursor ? { cursor } : {}, START_MS);
+      if (Array.isArray(r.tools)) tools.push(...r.tools.filter((t) => typeof t?.name === "string"));
+      cursor = r.nextCursor;
+      if (!cursor || seen.has(cursor) || seen.size >= 50) break;
+      seen.add(cursor);
+    }
+    return { tools, call: (name, args) => ask("tools/call", { name, arguments: args || {} }, CALL_MS) };
   } catch (e) { way.close(); throw e; }
 }

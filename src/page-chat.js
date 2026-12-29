@@ -136,9 +136,14 @@ async function readChat(first, keep) { // keep: the settings of its first messag
   drawBar(); drawChat();
   if (first) toEnd();
 }
+// What is being written stays with its conversation. A new one has no AI yet: its text follows the user.
+const drafts = new Map(), draftOf = () => (C.chat ? C.agentOfChat + " " + C.chat.id : "new");
 async function openChat(id) {
   C.view++;
+  drafts.set(draftOf(), $("cText").value);
+  C.agentOfChat = C.agent;
   Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null, sure: false });
+  $("cText").value = drafts.get(draftOf()) || ""; grow();
   cSay(""); drawForm(); drawList(); drawBar(); drawChat(); if (narrow()) side(false);
   if (id) await readChat(true); else choose(null);
 }
@@ -153,7 +158,9 @@ async function followJob() {
   C.after = got.status === "done" ? got.footer : "";
   const sent = C.pending; C.pending = null;
   if (!C.chat && got.chat) C.chat = { id: got.chat };
+  const view = C.view;
   if (C.chat) await readChat(!C.chat.messages, true).catch((e) => cSay(esc(e.message), "failed"));
+  if (C.view !== view) return loadList(); // the user is in another conversation by now
   if (got.status !== "done") {
     cSay(esc(got.status === "cancelled" ? "Stopped." : got.error.split("\n\n---\n")[0].slice(0, 1500) || "It ended without an answer (" + got.status + ")."), got.status === "cancelled" ? "" : "failed");
     // Nothing got in the conversation: the message goes back in the box.
@@ -164,13 +171,13 @@ async function followJob() {
 async function sendIt(sure) {
   const text = $("cText").value, c = C.chat;
   if (!text.trim() || C.job || C.sending) return;
-  const view = C.view;
+  const view = C.view, draft = draftOf();
   if (sure) C.sure = true; // for as long as this conversation is shown
   C.sending = true; cSay(""); drawBar();
   try {
     const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure: sure || C.sure, model: c && agentOf(C.agent).fixedModel ? "" : $("cModel").value, effort: $("cEffort").value, cwd: $("cDir").value, write: $("cRights").value === "write", web: $("cWeb").checked, tools: toolsOn() });
+    if (C.view !== view) { if (drafts.get(draft) === text) drafts.delete(draft); return; }
     if ($("cText").value === text) { $("cText").value = ""; grow(); } // not what was typed meanwhile
-    if (C.view !== view) return;
     Object.assign(C, { job: { id: job, started: Date.now() }, pending: { text, seen: c?.last }, after: "" });
     drawBar(); drawChat(); toEnd();
   } catch (e) {

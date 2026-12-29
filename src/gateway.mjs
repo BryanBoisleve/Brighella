@@ -1,7 +1,7 @@
 // "Use my tools" in the chat: every AI reaches the MCP servers and the skills of all the others through
 // one MCP server, which is the watch page itself. For one message at a time: a key that dies with it,
 // the servers the user ticked and no other. What is not known to only read waits for the user's yes.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { connect } from "./mcp-client.mjs";
 import { claudePrefix, servers, skillContents, skillFile, skills } from "./my-tools.mjs";
@@ -20,6 +20,7 @@ const env = (k, d) => Number(process.env[k]) || d;
 export const PATIENCE_S = 900;
 const sliceOf = (g) => env("BRIGHELLA_TOOLS_SLICE_MS", ["gemini", "mistral"].includes(g.agent) ? 40_000 : (PATIENCE_S - 60) * 1000);
 const ANSWER_MS = env("BRIGHELLA_TOOLS_ANSWER_MS", 600_000); // for the user to say yes or no
+const ALONE_MS = env("BRIGHELLA_TOOLS_ALONE_MS", 120_000);
 const TEXT = 100_000;
 
 let address = null;
@@ -49,7 +50,7 @@ const text = (t, isError = false) => ({ content: [{ type: "text", text: t.length
 export function grant(adapters, { agent, session, picked, cwd }) {
   if (!address) throw new UserError("The page is not ready.");
   const chosen = picked.filter((x) => x !== "skills").map((id) => known.list.find((s) => s.id === id && !s.off) || (() => { throw new UserError("The list of your tools has changed. Look at it again."); })());
-  const g = { token: randomBytes(24).toString("hex"), agent, label: adapters.find((x) => x.id === agent)?.label || agent, adapters, cwd, job: null, closed: false,
+  const g = { token: randomBytes(24).toString("hex"), agent, label: adapters.find((x) => x.id === agent)?.label || agent, adapters, cwd, job: null, closed: false, off: new AbortController(),
     // Two servers with one name: each says which CLI it comes from.
     direct: chosen.filter((s) => !s.claude).map((s, _, l) => (l.filter((x) => x.name === s.name).length > 1 ? { ...s, name: `${s.name} (${s.from})` } : s)), viaClaude: chosen.filter((s) => s.claude), skills: picked.includes("skills"),
     asks: new Map(), running: new Map(), clients: new Map(), jobs: new Set(), ok: new Set((session && always.get(`${agent} ${session}`)) || []) };
@@ -71,15 +72,18 @@ function close(g) {
   g.closed = true;
   grants.delete(g.token);
   for (const a of g.asks.values()) a.done("no");
-  for (const c of g.clients.values()) c.then((x) => x.close(), () => {});
+  g.off.abort(); // its servers
+  for (const op of g.running.values()) clearTimeout(op.alone);
   for (const j of g.jobs) j.cancel();
 }
 
 // ---------- asking the user ----------
 
+// The server the user said yes to: another command or address under the same name is another one.
+const same = (s) => createHash("sha256").update(JSON.stringify([s.id, s.command, s.args, s.env, s.cwd, s.url, s.headers])).digest("hex");
 function ask(g, server, tool, args, gone) {
   if (g.parent) return ask(g.parent, server, tool, args, gone);
-  const key = JSON.stringify([server.id, tool]), shown = JSON.stringify(args ?? {}, null, 2);
+  const key = JSON.stringify([same(server), tool]), shown = JSON.stringify(args ?? {}, null, 2);
   if (shown.length > SHOWN) return Promise.resolve("long");
   if (g.closed || gone?.aborted) return Promise.resolve("no");
   if (g.ok.has(key)) return Promise.resolve("yes");
@@ -132,7 +136,7 @@ function matching(list, query, textOf) {
   return list.map((x) => { const t = textOf(x).toLowerCase(); return { x, n: w.filter((k) => t.includes(k)).length }; }).filter((r) => r.n).sort((a, b) => b.n - a.n).map((r) => r.x);
 }
 const clientOf = (g, s) => {
-  if (!g.clients.has(s.id)) { const c = connect(s, g.cwd || homedir()); c.catch(() => g.clients.delete(s.id)); g.clients.set(s.id, c); }
+  if (!g.clients.has(s.id)) { const c = connect(s, g.cwd || homedir(), g.off.signal); c.catch(() => g.clients.delete(s.id)); g.clients.set(s.id, c); }
   return g.clients.get(s.id);
 };
 const serverOf = (g, name) => g.direct.find((s) => s.name === name) || (() => { throw new Error(`no server "${name}" here. There are: ${g.direct.map((s) => s.name).join(", ")}`); })();
@@ -199,12 +203,14 @@ function readSkill(g, a) {
 // op: { id, done, off }. Whoever waits for it now and hangs up gives it up, at the first call or later.
 async function sliced(g, op, gone) {
   let timer;
+  clearTimeout(op.alone);
   const late = new Promise((r) => { timer = setTimeout(r, sliceOf(g), null); }), giveUp = () => op.off.abort();
   if (gone.aborted) giveUp(); else gone.addEventListener("abort", giveUp, { once: true });
   const r = await Promise.race([op.done, late]);
   clearTimeout(timer);
   gone.removeEventListener("abort", giveUp);
   if (r) { g.running.delete(op.id); return r; }
+  op.alone = setTimeout(giveUp, ALONE_MS); // the agent goes on without waiting: a late yes would surprise everybody
   return text(`Not finished yet${g.asks.size ? ": the user has not answered the question on their page" : ""}. Do not end your answer now: call the tool wait with id "${op.id}", as many times as it takes.`);
 }
 function begin(g, act, gone) {

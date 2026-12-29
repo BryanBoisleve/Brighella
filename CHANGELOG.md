@@ -11,6 +11,7 @@
 - One conversation view with the writing box at the bottom. Model, effort and rights are in the panel on the left, which can be hidden. No more dates or "You". Enter sends.
 - **Send to another AI**: the whole conversation, or a summary written by the first AI, which you can change before it goes.
 - Your own Grok conversations can be continued, once you have read what changes and accepted.
+- What you are writing stays with its conversation when you look at another one.
 
 
 ## 1.2.0
