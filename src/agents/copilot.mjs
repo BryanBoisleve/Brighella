@@ -46,6 +46,9 @@ export function denyRules(denyPaths) {
   return [...new Set(out)];
 }
 
+// "auto", the default, chooses the model itself and refuses an effort: the call would fail.
+const takesEffort = (o, caps) => !!(caps.effort && o.model && o.model !== "auto" && o.effort && o.effort !== "medium");
+
 export default {
   id: "copilot",
   label: "Copilot",
@@ -99,7 +102,7 @@ export default {
     if (caps.stream) args.push("--stream", "off");
     if (o.model) args.push("--model", o.model);
     for (const f of o.images || []) args.push("--attachment", f);
-    if (caps.effort && o.effort && o.effort !== "medium") args.push("--reasoning-effort", o.effort);
+    if (takesEffort(o, caps)) args.push("--reasoning-effort", o.effort);
     if (caps.sessionId) args.push(`--session-id=${o.sessionId || (o.newSessionId = randomUUID())}`);
     return args;
   },
@@ -139,7 +142,7 @@ export default {
     return null;
   },
 
-  effortUsed: (o, caps) => (caps.effort && o.effort !== "medium" ? o.effort : null),
+  effortUsed: (o, caps) => (takesEffort(o, caps) ? o.effort : null),
 
   finalText(st) { return st.final || ""; },
 

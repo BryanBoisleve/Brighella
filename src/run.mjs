@@ -549,6 +549,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
 // One run of the CLI. o.sessionId continues a session.
 async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }) {
   const { adapter, cfg } = p;
+  o.bin = p.bin;
   const args = adapter.build(o, caps);
   // Shown while it runs as it was asked, then as the CLI reports it. null: the CLI's own default.
   job.level = p.level;
