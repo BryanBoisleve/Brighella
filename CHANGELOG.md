@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0
+
+**A chat on the watch page**
+- A **Chat** tab: pick an AI, see the conversations of its CLI, read them, go on with one or start a new one. It is the same conversation on both sides: what you write in the CLI appears on the page, and what you write on the page is there when you reopen the conversation in the CLI.
+- Works with Claude Code, Codex, Antigravity, Vibe, Copilot and Grok (Grok's own conversations can be read and passed on, not continued).
+- **Continue with another AI**: a whole conversation goes to another AI, which takes it from there. You see how much is sent, and to which provider, first.
+- The page asks you before it reads your conversations (`chat`: `ask`, `on` or `off`). It does not write in a conversation that is open in a window, nor when something was added since you looked. Read-only unless you tick **Can edit files**.
+
+**Research by several agents**
+- `ask_team mode="research"`, or the recipe `research`: several agents search the web without seeing each other, then one writes a single report. Brighella lists the addresses, says which agents gave each one, and flags those of the report that no search gave.
+
+**Your own opinion counts**
+- **Good** / **Bad** on each job, or `brighella rate <job>`. `ask_auto` and the statistics use it before the automatic reviews.
+- `brighella bench history`, and a chart on the page: how each agent's results change over time. Two runs are only compared on the tasks they share.
+
+**Fixes**
+- Copilot: `effort` is only passed with a model you named; the call failed otherwise.
+- Grok: when its sign-in has expired, Brighella lets the Grok CLI renew it, or tells you to run `grok login`.
+
 ## 1.1.1
 
 - The watch page opens by itself in your browser, **once**, at your first call, so that you know it exists. `open_dashboard` changes that: `once`, `always` (at the first call of each session) or `never`; the page has the same choice at the bottom.

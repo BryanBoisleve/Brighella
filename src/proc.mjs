@@ -72,6 +72,12 @@ export function spawnSyncBin(bin, args, opts = {}) {
   return spawnSync(l.cmd, l.args, { windowsHide: true, ...opts, shell: l.shell });
 }
 
+// The same without waiting: returns the child process.
+export function spawnBin(bin, args, opts = {}) {
+  const l = resolveLaunch(bin, args);
+  return spawn(l.cmd, l.args, { windowsHide: true, ...opts, shell: l.shell });
+}
+
 // ---------- stopping it ----------
 
 function killTree(child, sig) {

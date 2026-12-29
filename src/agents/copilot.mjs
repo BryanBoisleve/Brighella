@@ -13,7 +13,8 @@
 //   - the folder is not trusted: its MCP servers and hooks are not loaded.
 import { spawnSyncBin } from "../proc.mjs";
 import { stateDir } from "../paths.mjs";
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { userCopilot } from "../chat-sources.mjs";
+import { mkdirSync, realpathSync, symlinkSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -45,6 +46,9 @@ export function denyRules(denyPaths) {
   }
   return [...new Set(out)];
 }
+
+// "auto", the default, chooses the model itself and refuses an effort: the call would fail.
+const takesEffort = (o, caps) => !!(caps.effort && o.model && o.model !== "auto" && o.effort && o.effort !== "medium");
 
 export default {
   id: "copilot",
@@ -99,14 +103,21 @@ export default {
     if (caps.stream) args.push("--stream", "off");
     if (o.model) args.push("--model", o.model);
     for (const f of o.images || []) args.push("--attachment", f);
-    if (caps.effort && o.effort && o.effort !== "medium") args.push("--reasoning-effort", o.effort);
+    if (takesEffort(o, caps)) args.push("--reasoning-effort", o.effort);
     if (caps.sessionId) args.push(`--session-id=${o.sessionId || (o.newSessionId = randomUUID())}`);
     return args;
   },
 
-  env() {
-    const home = copilotHome();
+  env(o) {
+    const home = o?.chat ? `${copilotHome()}-chat` : copilotHome();
     mkdirSync(home, { recursive: true, mode: 0o700 });
+    if (o?.chat) {
+      // The user's conversations, with Brighella's settings.
+      const theirs = join(userCopilot(), "session-state"), ours = join(home, "session-state");
+      mkdirSync(theirs, { recursive: true, mode: 0o700 });
+      try { symlinkSync(theirs, ours, "junction"); } catch (e) { if (e.code !== "EEXIST") throw e; }
+      if (realpathSync(ours) !== realpathSync(theirs)) throw new Error(`${ours} does not lead to your Copilot conversations any more. Delete it, then try again.`);
+    }
     const account = signedInAccount(), f = join(home, "config.json");
     if (account) { writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify(account), { mode: 0o600 }); renameSync(`${f}.${process.pid}.tmp`, f); }
     const keep = /^COPILOT_(GITHUB_TOKEN|GH_HOST|PROVIDER_.*)$/i;
@@ -139,7 +150,7 @@ export default {
     return null;
   },
 
-  effortUsed: (o, caps) => (caps.effort && o.effort !== "medium" ? o.effort : null),
+  effortUsed: (o, caps) => (takesEffort(o, caps) ? o.effort : null),
 
   finalText(st) { return st.final || ""; },
 

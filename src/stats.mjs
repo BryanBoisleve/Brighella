@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { logFile } from "./paths.mjs";
 import { LABELS } from "./config.mjs";
+import { readRatings } from "./ratings.mjs";
 
 function events(days, end = Date.now()) {
   const min = end - days * 86_400_000;
@@ -42,9 +43,18 @@ const statusOf = (e) => e.status || (e.cancelled ? "cancelled" : e.timedOut ? "t
 export function computeStats(days = 30, end = Date.now()) {
   const ev = events(days, end);
   const by = {}, ranks = {};
-  const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0, checked: 0, allMet: 0 });
+  const seat = (agent, model) => (ranks[`${agent} ${model || ""}`] ||= { agent, label: LABELS[agent] || agent, model: model || null, wins: 0, contests: 0, keep: 0, fix: 0, discard: 0, applied: 0, met: 0, criteria: 0, checked: 0, allMet: 0, good: 0, bad: 0, passed: 0, judged: 0 });
   const applied = new Map(); // job -> seat: applied, undone and applied again counts once
   let fallbacks = 0;
+  // passed of judged: one opinion per job is what the choice of an agent looks at. The user's
+  // rating stands alone; without one, the reviews and the criteria count.
+  const rated = readRatings(), inside = (x) => { const t = Date.parse(x.ts); return t > end - days * 86_400_000 && t <= end; };
+  const judge = (e, r, ok) => { if (!rated.has(e.job) || !inside(rated.get(e.job))) { r.judged++; if (ok) r.passed++; } };
+  for (const x of rated.values()) {
+    if (!inside(x)) continue;
+    const r = seat(x.agent, x.model);
+    r[x.rating]++; r.judged++; if (x.rating === "good") r.passed++;
+  }
   const daily = {}; // "2026-12-28": { codex: { ok, bad } }, in local time
   for (const e of ev) {
     if (e.event === "fallback") { fallbacks++; continue; }
@@ -52,9 +62,9 @@ export function computeStats(days = 30, end = Date.now()) {
       for (const x of e.entrants) { const r = seat(x.agent, x.model); r.contests++; if (x.agent === e.winner) r.wins++; }
       continue;
     }
-    if (e.event === "verdict" && ["KEEP", "FIX", "DISCARD"].includes(e.verdict)) { seat(e.agent, e.model)[e.verdict.toLowerCase()]++; continue; }
+    if (e.event === "verdict" && ["KEEP", "FIX", "DISCARD"].includes(e.verdict)) { const r = seat(e.agent, e.model); r[e.verdict.toLowerCase()]++; judge(e, r, e.verdict === "KEEP"); continue; }
     if (e.event === "apply" || e.event === "undo") { if (e.event === "apply") applied.set(e.job, seat(e.agent, e.model)); else applied.delete(e.job); continue; }
-    if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); if (e.total) { r.checked++; if (e.met === e.total) r.allMet++; } continue; }
+    if (e.event === "expect") { const r = seat(e.agent, e.model); r.met += n(e.met); r.criteria += n(e.total); if (e.total) { r.checked++; if (e.met === e.total) r.allMet++; judge(e, r, e.met === e.total); } continue; }
     if (e.event !== "call") continue;
     if (!e.agent) continue;
     const s = (by[e.agent] ||= { agent: e.agent, calls: 0, ok: 0, failed: 0, timeout: 0, cancelled: 0, quota: 0, writes: 0, ms: [], totalMs: 0,
@@ -78,9 +88,10 @@ export function computeStats(days = 30, end = Date.now()) {
     const { ms: _drop, ...rest } = s;
     return { ...rest, label: LABELS[s.agent] || s.agent, successRate: s.calls > s.cancelled ? s.ok / (s.calls - s.cancelled) : null, medianMs: quantile(ms, 0.5), p90Ms: quantile(ms, 0.9) };
   }).sort((a, b) => b.calls - a.calls);
-  // By share of races and juries won, then of reviews that said KEEP. The counts are always shown.
+  // By share of races and juries won, then of jobs rated good, then of reviews that said KEEP. The
+  // counts are always shown.
   const share = (a, b) => (b ? a / b : -1);
-  const ranking = Object.values(ranks).sort((a, b) => share(b.wins, b.contests) - share(a.wins, a.contests) || share(b.keep, b.keep + b.fix + b.discard) - share(a.keep, a.keep + a.fix + a.discard) || b.applied - a.applied);
+  const ranking = Object.values(ranks).sort((a, b) => share(b.wins, b.contests) - share(a.wins, a.contests) || share(b.good, b.good + b.bad) - share(a.good, a.good + a.bad) || share(b.keep, b.keep + b.fix + b.discard) - share(a.keep, a.keep + a.fix + a.discard) || b.applied - a.applied);
   const total = agents.reduce((t, a) => ({ calls: t.calls + a.calls, ok: t.ok + a.ok }), { calls: 0, ok: 0 });
   return { days, since: new Date(end - days * 86_400_000).toISOString(), agents, total, fallbacks, ranking, daily };
 }
@@ -89,7 +100,7 @@ const secs = (ms) => (ms === null ? "-" : ms < 10_000 ? `${(ms / 1000).toFixed(1
 const num = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : String(n));
 
 const rankLine = (r) => `  ${r.agent.padEnd(8)} ${(r.model || "CLI default").padEnd(22)} ${[
-  r.contests && `won ${r.wins} of ${r.contests} races and juries`, (r.keep + r.fix + r.discard) && `reviews: ${r.keep} KEEP, ${r.fix} FIX, ${r.discard} DISCARD`,
+  (r.good + r.bad) && `rated by you: ${r.good} good, ${r.bad} bad`, r.contests && `won ${r.wins} of ${r.contests} races and juries`, (r.keep + r.fix + r.discard) && `reviews: ${r.keep} KEEP, ${r.fix} FIX, ${r.discard} DISCARD`,
   r.criteria && `criteria met: ${r.met} of ${r.criteria}`, r.applied && `${r.applied} applied`].filter(Boolean).join("; ")}`;
 
 // JSON for `usage --json`: agents by id.

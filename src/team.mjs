@@ -2,17 +2,19 @@
 //   race    everyone starts at once, the first good answer (or patch) wins, the others are stopped;
 //   debate  everyone answers, then reads the others' answers and says what it keeps or changes;
 //   jury    everyone answers, then marks the answers without their authors (jury.mjs);
+//   research everyone searches the web, one writes the report (research.mjs);
 //   relay   steps one after the other: plan, code, review (relay.mjs).
 import { start, prepare, promptLimit, bareAnswer as bare, titleOf, PLAIN, UserError } from "./run.mjs";
 import { openGroup, closeGroup, pickAgents, fitEffort, stepTime } from "./group.mjs";
 import { effective } from "./config.mjs";
 import { jury } from "./jury.mjs";
+import { research, previewItems } from "./research.mjs";
 import { relay, relaySteps, stepInstruction, previewResume } from "./relay.mjs";
 import { previewText } from "./dispatch.mjs";
 import { log } from "./log.mjs";
 
-export const MODES = ["race", "debate", "jury", "relay"];
-const MAX_TOGETHER = 4, MAX_ROUNDS = 3; // agents of a debate or a jury
+export const MODES = ["race", "debate", "jury", "research", "relay"];
+const MAX_TOGETHER = 4, MAX_ROUNDS = 3; // agents of a debate, a jury or a research
 
 const firstLine = (e) => String(e.message || e).split("\n")[0].slice(0, 300);
 
@@ -34,6 +36,7 @@ export function team(exposed, a, { onProgress } = {}) {
     if (Array.isArray(a.agents) && a.agents.length) throw new UserError(`a ${a.mode} takes at most ${MAX_TOGETHER} agents`);
     adapters = adapters.slice(0, MAX_TOGETHER);
   }
+  if (a.mode === "research") return a.preview ? previewText(previewItems(adapters, a, ctx)) : research(adapters, a, ctx);
   if (a.preview) return previewText((a.mode === "race" ? adapters.slice(0, effective(null).values.max_parallel) : adapters).map((ad) => ({ label: ad.label, adapter: ad, args: { ...base(ad, a), prompt: a.prompt, patch: !!a.patch } })));
   if (a.mode === "jury") return jury(adapters, a, ctx);
   return (a.mode === "race" ? race : debate)(adapters, a, onProgress);

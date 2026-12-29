@@ -115,7 +115,7 @@ function toolList(adapters) {
     {
       name: "ask_team",
       description: "Agents on one task, together, never editing your folder. race: the first good answer wins. debate: they answer each other. " +
-        "jury: all answer, then mark each other's answers blind. relay: steps in order, plan, code, review, in a git worktree.",
+        "jury: all answer, then mark each other's answers blind. research: they search the web, one writes a sourced report. relay: steps in order, plan, code, review, in a git worktree.",
       inputSchema: {
         type: "object",
         properties: {

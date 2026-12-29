@@ -53,6 +53,7 @@ Dis-le simplement. Ton agent choisit le bon outil.
 | *« Fais-les débattre : faut-il renvoyer null ou lever une erreur ? »* | Chacun répond, lit les autres, puis dit ce qu'il garde ou change. |
 | *« Fais la course sur ce bug, en patch. »* | Tous partent en même temps. Le premier diff gagne, les autres sont arrêtés. |
 | *« Demande à tous, et qu'un jury choisisse la meilleure réponse. »* | Ils notent les réponses des autres sans savoir de qui elles viennent. Tu as les notes et le classement. |
+| *« Faites tous des recherches là-dessus sur le web, avec un seul rapport. »* | Ils cherchent chacun de leur côté. Un seul rapport dit où ils sont d'accord, où ils ne le sont pas, et qui a trouvé chaque source. |
 | *« En relais : plan, code, puis relecture de cette fonctionnalité. »* | Un agent après l'autre, dans un worktree à part. |
 | *« En relais, mais fais-moi approuver le plan. »* | Le relais s'arrête après le plan. Tu le modifies si tu veux, puis les autres continuent. |
 | *« Donne cette correction à celui qui s'en sort le mieux. »* | Tes propres résultats passés choisissent l'agent, et la réponse dit pourquoi. |
@@ -63,11 +64,11 @@ Dis-le simplement. Ton agent choisit le bon outil.
 
 - **N'importe lequel des trois peut diriger.** Claude Code, Codex et Antigravity reçoivent chacun les autres comme outils, et les sessions peuvent être reprises.
 - **Avis groupés et tâches parallèles :** `ask_all` pour une question à tout le monde, `ask_swarm` pour plusieurs tâches à la fois.
-- **Courses, débats, jurys et relais :** `ask_team` pour la bonne réponse la plus rapide, pour des agents qui se répondent, pour un classement à l'aveugle, ou pour enchaîner plan, code et relecture.
+- **Courses, débats, jurys, recherches et relais :** `ask_team` pour la bonne réponse la plus rapide, pour des agents qui se répondent, pour un classement à l'aveugle, pour un seul rapport tiré de plusieurs recherches web, ou pour enchaîner plan, code et relecture.
 - **Résultats vérifiés :** `expect` liste ce qui doit être vrai à la fin, et un autre agent le contrôle.
-- **Le meilleur agent pour ton travail :** `brighella bench` redonne tes propres tâches à chaque agent et les compare, et `ask_auto` se sert des résultats.
+- **Le meilleur agent pour ton travail :** `brighella bench` redonne tes propres tâches à chaque agent et les compare dans le temps, et `ask_auto` se sert des résultats. Ton propre avis, **Good** ou **Bad**, sur un job compte aussi.
 - **Mémoire de projet :** un court texte que chaque agent reçoit sur ce projet, écrit une fois avec `brighella memory`.
-- **Recettes :** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, ou les tiennes dans un petit fichier JSON.
+- **Recettes :** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, `research`, ou les tiennes dans un petit fichier JSON.
 - **Le bon modèle pour chaque tâche :** `quick`, `standard` ou `deep` fixe le modèle et l'effort, et chaque réponse indique ce qui a servi.
 - **Rôles :** `reviewer`, `security`, `tester`, `skeptic` et d'autres, ou les tiens dans un fichier texte.
 - **Commandes dans Claude Code :** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`, `/brighella:watch`.
@@ -75,6 +76,7 @@ Dis-le simplement. Ton agent choisit le bon outil.
 - **Relecture croisée :** à la demande, après chaque modification d'un agent, ou après chaque tour de Claude Code lui-même (`setup --auto-review`).
 - **Images :** montre une capture ou une maquette à Codex, Claude, Mistral, Grok ou Copilot.
 - **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et compare les agents sur tes propres tâches, en graphiques ou en tableaux. Elle s'ouvre toute seule une fois, à ton premier appel ; ensuite, `/brighella:watch`. `brighella digest` résume la semaine.
+- **Un chat avec chacun d'eux :** l'onglet **Chat** de cette page montre les conversations de chaque CLI. Continue une conversation, commence-en une, ou passe une conversation entière à une autre IA. Ce que tu y écris se retrouve dans la CLI, et inversement.
 - **Quota ménagé :** un aperçu avant l'envoi, des réponses courtes, un agent de secours, ou un job qui attend le retour du quota.
 - **Tes limites :** appels par heure et par jour, effort de réflexion, tâches simultanées, chemins interdits.
 - **Léger :** aucune dépendance, aucun serveur à héberger, aucun compte à créer.
@@ -107,6 +109,8 @@ Pour en activer un : `npx brighella@latest config set grok.enabled true` (ou `co
 ## Questions
 
 **Est-ce payant ?** Brighella est gratuit et open source. Les appels comptent dans le quota de tes abonnements. Aucune clé d'API n'est nécessaire : chaque CLI utilise ta propre connexion.
+
+**Le chat montre-t-il mes conversations de chatgpt.com, claude.ai ou gemini.google.com ?** Non, seulement celles des outils en ligne de commande de cette machine.
 
 **Est-ce que mon code part quelque part ?** Brighella n'envoie rien lui-même. Il lance les CLI officielles sur ta machine, et chacune parle à son propre fournisseur.
 

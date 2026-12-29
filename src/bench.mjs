@@ -322,20 +322,51 @@ function saveResult(r) {
   appendFileSync(stateFile("results.jsonl"), JSON.stringify(rest) + "\n", { mode: 0o600 });
 }
 
-// The last result of each agent on each task as it is today, newest state only.
-export function latestResults() {
+// Every result on the tasks as they are today, oldest first.
+function results() {
   let lines = [];
   try { lines = readFileSync(stateFile("results.jsonl"), "utf8").split("\n").filter(Boolean); } catch { return []; }
-  const now = new Map(listTasks().tasks.map((t) => [t.name, t]));
-  const last = new Map();
+  const now = new Map(listTasks().tasks.map((t) => [t.name, { kind: t.kind, hash: taskHash(t) }]));
+  const out = [];
   for (const l of lines) {
     let r;
     try { r = JSON.parse(l); } catch { continue; }
     const t = now.get(r.task);
-    if (!t || r.hash !== taskHash(t) || typeof r.pass !== "boolean" || !AGENTS.includes(r.agent)) continue;
-    last.set(`${r.agent} ${r.task}`, { ...r, kind: t.kind });
+    if (!t || r.hash !== t.hash || typeof r.pass !== "boolean" || !AGENTS.includes(r.agent)) continue;
+    out.push({ ...r, kind: t.kind });
   }
-  return [...last.values()];
+  return out;
+}
+
+// The last result of each agent on each task.
+export function latestResults(list = results()) {
+  return [...new Map(list.map((r) => [`${r.agent} ${r.task}`, r])).values()];
+}
+
+// How each agent did over time: [{ agent, label, tasks, points: [{ run, ts, pass, n, models }], others }].
+// Two runs are compared only on the same tasks: those of the agent's last run. A run that did not
+// have them all is only counted, in others.
+export function benchHistory(list = results()) {
+  const out = [];
+  for (const agent of AGENTS) {
+    const runs = new Map();
+    for (const r of list) if (r.agent === agent && r.id) { const x = runs.get(r.id) || { run: r.id, ts: r.ts, by: new Map() }; x.by.set(r.task, r); runs.set(r.id, x); }
+    if (!runs.size) continue;
+    const all = [...runs.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts))), tasks = [...all.at(-1).by.keys()];
+    const same = all.filter((x) => tasks.every((t) => x.by.has(t)));
+    out.push({ agent, label: LABELS[agent], tasks, others: all.length - same.length, points: same.map((x) => {
+      const l = tasks.map((t) => x.by.get(t));
+      return { run: x.run, ts: x.ts, pass: l.filter((r) => r.pass).length, n: l.length, models: [...new Set(l.map((r) => r.model || "CLI default"))] };
+    }) });
+  }
+  return out;
+}
+
+export function formatHistory(list = benchHistory()) {
+  if (!list.length) return "No result yet: `brighella bench run`.";
+  return list.map((a) => [`${a.label}, on the ${a.tasks.length} task${a.tasks.length > 1 ? "s" : ""} of its last run (${a.tasks.join(", ")})`,
+    ...a.points.map((p, i) => `  ${new Date(p.ts).toLocaleString().padEnd(24)} ${p.pass}/${p.n}  ${p.models.join(", ")}${i && String(a.points[i - 1].models) !== String(p.models) ? "  (another model)" : ""}`),
+    ...(a.others ? [`  ${a.others} other run${a.others > 1 ? "s" : ""} did not have all these tasks`] : [])].join("\n")).join("\n\n");
 }
 
 // By agent, then by kind: { agent, label, model, pass, n, medianMs, kinds: { fix: { pass, n } } }.
