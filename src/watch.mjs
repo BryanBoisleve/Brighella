@@ -15,6 +15,7 @@ import { installedAgents, launch } from "./dispatch.mjs";
 import { canResume, readState, nextStep } from "./relay.mjs";
 import { addTask, benchHistory, benchSummary, blocked, latestResults, listTasks, planBench, removeTask, runBench, KINDS } from "./bench.mjs";
 import * as chats from "./chats.mjs";
+import * as gateway from "./gateway.mjs";
 import { rate, readRatings } from "./ratings.mjs";
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
 import { computeDigest } from "./digest.mjs";
@@ -33,12 +34,12 @@ export function pageDays(n, now = new Date()) {
 }
 
 // The JSON body of a button's request.
-async function readBody(req) {
+async function readBody(req, most = 300_000) {
   let text = "";
   req.setEncoding("utf8");
   let size = 0;
-  for await (const d of req) if ((size += d.length) <= 300_000) text += d; // read to the end, so that the answer gets through
-  if (size > 300_000) throw new UserError("this text is too long");
+  for await (const d of req) if ((size += d.length) <= most) text += d; // read to the end, so that the answer gets through
+  if (size > most) throw new UserError("this text is too long");
   if (!text) return {};
   let b;
   try { b = JSON.parse(text); } catch { throw new UserError("bad request"); }
@@ -115,6 +116,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       res.writeHead(302, { location: `/?t=${token}`, "cache-control": "no-store", "referrer-policy": "no-referrer" });
       return res.end();
     }
+    if (u.pathname === "/mcp") return gateway.serveMcp(req, res, (r) => readBody(r, 5_000_000)); // the agents, with a key of their own
     // An action needs the token in a header, which another site cannot send, and our own origin.
     if (post && (!okToken(req.headers["x-brighella-token"]) || !hosts.some((h) => req.headers.origin === `http://${h}`))) return send(403, "text/plain", "forbidden");
     if (!post && !okToken(req.headers["x-brighella-token"] ?? u.searchParams.get("t"))) return send(403, "text/plain", "missing or wrong token: open the URL printed by `brighella watch`");
@@ -165,8 +167,9 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         chats.allowed();
         if (u.pathname === "/api/chat/list") return json(200, chats.list(q("agent"), { all: q("all") === "1", q: q("q"), limit: Math.min(num("n") || 60, 500) }));
         if (u.pathname === "/api/chat/read") return json(200, chats.read(q("agent"), q("chat"), { before: num("before"), have: q("have"), wasOpen: q("open") === "1" }));
+        if (u.pathname === "/api/chat/tools") return json(200, await gateway.catalog(adapters(), { again: q("again") === "1" }));
         if (u.pathname === "/api/chat/summary") return json(200, { text: chats.summaryOf(id) });
-        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { status: chats.settling(m.agent, m.sessionId, id) ? "running" : m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
+        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { asks: gateway.asksOf(id), status: chats.settling(m.agent, m.sessionId, id) ? "running" : m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
       }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
       if (post) {
@@ -182,9 +185,10 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
           return json(200, { ok: true });
         }
         if (u.pathname.startsWith("/api/chat/")) {
-          const c = { agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last, summary: words(b.summary) };
+          const c = { agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last, summary: words(b.summary), tools: Array.isArray(b.tools) ? b.tools.map(String).slice(0, 200) : [] };
           if (u.pathname === "/api/chat/send") return json(200, { ok: true, ...chats.send(adapters(), c) });
           if (u.pathname === "/api/chat/plan") return json(200, chats.plan(adapters(), c));
+          if (u.pathname === "/api/chat/reply") { gateway.reply(words(b.job), words(b.ask), words(b.how)); return json(200, { ok: true }); }
           if (u.pathname === "/api/chat/accept") { chats.accept(c.agent, c.id); return json(200, { ok: true }); }
           if (u.pathname === "/api/chat/summarize") return json(200, { ok: true, ...chats.summarize(adapters(), c) });
           if (u.pathname === "/api/chat/transfer") return json(200, { ok: true, ...chats.transfer(adapters(), c) });
@@ -214,6 +218,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
     srv.once("error", reject);
     srv.listen(port, host, () => {
       addr = srv.address();
+      gateway.setAddress(`http://127.0.0.1:${addr.port}`);
       chats.repair().catch(() => {});
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
       if (open) openBrowser(link());

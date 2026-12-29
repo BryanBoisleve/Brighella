@@ -1,6 +1,8 @@
 // Adapter: Claude Code as the called agent (`claude -p --output-format stream-json`).
 import { spawnSyncBin } from "../proc.mjs";
 import { randomUUID } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const capsCache = new Map();
 
@@ -59,6 +61,7 @@ export default {
       strictMcp: has("--strict-mcp-config"),
       noSlash: has("--disable-slash-commands"),
       settings: has("--settings"),
+      promptTool: has("--permission-prompt-tool"),
     };
     capsCache.set(bin, caps);
     return caps;
@@ -77,12 +80,25 @@ export default {
     for (const p of (o.denyPaths || []).flatMap(rulePaths)) for (const t of ["Read", "Edit", "Write"]) deny.push(`${t}(${p})`);
 
     const args = ["-p", "--output-format", "stream-json", "--verbose"];
-    if (caps.strictMcp) args.push("--strict-mcp-config"); // no MCP servers at all: no loop back
+    // The user's tools, for a message of the chat: through the page (gateway.mjs), and those Claude Code
+    // is signed in to by Claude Code itself. It then loads the user's settings, never the project's,
+    // which could allow a tool without asking. Whatever would ask, asks on the page.
+    const mine = o.chat?.tools, native = mine && (mine.native || mine.only);
+    if (native && !caps.promptTool) throw new Error("this Claude Code cannot ask you before it uses your tools. Update Claude Code.");
+    if (!native) args.push("--strict-mcp-config"); // no other MCP server: no loop back
+    if (mine) {
+      const f = join(dirname(o.outDir), "mcp.json"); // not on the command line, which other accounts can read
+      writeFileSync(f, JSON.stringify({ mcpServers: { brighella_tools: { type: "http", url: o.chat.tools.url, headers: { Authorization: `Bearer ${o.chat.tools.token}` } } } }), { mode: 0o600 });
+      args.push("--mcp-config", f);
+      if (!mine.only) allowed.push(...mine.names.map((n) => `mcp__brighella_tools__${n}`));
+      if (native) args.push("--setting-sources", "user", "--permission-prompt-tool", "mcp__brighella_tools__approve", "--disallowed-tools", ["mcp__brighella", ...(mine.native?.deny || mine.deny)].join(","));
+      if (native && !mine.only && existsSync(join(o.cwd, "CLAUDE.md"))) args.push("--append-system-prompt", "This project has instructions in CLAUDE.md: read them before you work on it.");
+    }
     if (caps.noSlash) args.push("--disable-slash-commands");
-    if (caps.tools) args.push("--tools", tools.join(","));
+    if (caps.tools) args.push("--tools", mine?.only ? "" : tools.join(","));
     if (caps.allowedTools && allowed.length) args.push("--allowed-tools", allowed.join(","));
     args.push("--permission-mode", o.write ? "acceptEdits" : caps.manualMode ? "manual" : "default");
-    if (caps.permissionPrompts) args.push("--permission-prompts", "none");
+    if (caps.permissionPrompts) args.push("--permission-prompts", native ? "host" : "none");
     if (caps.settings && deny.length) args.push("--settings", JSON.stringify({ permissions: { deny } }));
     if (o.model) args.push("--model", o.model);
     if (caps.effort && o.effort) args.push("--effort", o.effort);
@@ -92,6 +108,8 @@ export default {
     args.push("--", o.prompt);
     return args;
   },
+
+  env: (o) => (o.chat?.tools ? { MCP_TOOL_TIMEOUT: "900000" } : {}),
 
   parse(line, st) {
     let ev;

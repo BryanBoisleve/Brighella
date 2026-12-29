@@ -1,5 +1,5 @@
 // The Chat tab of the watch page. Put inside page.html by watch.mjs; uses its api(), esc() and act.
-const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, model: null, sure: false };
+const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, sure: false, mine: null, picked: new Set() };
 const TOOLS = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity", mistral: "Vibe", grok: "Grok", copilot: "Copilot" };
 const agentOf = (id) => C.agents.find((x) => x.id === id), labelOf = (id) => agentOf(id)?.label || NAMES[id] || id;
 const cSay = (html, kind = "") => { $("cMsg").innerHTML = html; $("cMsg").className = kind; };
@@ -50,10 +50,11 @@ const toEnd = () => { $("cScroll").scrollTop = $("cScroll").scrollHeight; };
 function drawChat(stay) {
   const v = $("cScroll"), c = C.chat, end = !stay && atEnd(), was = v.scrollHeight - v.scrollTop, open = $("cView").querySelector(".now details")?.open;
   const steps = C.job?.steps || [];
-  $("cView").innerHTML = (c?.more != null ? '<button data-act="cEarlier">Show earlier messages</button>' : "") + (c?.messages ? bubbles(c.messages, C.agent, c.model) : c ? '<div class="empty">Reading...</div>' : C.pending ? "" : '<div class="hi"><b>' + esc(labelOf(C.agent)) + '</b><span class="mute">A new conversation. It is kept with those of ' + esc(TOOLS[C.agent]) + ".</span></div>") +
+  const html = (c?.more != null ? '<button data-act="cEarlier">Show earlier messages</button>' : "") + (c?.messages ? bubbles(c.messages, C.agent, c.model) : c ? '<div class="empty">Reading...</div>' : C.pending ? "" : '<div class="hi"><b>' + esc(labelOf(C.agent)) + '</b><span class="mute">A new conversation. It is kept with those of ' + esc(TOOLS[C.agent]) + ".</span></div>") +
     (C.pending && c?.last === C.pending.seen ? bubbles([{ role: "user", text: C.pending.text }], C.agent) : "") +
-    (C.job ? '<div class="said now"><div class="mute"><span class="dots">' + esc(steps.at(-1) || "Working") + "</span></div>" + (steps.length > 1 ? '<details class="steps"' + (open ? " open" : "") + "><summary>" + steps.length + " steps</summary>" + steps.map((x) => "<div>" + esc(x) + "</div>").join("") + "</details>" : "") + "</div>" : "") +
+    (C.job ? '<div class="said now"><div class="mute"><span class="dots">' + esc(steps.at(-1) || "Working") + "</span></div>" + (steps.length > 1 ? '<details class="steps"' + (open ? " open" : "") + "><summary>" + steps.length + " steps</summary>" + steps.map((x) => "<div>" + esc(x) + "</div>").join("") + "</details>" : "") + "</div>" + (C.job.asks || []).map(askCard).join("") : "") +
     (C.after ? '<details class="steps"' + (/Files changed(?!: none)|Undo/.test(C.after) ? " open" : "") + "><summary>About this answer</summary><div>" + esc(C.after) + "</div></details>" : "");
+  if (html !== C.html) $("cView").innerHTML = C.html = html; // a button that is being pressed stays
   if (end) toEnd(); else if (stay) v.scrollTop = v.scrollHeight - was;
 }
 function drawBar() {
@@ -69,8 +70,24 @@ function drawBar() {
   $("cText").placeholder = a ? "Message " + a.label : "";
   drawNow();
 }
+// An action that waits for a yes.
+const askCard = (a) => '<div class="card ask"><b>' + esc(labelOf(C.agent)) + " wants to use " + esc(a.tool) + " (" + esc(a.server) + ")</b><pre>" + esc(a.args) + '</pre><div class="row">' +
+  [["yes", "Allow"], ["chat", "Allow in this conversation"], ["no", "Refuse"]].map(([how, t]) => '<button data-act="cReply" data-id="' + esc(a.id) + '" data-how="' + how + '">' + t + "</button>").join("") + "</div></div>";
+const toolsOn = () => ($("cUse").checked ? [...C.picked] : []);
+async function drawTools(again) {
+  const box = $("cToolList");
+  box.hidden = !$("cUse").checked;
+  if (box.hidden) return;
+  if (!C.mine || again) { box.innerHTML = '<div class="mute"><span class="dots">Looking at what your CLIs have</span></div>'; try { C.mine = await api("chat/tools", again ? { again: 1 } : {}); } catch (e) { box.innerHTML = '<div class="failed">' + esc(e.message) + "</div>"; return; } }
+  const { servers, skills } = C.mine, on = servers.filter((s) => !s.off), off = servers.filter((s) => s.off);
+  for (const id of C.picked) if (id !== "skills" && !on.some((s) => s.id === id)) C.picked.delete(id);
+  const line = (id, name, note) => '<label><input type="checkbox" data-tool="' + esc(id) + '"' + (C.picked.has(id) ? " checked" : "") + "><span>" + esc(name) + ' <span class="mute">' + esc(note) + "</span></span></label>";
+  box.innerHTML = '<div class="mute">Tick what this AI may use. They act outside the folder: the page asks you before an action that is not known to only read.</div>' +
+    line("skills", "Skills", skills + " found") + on.map((s) => line(s.id, s.name.replace(/^claude\.ai /, ""), s.claude && C.agent !== "claude" ? "through Claude, which it also uses" : "from " + s.from)).join("") +
+    (off.length ? "<details><summary>" + off.length + " not ready</summary>" + off.map((s) => '<div class="mute">' + esc(s.name) + ": " + esc(s.off) + "</div>").join("") + "</details>" : "") + '<button data-act="cToolsAgain">Look again</button>';
+}
 // What a message would be sent with, in view when the panel is not.
-function drawNow() { const a = agentOf(C.agent); $("cNow").textContent = a ? [$("cModel").value || $("cModel").placeholder, $("cEffort").value, $("cRights").value === "write" ? "can edit files" : "read only", ...($("cWeb").checked ? ["web search"] : [])].filter(Boolean).join(" \u00b7 ") : ""; }
+function drawNow() { const a = agentOf(C.agent); $("cNow").textContent = a ? [$("cModel").value || $("cModel").placeholder, $("cEffort").value, $("cRights").value === "write" ? "can edit files" : "read only", ...($("cWeb").checked ? ["web search"] : []), ...(toolsOn().length ? [toolsOn().length + (toolsOn().length > 1 ? " tools" : " tool")] : [])].filter(Boolean).join(" \u00b7 ") : ""; }
 const grow = () => { const t = $("cText"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
 const narrow = () => matchMedia("(max-width:760px)").matches;
 function side(show) { $("chat").classList.toggle("wide", !show); $("cShow").hidden = show; if (!narrow()) try { localStorage.setItem("brighella-side", show ? "1" : "0"); } catch { /* private window */ } }
@@ -103,9 +120,10 @@ function choose(c) { // model, effort and rights for this conversation
   $("cModels").innerHTML = options(a.models); $("cEffort").innerHTML = efforts(a, c?.effort);
   $("cRights").value = "read"; $("cRights").options[1].disabled = !a.write;
   $("cWeb").checked = false; $("cWeb").disabled = !a.web;
+  $("cUse").checked = false; C.picked.clear(); drawTools();
 }
 
-async function readChat(first) {
+async function readChat(first, keep) { // keep: the settings of its first message stay
   const c = C.chat;
   if (!c) return;
   const got = await api("chat/read", { agent: C.agent, chat: c.id, have: first ? "" : c.version, open: c.open ? 1 : "" });
@@ -114,7 +132,7 @@ async function readChat(first) {
   if (got.same) { if ("open" in got && got.open !== c.open) { c.open = got.open; drawBar(); } return; }
   const start = got.messages[0]?.k, joined = c.messages?.some((m) => m.k === start), old = joined ? c.messages.filter((m) => m.k < start) : [];
   Object.assign(c, got, { messages: [...old, ...got.messages], more: old.length ? c.more : got.more });
-  if (first) choose(c);
+  if (first && !keep) choose(c);
   drawBar(); drawChat();
   if (first) toEnd();
 }
@@ -135,7 +153,7 @@ async function followJob() {
   C.after = got.status === "done" ? got.footer : "";
   const sent = C.pending; C.pending = null;
   if (!C.chat && got.chat) C.chat = { id: got.chat };
-  if (C.chat) await readChat(!C.chat.messages).catch((e) => cSay(esc(e.message), "failed"));
+  if (C.chat) await readChat(!C.chat.messages, true).catch((e) => cSay(esc(e.message), "failed"));
   if (got.status !== "done") {
     cSay(esc(got.status === "cancelled" ? "Stopped." : got.error.split("\n\n---\n")[0].slice(0, 1500) || "It ended without an answer (" + got.status + ")."), got.status === "cancelled" ? "" : "failed");
     // Nothing got in the conversation: the message goes back in the box.
@@ -150,7 +168,7 @@ async function sendIt(sure) {
   if (sure) C.sure = true; // for as long as this conversation is shown
   C.sending = true; cSay(""); drawBar();
   try {
-    const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure: sure || C.sure, model: c && agentOf(C.agent).fixedModel ? "" : $("cModel").value, effort: $("cEffort").value, cwd: $("cDir").value, write: $("cRights").value === "write", web: $("cWeb").checked });
+    const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure: sure || C.sure, model: c && agentOf(C.agent).fixedModel ? "" : $("cModel").value, effort: $("cEffort").value, cwd: $("cDir").value, write: $("cRights").value === "write", web: $("cWeb").checked, tools: toolsOn() });
     if ($("cText").value === text) { $("cText").value = ""; grow(); } // not what was typed meanwhile
     if (C.view !== view) return;
     Object.assign(C, { job: { id: job, started: Date.now() }, pending: { text, seen: c?.last }, after: "" });
@@ -169,6 +187,8 @@ Object.assign(act, {
   cOpen: (id) => openChat(id),
   cNew: () => openChat(null).then(() => $("cText").focus()),
   cSide: () => side($("chat").classList.contains("wide")),
+  cReply: async (id, b) => { const j = C.job; await post("reply", { job: j.id, ask: id, how: b.dataset.how }); j.asks = (j.asks || []).filter((a) => a.id !== id); drawChat(); },
+  cToolsAgain: () => drawTools(true),
   cSet: () => { side(true); $("cModel").focus(); },
   cAccept: async () => { await post("accept", { agent: C.agent, chat: C.chat.id }); await sendIt(false); },
   cAll: () => { C.all = !C.all; return loadList(); },
@@ -249,7 +269,7 @@ $("cFind").addEventListener("input", () => { clearTimeout(typing); typing = setT
 $("cForm").addEventListener("change", (e) => { if (e.target.id === "gTo") giveTo(); });
 $("cForm").addEventListener("change", (e) => { if (e.target.id === "gWhat") giveWhat(); });
 $("cForm").addEventListener("input", (e) => { if (["gText", "gSum"].includes(e.target.id) && C.form?.plan) unplan(); });
-$("cSet").addEventListener("input", drawNow);
+$("cSet").addEventListener("input", (e) => { const id = e.target.dataset.tool; if (id) { if (e.target.checked) C.picked.add(id); else C.picked.delete(id); } if (e.target.id === "cUse") drawTools(); drawNow(); });
 $("cText").addEventListener("input", grow);
 $("cText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendIt(false); } });
 { let show = true; try { show = localStorage.getItem("brighella-side") !== "0"; } catch { /* private window */ } side(narrow() || show); }

@@ -71,7 +71,7 @@ export function vibeConfig(userText, o) {
     "enable_telemetry = false",
     'default_approval_policy = "accept-edits"',
     'outside_workdir = "deny"',
-    "enable_mcp = false",
+    `enable_mcp = ${!!o.chat?.tools}`,
     "enable_connectors = false",
     // Vibe opens a session again only with the settings it was made with: in a conversation shared
     // with the user's Vibe these two stay as Vibe has them, and their tools are off (see build).
@@ -89,6 +89,8 @@ export function vibeConfig(userText, o) {
     ...FILE_TOOLS.flatMap((x) => tool(x, x === "read_file" || o.write ? "always" : "never", [`denylist = ${t(deny)}`])),
     ...WEB_TOOLS.flatMap((x) => tool(x, o.webSearch ? "always" : "never", x === "web_fetch" && !o.webSearch ? ['source = "off"'] : [])),
     ...tables,
+    ...(o.chat?.tools ? ["", "[[mcp_servers]]", 'name = "brighella_tools"', 'transport = "streamable-http"', `url = ${t(o.chat.tools.url)}`, `headers = { "Authorization" = ${t(`Bearer ${o.chat.tools.token}`)} }`, "tool_timeout_sec = 900", "",
+      ...o.chat.tools.names.flatMap((n) => tool(`brighella_tools_${n}`, "always"))] : []),
     "",
   ].join("\n");
 }
@@ -100,7 +102,7 @@ function prepareHome(o) {
   const user = userVibeHome();
   let userText = "";
   try { userText = readFileSync(join(user, "config.toml"), "utf8"); } catch { /* no user config */ }
-  writeFileSync(join(home, "config.toml"), vibeConfig(userText, o));
+  writeFileSync(join(home, "config.toml"), vibeConfig(userText, o), { mode: 0o600 });
   // How the user signed in (account or API key), and the key file if there is one.
   for (const f of ["auth_mechanism.json", ".env"]) if (existsSync(join(user, f))) { try { copyFileSync(join(user, f), join(home, f)); } catch { /* best effort */ } }
   return home;
@@ -172,7 +174,7 @@ export default {
       for (const t of off) args.push("--disabled-tools", t);
     }
     // A shared conversation: nothing but these tools exists, subagents and background jobs included.
-    if (o.chat) for (const t of ["read_file", ...(o.write ? WRITE_TOOLS : []), ...(o.webSearch ? WEB_TOOLS : [])]) args.push("--enabled-tools", t);
+    if (o.chat) for (const t of ["read_file", ...(o.write ? WRITE_TOOLS : []), ...(o.webSearch ? WEB_TOOLS : []), ...(o.chat.tools?.names || []).map((n) => `brighella_tools_${n}`)]) args.push("--enabled-tools", t);
     if (caps.outputDir && o.outDir) args.push("--output-dir", o.outDir);
     // Vibe takes these two for a new session only. "medium" is left to the model's own default:
     // some Mistral models refuse that level.

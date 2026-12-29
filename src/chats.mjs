@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { SOURCES, isId, linesBack, linesForward } from "./chat-sources.mjs";
 import { effective, EFFORTS } from "./config.mjs";
 import { launch } from "./dispatch.mjs";
+import { grant } from "./gateway.mjs";
 import { UserError } from "./errors.mjs";
 import { log } from "./log.mjs";
 import { pidAlive } from "./lock.mjs";
@@ -210,10 +211,20 @@ export function send(adapters, b) {
   const args = { ...PLAIN, prompt: b.text, memory: false, write: !!b.write, web_search: !!b.web, timeout_s: effective(b.agent).values.max_timeout_s,
     ...(b.model ? { model: b.model } : {}), ...(b.effort ? { effort: b.effort } : {}) };
   const title = b.title || b.text;
-  if (!b.id) return began(launch(adapters, adapter.tool, { ...args, cwd: b.cwd || homedir() }, { chat: { onSession: (id, job) => started(b.agent, id, job, title) } }).job, b.agent, {});
+  // The user's tools, for this message only.
+  const go = (a, chat) => {
+    const tools = b.tools?.length ? grant(adapters, { agent: b.agent, session: a.session_id, picked: b.tools, cwd: a.cwd }) : null;
+    try {
+      const { job } = launch(adapters, adapter.tool, a, { chat: { ...chat, ...(tools ? { tools, onSession: (id, j) => { tools.setSession(id); chat.onSession?.(id, j); } } : {}) } });
+      if (tools) { tools.setJob(job.id); job.done.catch(() => {}).finally(tools.close); }
+      return job;
+    } catch (e) { tools?.close(); throw e; }
+  };
+  if (!b.id) return began(go({ ...args, cwd: b.cwd || homedir() }, { onSession: (id, job) => started(b.agent, id, job, title) }), b.agent, {});
 
   return withMutexSync(`${claimFile(b.agent, b.id)}.mutex`, () => {
     const e = find(b.agent, b.id), c = describe(b.agent, e, made(), folders());
+    if (b.tools?.length && b.agent === "grok" && !e.ours) throw new UserError("Your tools cannot be used in a conversation started in Grok itself: it runs with your own Grok settings. Continue in a copy to use them.");
     if (c.risk) refuse("risk", c.risk);
     if (busy(b.agent, b.id)) refuse("busy", "An answer is already on its way in this conversation.");
     const open = src.isOpen(b.id, e);
@@ -228,7 +239,7 @@ export function send(adapters, b) {
       if (s.profile !== "brighella" || !existsSync(settingsFile(b.id))) writeFileSync(settingsFile(b.id), JSON.stringify(s), { mode: 0o600 });
     }
     let job;
-    try { ({ job } = launch(adapters, adapter.tool, { ...args, cwd, session_id: b.id }, { chat: { own: b.agent === "grok" && !e.ours } })); }
+    try { job = go({ ...args, cwd, session_id: b.id }, { own: b.agent === "grok" && !e.ours }); }
     catch (x) { if (b.agent === "codex") putBack(b.id); throw x; }
     claim(b.agent, b.id, job.id);
     return began(job, b.agent, { id: b.id, write: args.write });
@@ -339,7 +350,7 @@ export function transfer(adapters, b) {
   allowed();
   const t = transferPrompt(b, adapters);
   if (t.last !== b.last) refuse("changed", "Something was added to this conversation since you agreed to pass it on. Look at it again.");
-  return send(adapters, { agent: b.to, text: t.prompt, title: `${t.c.title} (from ${adapters.find((x) => x.id === b.agent)?.label || b.agent})`, model: b.model, effort: b.effort, cwd: b.cwd || t.c.cwd, write: b.write, web: b.web });
+  return send(adapters, { agent: b.to, text: t.prompt, title: `${t.c.title} (from ${adapters.find((x) => x.id === b.agent)?.label || b.agent})`, model: b.model, effort: b.effort, cwd: b.cwd || t.c.cwd, write: b.write, web: b.web, tools: b.tools });
 }
 
 // ---------- what the page offers ----------
