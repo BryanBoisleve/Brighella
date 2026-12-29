@@ -367,6 +367,8 @@ export async function setup(opts = {}) {
     steps.push(`Check: ${[nodeBin(), join(runDir, "bin", "brighella.mjs"), "doctor"].map(shellQuote).join(" ")}`);
     say("\nInstalled. What is left for you to do:");
     steps.forEach((t, i) => say(`  ${i + 1}. ${t}`));
+    const page = effective(null).values.open_dashboard;
+    if (page !== "never") say(`At ${page === "once" ? "your first call" : "the first call of each session"}, a page that shows what the agents do opens in your browser${page === "once" ? ", this once" : ""}. Later: /brighella:watch in Claude Code, or \`brighella watch\`. Not wanted: \`brighella config set open_dashboard never\`.`);
     say("(If an AI agent ran this, it must pass these steps on to the user: it cannot do 1 and 2 itself.)\n");
     say("Install another CLI later? Restart the others and they offer it. Run setup again only to make the new CLI a master too.");
   }

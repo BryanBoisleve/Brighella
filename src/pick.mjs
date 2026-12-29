@@ -65,6 +65,14 @@ function onRealWork(ids) {
   return Object.keys(out).length > 1 ? out : null;
 }
 
+// What ask_auto has to compare these agents: { ready, has: [{ id, label, n }] }.
+export function choiceData(ids) {
+  const results = latestResults(), s = computeStats(90);
+  const real = (id) => s.ranking.filter((r) => r.agent === id).reduce((t, r) => t + r.keep + r.fix + r.discard + r.checked, 0);
+  return { ready: !!(onCommonTasks(results, ids) || onRealWork(ids)),
+    has: ids.map((id) => ({ id, label: LABELS[id], n: Math.max(results.filter((r) => r.agent === id).length, real(id)) })) };
+}
+
 function unfit(ad, a) {
   const { values: cfg } = effective(ad.id);
   if (!cfg.enabled) return "turned off";

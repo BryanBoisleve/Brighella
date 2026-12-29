@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, readdirSync, lstatSync, statSync, copyFileSync, utimesSync } from "node:fs";
 import { tmpdir, devNull } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { shellQuote } from "./paths.mjs";
+import { shellQuote, pageFile } from "./paths.mjs";
 import { gitExcludes } from "./deny.mjs";
 
 const GIT_ID = {
@@ -185,6 +185,7 @@ export function workingDiff(cwd, denyPaths = [], maxChars = 200_000) {
 // Raw output: trailing spaces on the last line matter. files: only these, relative to the folder.
 export function diffText(snap, { denyPaths = [], files } = {}) {
   if (!snap || snap.kind !== "git") return null;
+  denyPaths = [...denyPaths, pageFile()];
   try {
     const { tree } = gitTree(snap.root);
     const rel = (snap.prefix || "").replace(/\/$/, "") || ".";

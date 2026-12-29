@@ -7,7 +7,7 @@ import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { effective, EFFORTS, AGENTS } from "./config.mjs";
 import { configFile } from "./paths.mjs";
-import { jobsDir, callsFile, callsDir, privateState } from "./paths.mjs";
+import { jobsDir, callsFile, callsDir, privateState, pageFile } from "./paths.mjs";
 import { deniedFolder, deniedName } from "./deny.mjs";
 import { withMutexSync } from "./mutex.mjs";
 import { cutBytes, fit } from "./text.mjs";
@@ -426,7 +426,7 @@ async function execute(p, job, onProgress = () => {}, setProc) {
     const o = {
       prompt: p.prompt, cwd: workCwd, write: p.write, webSearch: p.webSearch, sessionId: p.sessionId,
       effort: p.effort, subagents: p.subagents, model: p.model, outFile, outDir: join(tmp, "out"),
-      denyPaths: cfg.deny_paths, strictRead: cfg.strict_read, maxBudgetUsd: cfg.max_budget_usd,
+      denyPaths: [...cfg.deny_paths, pageFile()], strictRead: cfg.strict_read, maxBudgetUsd: cfg.max_budget_usd,
       maxTurns: cfg.max_turns, timeLimitS: budget / 1000 - 5,
       images: placeImages(p.images, { adapter, cwd: p.cwd, workCwd }),
     };

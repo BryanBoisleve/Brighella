@@ -5,7 +5,6 @@ import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
 import { listJobs, requestCancel, outFileOf } from "./run.mjs";
 import { computeStats } from "./stats.mjs";
 import { VERSION, jobsDir } from "./paths.mjs";
@@ -18,15 +17,11 @@ import { addTask, benchSummary, blocked, latestResults, listTasks, planBench, re
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
 import { computeDigest } from "./digest.mjs";
 import { UserError } from "./errors.mjs";
+import { openBrowser } from "./dashboard.mjs";
+import { effective, setSetting } from "./config.mjs";
 import { fileURLToPath } from "node:url";
 
 const PAGE = fileURLToPath(new URL("./page.html", import.meta.url));
-
-function openBrowser(url) {
-  const [cmd, args] = process.platform === "darwin" ? ["open", [url]]
-    : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-  try { spawn(cmd, args, { stdio: "ignore", detached: true }).unref(); } catch { /* print only */ }
-}
 
 // The page counts whole days, and whole months above 90 days, the current one included: the bars of
 // its charts then add up to its totals.
@@ -49,7 +44,10 @@ async function readBody(req) {
 }
 const words = (x) => (typeof x === "string" ? x : undefined);
 
-export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
+const VIEWED_MS = 90_000; // a tab in the background asks once a minute
+
+// auto: the page opened by itself.
+export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = false } = {}) {
   const token = randomBytes(16).toString("hex");
   const tokenBuf = Buffer.from(token);
   const okToken = (t) => {
@@ -57,7 +55,18 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
     const b = Buffer.from(t);
     return b.length === tokenBuf.length && timingSafeEqual(b, tokenBuf);
   };
-  let addr = null;
+  let addr = null, asked = 0; // asked: when a tab last asked for something
+
+  // For the browser: other accounts of the machine can read the command line that opens it, so it
+  // gets an address that works once, for a minute, and leads to the real one.
+  const links = new Map(), viewed = () => Date.now() - asked < VIEWED_MS;
+  const link = () => {
+    for (const [k, until] of links) if (until < Date.now()) links.delete(k);
+    const k = randomBytes(16).toString("hex");
+    links.set(k, Date.now() + 60_000);
+    asked = Date.now(); // a tab is on its way
+    return `http://127.0.0.1:${addr.port}/?once=${k}`;
+  };
 
   // The page asks every second and a half: what costs time is worked out less often.
   const kept = new Map();
@@ -96,16 +105,27 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
     const hosts = [`127.0.0.1:${addr?.port}`, `localhost:${addr?.port}`];
     if (!hosts.includes(req.headers.host)) return send(403, "text/plain", "forbidden host");
     const get = req.method === "GET", post = req.method === "POST";
+    const once = get && u.pathname === "/" && u.searchParams.get("once");
+    if (once) {
+      const until = links.get(once);
+      links.delete(once);
+      if (!(until > Date.now())) return send(403, "text/plain", "This address works only once. Open the page again with `brighella watch`, or /brighella:watch in Claude Code.");
+      res.writeHead(302, { location: `/?t=${token}`, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+      return res.end();
+    }
     // An action needs the token in a header, which another site cannot send, and our own origin.
     if (post && (!okToken(req.headers["x-brighella-token"]) || !hosts.some((h) => req.headers.origin === `http://${h}`))) return send(403, "text/plain", "forbidden");
     if (!post && !okToken(req.headers["x-brighella-token"] ?? u.searchParams.get("t"))) return send(403, "text/plain", "missing or wrong token: open the URL printed by `brighella watch`");
+    if (get && u.pathname === "/api/alive") return json(200, { brighella: VERSION, viewed: viewed() });
+    if (get && u.pathname === "/api/link") return json(200, { url: u.searchParams.get("unless") && viewed() ? null : link() });
+    asked = Date.now();
     const id = u.searchParams.get("id") || "";
     if (id && !/^[0-9a-f]{8}$/.test(id)) return send(400, "text/plain", "bad id");
     try {
       if (get && u.pathname === "/") return send(200, "text/html; charset=utf-8", readFileSync(PAGE, "utf8").replaceAll("__NONCE__", nonce).replace("__TOKEN__", token).replace("__VERSION__", VERSION));
       if (get && u.pathname === "/api/state") {
         const days = Math.min(Math.max(Number(u.searchParams.get("days")) || 7, 1), 365);
-        return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), kinds: KINDS,
+        return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), kinds: KINDS, opens: { auto, when: effective(null).values.open_dashboard },
           jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }), resumable: j.kind === "relay" && canResume(j) && existsSync(join(jobsDir(), `${j.id}.relay.json`)) })),
           stats: cached(`stats ${days}`, 5_000, () => computeStats(pageDays(days))), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects() });
       }
@@ -137,6 +157,10 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
       if (post) {
         const b = await readBody(req);
         const changed = (...keys) => keys.forEach((k) => kept.delete(k));
+        if (u.pathname === "/api/opens") {
+          setSetting("open_dashboard", words(b.when) ?? "");
+          return json(200, { ok: true, when: effective(null).values.open_dashboard });
+        }
         if (u.pathname === "/api/resume") return json(200, { ok: true, id: launch(adapters(), "ask_team", { mode: "relay", resume: id, note: words(b.note), plan: words(b.plan), background: true }).job.id });
         if (u.pathname === "/api/bench/add") {
           // No test command from here: a command is written and approved in a terminal.
@@ -162,8 +186,8 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1" } = {}) {
     srv.listen(port, host, () => {
       addr = srv.address();
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
-      if (open) openBrowser(url);
-      resolve({ url, port: addr.port, token, close: () => new Promise((r) => srv.close(r)) });
+      if (open) openBrowser(link());
+      resolve({ url, port: addr.port, token, asked: () => asked, close: () => new Promise((r) => srv.close(r)) });
     });
   });
 }
