@@ -13,7 +13,8 @@ import { applyJob, readJob, readPatch, patchOf } from "./apply.mjs";
 import { replay } from "./replay.mjs";
 import { installedAgents, launch } from "./dispatch.mjs";
 import { canResume, readState, nextStep } from "./relay.mjs";
-import { addTask, benchSummary, blocked, latestResults, listTasks, planBench, removeTask, runBench, KINDS } from "./bench.mjs";
+import { addTask, benchHistory, benchSummary, blocked, latestResults, listTasks, planBench, removeTask, runBench, KINDS } from "./bench.mjs";
+import { rate, readRatings } from "./ratings.mjs";
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
 import { computeDigest } from "./digest.mjs";
 import { UserError } from "./errors.mjs";
@@ -86,7 +87,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
   const memoryOf = (key) => { const dir = projectDir(key); return { key, dir, text: getMemory(dir).text, waiting: waitingFor(dir) }; };
   const benchState = () => cached("bench", 5_000, () => {
     const { tasks, problems } = listTasks();
-    return { tasks: tasks.map((t) => ({ name: t.name, kind: t.kind, mode: t.mode, prompt: t.prompt.slice(0, 300), test: t.test, expect: t.expect, blocked: blocked(t) })), problems, summary: benchSummary(), results: latestResults().map(({ task, agent, pass, job }) => ({ task, agent, pass, job })) };
+    return { tasks: tasks.map((t) => ({ name: t.name, kind: t.kind, mode: t.mode, prompt: t.prompt.slice(0, 300), test: t.test, expect: t.expect, blocked: blocked(t) })), problems, summary: benchSummary(), history: benchHistory(), results: latestResults().map(({ task, agent, pass, job }) => ({ task, agent, pass, job })) };
   });
   const benchOpts = (b) => ({ names: Array.isArray(b.names) ? b.names.map(String) : [], agents: Array.isArray(b.agents) ? b.agents.map(String) : [], level: words(b.level) });
   // Cut texts say so.
@@ -125,8 +126,9 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       if (get && u.pathname === "/") return send(200, "text/html; charset=utf-8", readFileSync(PAGE, "utf8").replaceAll("__NONCE__", nonce).replace("__TOKEN__", token).replace("__VERSION__", VERSION));
       if (get && u.pathname === "/api/state") {
         const days = Math.min(Math.max(Number(u.searchParams.get("days")) || 7, 1), 365);
+        const ratings = cached("ratings", 5_000, readRatings);
         return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), kinds: KINDS, opens: { auto, when: effective(null).values.open_dashboard },
-          jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, patch: !!patchOf({ review }), resumable: j.kind === "relay" && canResume(j) && existsSync(join(jobsDir(), `${j.id}.relay.json`)) })),
+          jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, rating: ratings.get(j.id)?.rating, patch: !!patchOf({ review }), resumable: j.kind === "relay" && canResume(j) && existsSync(join(jobsDir(), `${j.id}.relay.json`)) })),
           stats: cached(`stats ${days}`, 5_000, () => computeStats(pageDays(days))), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects() });
       }
       if (get && u.pathname === "/api/answer") {
@@ -161,6 +163,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
           setSetting("open_dashboard", words(b.when) ?? "");
           return json(200, { ok: true, when: effective(null).values.open_dashboard });
         }
+        if (u.pathname === "/api/rate") { const result = rate(id, words(b.rating)); kept.clear(); return json(200, { ok: true, result }); }
         if (u.pathname === "/api/resume") return json(200, { ok: true, id: launch(adapters(), "ask_team", { mode: "relay", resume: id, note: words(b.note), plan: words(b.plan), background: true }).job.id });
         if (u.pathname === "/api/bench/add") {
           // No test command from here: a command is written and approved in a terminal.

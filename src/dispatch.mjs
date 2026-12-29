@@ -32,7 +32,7 @@ export function launch(adapters, tool, a, { onProgress } = {}) {
     if (!reviewer) throw new UserError(`review_job: unknown reviewer ${a.reviewer} (available: ${live.map((x) => x.tool).join(", ")})`);
     const { prompt, cwd, model } = reviewPrompt(a.job_id, a.focus, [...new Set([...effective(null).values.deny_paths, ...effective(reviewer.id).values.deny_paths])]);
     const job = start(prepare(reviewer, { ...PLAIN, prompt, cwd, level: a.level, timeout_s: a.timeout_s }), { onProgress });
-    job.done.then((text) => noteVerdict(author, model, bareAnswer(text)), () => {});
+    job.done.then((text) => noteVerdict(author, model, bareAnswer(text), a.job_id), () => {});
     return keep(job, false, "review", `Review by ${reviewer.label} of job ${a.job_id} (written by ${author}):\n\n`);
   }
   if (tool === "ask_team") {

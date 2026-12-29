@@ -4,14 +4,14 @@ import { UserError, cancelAll } from "./run.mjs";
 import { installedAgents } from "./dispatch.mjs";
 import { effective } from "./config.mjs";
 import { depth } from "./proc.mjs";
-import { addTask, approve, benchDir, benchSummary, blocked, formatSummary, isApproved, latestResults, listTasks, planBench, readTask, removeTask, runBench, KINDS } from "./bench.mjs";
+import { addTask, approve, benchDir, benchHistory, benchSummary, blocked, formatHistory, formatSummary, isApproved, latestResults, listTasks, planBench, readTask, removeTask, runBench, KINDS } from "./bench.mjs";
 
 const USE = `use:
   brighella bench                          your tasks and the results
   brighella bench add <job>|--prompt "..." [--name n] [--kind ${KINDS.join("|")}] [--expect "..."]...
                      [--test "command"] [--protect path]... [--patch] [--commit c]
   brighella bench run [task...] [--agents codex,gemini] [--level quick|standard|deep] [--yes]
-  brighella bench show <task> | remove <task> | results [--json]`;
+  brighella bench show <task> | remove <task> | results [--json] | history [--json]`;
 
 // { _: words, name: value }, `many` options as lists. An unknown option is refused.
 export function parseArgs(args, { one = [], many = [], flags = [] }) {
@@ -52,6 +52,7 @@ export async function bench(args) {
   if (sub === "show") return console.log(describe(readTask(rest[0])));
   if (sub === "remove") { removeTask(rest[0]); return console.log(`${rest[0]} removed. Its past results do not count any more.`); }
   if (sub === "results") return console.log(rest.includes("--json") ? JSON.stringify({ summary: benchSummary(), results: latestResults() }, null, 2) : formatSummary());
+  if (sub === "history") return console.log(rest.includes("--json") ? JSON.stringify(benchHistory(), null, 2) : formatHistory());
   if (sub !== "run") throw new UserError(USE);
 
   const o = parseArgs(rest, { one: ["agents", "level"], flags: ["yes"] });

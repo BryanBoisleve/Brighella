@@ -54,13 +54,13 @@ export function onCommonTasks(results, ids) {
   return null;
 }
 
-// The user's own calls: reviews that said KEEP, and calls that met all their criteria.
+// The user's own calls: jobs they rated good, reviews that said KEEP, and calls that met all their criteria.
 function onRealWork(ids) {
   const s = computeStats(90), out = {};
   for (const id of ids) {
     const l = s.ranking.filter((r) => r.agent === id), sum = (k) => l.reduce((t, r) => t + r[k], 0);
-    const n = sum("keep") + sum("fix") + sum("discard") + sum("checked");
-    if (n >= MIN_RESULTS) out[id] = { pass: sum("keep") + sum("allMet"), n, ms: s.agents.find((x) => x.agent === id)?.medianMs ?? Infinity };
+    const n = sum("judged");
+    if (n >= MIN_RESULTS) out[id] = { pass: sum("passed"), n, ms: s.agents.find((x) => x.agent === id)?.medianMs ?? Infinity };
   }
   return Object.keys(out).length > 1 ? out : null;
 }
@@ -68,7 +68,7 @@ function onRealWork(ids) {
 // What ask_auto has to compare these agents: { ready, has: [{ id, label, n }] }.
 export function choiceData(ids) {
   const results = latestResults(), s = computeStats(90);
-  const real = (id) => s.ranking.filter((r) => r.agent === id).reduce((t, r) => t + r.keep + r.fix + r.discard + r.checked, 0);
+  const real = (id) => s.ranking.filter((r) => r.agent === id).reduce((t, r) => t + r.judged, 0);
   return { ready: !!(onCommonTasks(results, ids) || onRealWork(ids)),
     has: ids.map((id) => ({ id, label: LABELS[id], n: Math.max(results.filter((r) => r.agent === id).length, real(id)) })) };
 }
@@ -97,7 +97,7 @@ export function choose(adapters, a) {
   const levels = [
     a.kind && [`your ${a.kind} bench tasks`, onCommonTasks(results.filter((r) => r.kind === a.kind), ids)],
     ["your bench tasks", onCommonTasks(results, ids)],
-    ["reviews and criteria of your own calls", left.length > 1 ? onRealWork(ids) : null],
+    ["your ratings, the reviews and the criteria of your own calls", left.length > 1 ? onRealWork(ids) : null],
   ].filter(Boolean);
   const found = levels.find(([, s]) => s);
   let order = left, reason;

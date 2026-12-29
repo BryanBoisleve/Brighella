@@ -363,9 +363,9 @@ export function verdictOf(text) {
   return String(text || "").trim().split("\n", 1)[0].match(/\b(KEEP|FIX|DISCARD)\b/)?.[1] || null;
 }
 // For the ranking in `usage` and in the watch page.
-export function noteVerdict(author, model, text) {
+export function noteVerdict(author, model, text, job) {
   const verdict = verdictOf(text);
-  if (verdict) log("info", { event: "verdict", agent: author, model, verdict });
+  if (verdict) log("info", { event: "verdict", agent: author, model, job, verdict });
 }
 
 async function runReview(p, job, { diff, files, cwd, leftMs }) {
@@ -380,7 +380,7 @@ async function runReview(p, job, { diff, files, cwd, leftMs }) {
   try {
     const text = await child.done;
     const body = bareAnswer(text);
-    noteVerdict(p.adapter.id, job.model, body);
+    noteVerdict(p.adapter.id, job.model, body, job.id);
     return `## Review by ${reviewer.label} (job ${child.id})\n${body}`;
   } catch (e) {
     return `## Review by ${reviewer.label} (job ${child.id})\n(failed: ${String(e.message).slice(0, 500)})`;

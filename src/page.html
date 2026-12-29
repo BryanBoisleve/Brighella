@@ -26,6 +26,7 @@ h2 { font-size:15px; margin:0; } h3 { font-size:13px; color:var(--mute); font-we
 button, select, input { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:7px; padding:4px 10px; }
 button { cursor:pointer; } button:hover { border-color:var(--acc); color:var(--acc); }
 button.main { background:var(--fg); color:var(--bg); border-color:var(--fg); } button.main:hover { opacity:.85; color:var(--bg); }
+button[aria-pressed="true"] { border-color:var(--fg); font-weight:600; }
 button:disabled { opacity:.5; cursor:default; }
 :focus-visible { outline:2px solid var(--run); outline-offset:2px; }
 .scroll { overflow-x:auto; border:1px solid var(--line); border-radius:10px; background:var(--card); }
@@ -60,6 +61,8 @@ label { display:block; font-size:13px; color:var(--mute); margin-top:10px; } lab
 .plot text { fill:var(--mute); font-size:12px; font-variant-numeric:tabular-nums; } .plot text.val { fill:var(--fg); }
 .plot .grid { stroke:var(--grid); } .plot .axis { stroke:var(--base); } .plot .track { fill:var(--grid); }
 .s1 { fill:var(--s1); } .s2 { fill:var(--s2); } .s3 { fill:var(--s3); } .s4 { fill:var(--s4); } .s5 { fill:var(--s5); } .s6 { fill:var(--s6); }
+.plot .line { fill:none; stroke-width:2; stroke-linejoin:round; } .plot .dot { stroke:var(--card); stroke-width:2; } .plot .ring { fill:var(--card); stroke:var(--mute); }
+.s1.line { stroke:var(--s1); } .s2.line { stroke:var(--s2); } .s3.line { stroke:var(--s3); } .s4.line { stroke:var(--s4); } .s5.line { stroke:var(--s5); } .s6.line { stroke:var(--s6); }
 .mark { outline:none; } .mark .hit { fill:transparent; } .mark:hover .hit, .mark:focus-visible .hit { fill:var(--fg); opacity:.07; }
 #tip { position:fixed; z-index:9; pointer-events:none; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:13px; box-shadow:0 4px 16px rgb(0 0 0 / .16); max-width:280px; }
 #tip div { display:flex; gap:8px; align-items:center; } #tip svg { width:12px; height:3px; } #tip b { min-width:30px; }
@@ -125,13 +128,13 @@ function render() {
   const recent = top.filter((j) => j.status !== "running" && j.status !== "waiting" && (!find || [j.title, j.agent, j.mode, j.status, j.cwd, j.id, j.model].join(" ").toLowerCase().includes(find))).slice(0, 60);
   $("recent").innerHTML = recent.map((j) => '<tr><td class="task"><button class="link" data-act="show" data-id="' + esc(j.id) + '">' + esc(j.title || j.id) + "</button>" +
     (j.error ? '<div class="mute">' + esc(String(j.error).slice(0, 160)) + "</div>" : "") + "</td><td>" + status(j.status) + (j.applied ? ' <span class="tag">applied</span>' : j.patch ? ' <span class="tag">patch</span>' : "") +
-    (j.expect ? ' <span class="tag" title="Criteria met">' + esc(j.expect.met) + "/" + esc(j.expect.total) + "</span>" : "") +
+    (j.rating ? ' <span class="tag" title="Your rating">' + esc(j.rating) + "</span>" : "") + (j.expect ? ' <span class="tag" title="Criteria met">' + esc(j.expect.met) + "/" + esc(j.expect.total) + "</span>" : "") +
     "</td><td>" + esc(j.agent) + "</td><td>" + (used(j) || [...new Set(kidsOf(j).filter((k) => k.level).map((k) => "<div>" + esc(k.agent) + ": " + used(k) + "</div>"))].slice(0, 6).join("") || "-") + "</td><td>" + esc(j.mode || j.kind) +
     '</td><td class="n">' + (j.ended ? dur(j.ended - j.started) : "-") + '</td><td class="n">' + dur(S.now - j.started) + " ago</td></tr>").join("") || '<tr><td colspan="7" class="empty">' + (find ? "No job matches." : "No finished job yet.") + "</td></tr>";
   const rk = S.stats.ranking || [], of = (a, b) => (b ? esc(a) + " of " + esc(b) : "-");
-  $("ranking").innerHTML = rk.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Model</th><th class="n">Races and juries won</th><th class="n">Reviews: keep</th><th class="n">fix</th><th class="n">discard</th><th class="n">Criteria met</th><th class="n">Applied</th></tr></thead><tbody>' +
-    rk.map((r) => "<tr><td>" + esc(r.label) + "</td><td>" + esc(r.model || "CLI default") + '</td><td class="n">' + of(r.wins, r.contests) + '</td><td class="n">' + esc(r.keep) + '</td><td class="n">' + esc(r.fix) + '</td><td class="n">' + esc(r.discard) + '</td><td class="n">' + of(r.met, r.criteria) + '</td><td class="n">' + esc(r.applied) + "</td></tr>").join("") + "</tbody></table></div>"
-    : '<div class="empty">Races, juries, reviews and applied patches rank the agents here, on your own work.</div>';
+  $("ranking").innerHTML = rk.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Model</th><th class="n">Rated good by you</th><th class="n">Races and juries won</th><th class="n">Reviews: keep</th><th class="n">fix</th><th class="n">discard</th><th class="n">Criteria met</th><th class="n">Applied</th></tr></thead><tbody>' +
+    rk.map((r) => "<tr><td>" + esc(r.label) + "</td><td>" + esc(r.model || "CLI default") + '</td><td class="n">' + of(r.good, r.good + r.bad) + '</td><td class="n">' + of(r.wins, r.contests) + '</td><td class="n">' + esc(r.keep) + '</td><td class="n">' + esc(r.fix) + '</td><td class="n">' + esc(r.discard) + '</td><td class="n">' + of(r.met, r.criteria) + '</td><td class="n">' + esc(r.applied) + "</td></tr>").join("") + "</tbody></table></div>"
+    : '<div class="empty">Your ratings, races, juries, reviews and applied patches rank the agents here, on your own work.</div>';
   const a = S.stats.agents;
   $("stats").innerHTML = a.length ? '<div class="scroll"><table><thead><tr><th>Agent</th><th>Models, effort</th><th class="n">Calls</th><th class="n">OK</th><th class="n">Failed</th><th class="n">Timeouts</th><th class="n">Quota</th><th class="n">Median</th><th class="n">Tokens in</th><th class="n">Tokens out</th></tr></thead><tbody>' +
     a.map((x) => "<tr><td>" + esc(x.label) + "</td><td>" + (Object.entries(x.models).sort((p, q) => q[1] - p[1]).slice(0, 4).map(([k, c]) => "<div>" + esc(k) + ' <span class="mute">x' + esc(c) + "</span></div>").join("") || "-") + '</td><td class="n">' + esc(x.calls) + '</td><td class="n">' + (x.successRate == null ? "-" : Math.round(100 * x.successRate) + "%") + '</td><td class="n">' + esc(x.failed) + '</td><td class="n">' + esc(x.timeout) +
@@ -194,10 +197,24 @@ function bars(rows, width, of) {
       (w ? '<path class="s1" d="M' + L + " " + y + "H" + (L + w - q) + "q" + q + " 0 " + q + " " + q + "V" + (y + 14 - q) + "q0 " + q + "-" + q + " " + q + "H" + L + 'Z"/>' : "") + '<text class="val" x="' + (end + 8) + '" y="' + (y + 11) + '">' + esc(r.text) + "</text></g>";
   }).join("") + "</svg>";
 }
+const legend = (ids) => '<div class="legend">' + ids.map((id) => '<span><svg viewBox="0 0 10 10"><rect class="' + slot(id) + '" width="10" height="10" rx="2"/></svg>' + NAMES[id] + "</span>").join("") + "</div>";
+// Share of the bench tasks passed, run after run. A ring: the model changed since the run before.
+function lines(list, width) {
+  const H = 170, L = 40, B = 22, R = 14, ts = list.flatMap((a) => a.points.map((p) => Date.parse(p.ts))), t0 = Math.min(...ts), t1 = Math.max(...ts, t0 + 1);
+  const x = (t) => L + 10 + (width - L - R - 10) * (t - t0) / (t1 - t0), y = (v) => 10 + (H - B - 16) * (1 - v), day = (t) => esc(new Date(t).toLocaleDateString([], { day: "numeric", month: "short" }));
+  let out = [0, .5, 1].map((v) => '<line class="' + (v ? "grid" : "axis") + '" x1="' + L + '" x2="' + width + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + 100 * v + "%</text>").join("") +
+    '<text x="' + L + '" y="' + (H - 4) + '">' + day(t0) + '</text><text x="' + width + '" y="' + (H - 4) + '" text-anchor="end">' + day(t1) + "</text>";
+  for (const a of list) out += '<polyline class="' + slot(a.agent) + ' line" points="' + a.points.map((p) => x(Date.parse(p.ts)) + "," + y(p.pass / p.n)).join(" ") + '"/>';
+  for (const a of list) a.points.forEach((p, i) => {
+    const moved = i && String(a.points[i - 1].models) !== String(p.models), cx = x(Date.parse(p.ts)), cy = y(p.pass / p.n), when = new Date(p.ts).toLocaleString();
+    out += '<g class="mark" tabindex="0" role="img" aria-label="' + esc(NAMES[a.agent] + ", " + when + ": " + p.pass + " of " + p.n) + '" data-tip="' + tipOf(when, [[p.pass + "/" + p.n, NAMES[a.agent], slot(a.agent)], ["", p.models.join(", ") + (moved ? " (another model)" : "")]]) + '"><circle class="hit" cx="' + cx + '" cy="' + cy + '" r="13"/>' + (moved ? '<circle class="ring" cx="' + cx + '" cy="' + cy + '" r="7.5"/>' : "") + '<circle class="' + slot(a.agent) + ' dot" cx="' + cx + '" cy="' + cy + '" r="4.5"/></g>';
+  });
+  return '<svg height="' + H + '" viewBox="0 0 ' + width + " " + H + '">' + out + "</svg>";
+}
 function renderCharts() {
   if (!charts) return;
   const box = $("charts"), a = [...S.stats.agents].sort((x, y) => ORDER.indexOf(x.agent) - ORDER.indexOf(y.agent)).filter((x) => ORDER.includes(x.agent)), b = S.bench.summary;
-  const key = JSON.stringify([a, S.stats.daily, b, $("days").value, new Date(S.now).toDateString(), box.clientWidth]);
+  const hist = S.bench.history.filter((x) => x.points.length > 1), key = JSON.stringify([a, S.stats.daily, b, hist, $("days").value, new Date(S.now).toDateString(), box.clientWidth]);
   if (key === drawn) return; // drawn again only when something changed: the pointer and the focus stay
   drawn = key;
   $("tip").hidden = true;
@@ -206,8 +223,8 @@ function renderCharts() {
   const tile = (label, value) => '<div class="card tile"><span class="mute">' + label + "</span><b>" + esc(value) + "</b></div>";
   const card = (id, title, wide, extra = "") => '<div class="card' + (wide ? " wide" : "") + '"><h3>' + title + "</h3>" + extra + '<div class="plot" id="' + id + '"></div></div>';
   box.innerHTML = '<div class="tiles">' + tile("Calls", big(t.calls)) + tile("Ended well", t.calls > cancelled ? Math.round(100 * t.ok / (t.calls - cancelled)) + "%" : "-") + tile("Time worked by the agents", dur(a.reduce((n, x) => n + x.totalMs, 0))) + tile("Tokens written", big(out)) + "</div>" +
-    '<div class="charts">' + (ids.length ? card("cDays", Number($("days").value) > 90 ? "Calls per month" : "Calls per day", true, ids.length > 1 ? '<div class="legend">' + ids.map((id) => '<span><svg viewBox="0 0 10 10"><rect class="' + slot(id) + '" width="10" height="10" rx="2"/></svg>' + NAMES[id] + "</span>").join("") + "</div>" : "") : "") +
-    (a.length ? card("cOk", "Calls that ended well") + card("cTime", "Usual time of a call (median)") + card("cTok", "Tokens written") : "") + (b.length ? card("cBench", "Bench tasks passed") : "") + "</div>";
+    '<div class="charts">' + (ids.length ? card("cDays", Number($("days").value) > 90 ? "Calls per month" : "Calls per day", true, ids.length > 1 ? legend(ids) : "") : "") +
+    (a.length ? card("cOk", "Calls that ended well") + card("cTime", "Usual time of a call (median)") + card("cTok", "Tokens written") : "") + (b.length ? card("cBench", "Bench tasks passed") : "") + (hist.length ? card("cHist", "Bench over time, on the tasks of each agent's last run", false, hist.length > 1 ? legend(hist.map((x) => x.agent)) : "") : "") + "</div>";
   const at = (id, f) => { const e = $(id); if (e) e.innerHTML = f(e.clientWidth); };
   at("cDays", (w) => columns(list, ids, w));
   if ($("cDays")) $("cDays").insertAdjacentHTML("afterend", '<details><summary>Show the numbers</summary><div class="scroll"><table><thead><tr><th>Period</th>' + ids.map((id) => '<th class="n">' + NAMES[id] + "</th>").join("") + "</tr></thead><tbody>" + list.filter((p) => ids.some((id) => count(p.by[id]))).map((p) => "<tr><td>" + esc(p.full) + "</td>" + ids.map((id) => '<td class="n">' + count(p.by[id]) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div></details>");
@@ -215,6 +232,7 @@ function renderCharts() {
   at("cTime", (w) => bars(a.map((x) => ({ name: x.label, value: x.medianMs || 0, text: x.medianMs == null ? "-" : dur(x.medianMs), tip: [[x.medianMs == null ? "-" : dur(x.medianMs), "half the calls are faster"], [x.p90Ms == null ? "-" : dur(x.p90Ms), "9 in 10 are faster"]] })), w));
   at("cTok", (w) => bars(a.map((x) => ({ name: x.label, value: x.tokensOut, text: big(x.tokensOut), tip: [[Number(x.tokensOut).toLocaleString(), "written"], [Number(x.tokensIn).toLocaleString(), "read"], [Number(x.cached).toLocaleString(), "from cache"]] })), w));
   at("cBench", (w) => bars(b.map((x) => ({ name: x.label, value: x.pass / x.n, text: x.pass + " of " + x.n, tip: Object.entries(x.kinds).map(([k, v]) => [v.pass + "/" + v.n, k]) })), w, 1));
+  at("cHist", (w) => lines(hist, w));
 }
 function tip(g, x, y) {
   const el = $("tip"), d = JSON.parse(g.dataset.tip);
@@ -245,6 +263,7 @@ function renderBench() {
   $("bench").innerHTML = b.tasks.length ? '<div class="scroll"><table><thead><tr><th>Task</th><th>Kind</th><th>Judged by</th>' + ids.map((id) => "<th>" + NAMES[id] + "</th>").join("") + "<th></th></tr></thead><tbody>" + b.tasks.map((t) => '<tr><td class="task"><b>' + esc(t.name) + '</b><div class="mute">' + esc(t.prompt) + "</div>" + (t.blocked ? '<div class="failed">Cannot run: ' + esc(t.blocked) + "</div>" : "") + "</td><td>" + esc(t.kind) + "</td><td>" + (t.test ? "<code>" + esc(t.test) + "</code>" : esc((t.expect || []).length) + " criteria, by another agent") + "</td>" +
     ids.map((id) => { const r = b.results.find((x) => x.task === t.name && x.agent === id); return "<td>" + (r ? '<span class="' + (r.pass ? "done" : "failed") + '">' + (r.pass ? "passed" : "failed") + "</span>" : "-") + "</td>"; }).join("") + '<td><button data-act="benchRemove" data-id="' + esc(t.name) + '">Remove</button></td></tr>').join("") + "</tbody></table></div>"
     : '<div class="empty">Open a finished job whose good result you know, and choose "Keep as a test". Each agent can then do it again from the same code, and ask_auto picks the one that does best.</div>';
+  if (b.history.length) $("bench").insertAdjacentHTML("beforeend", "<h3>Over time, on the tasks of each agent's last run</h3>" + '<div class="scroll"><table><thead><tr><th>Agent</th><th>Run</th><th class="n">Passed</th><th>Model</th></tr></thead><tbody>' + b.history.map((a) => a.points.slice(-6).reverse().map((p, i, l) => "<tr><td>" + (i ? "" : esc(a.label)) + "</td><td>" + esc(new Date(p.ts).toLocaleString()) + '</td><td class="n">' + esc(p.pass) + " of " + esc(p.n) + "</td><td>" + esc(p.models.join(", ")) + (l[i + 1] && String(l[i + 1].models) !== String(p.models) ? ' <span class="tag">changed</span>' : "") + "</td></tr>").join("") + (a.others ? '<tr><td></td><td colspan="3" class="mute">' + esc(a.others) + " other run" + (a.others > 1 ? "s" : "") + " did not have all these tasks: not compared</td></tr>" : "")).join("") + "</tbody></table></div>");
   $("bench").insertAdjacentHTML("beforeend", b.problems.map((p) => '<div class="failed">' + esc(p) + "</div>").join(""));
 }
 let mem = null, projectKeys = "";
@@ -307,6 +326,7 @@ function actions() {
   if (j.status !== "running" && j.status !== "waiting" && open.data.request) b.push((single ? '<select id="rAgent" aria-label="Agent">' + S.agents.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === j.agent ? " selected" : "") + ">" + esc(x.label) + "</option>").join("") + "</select>" : "") +
     '<select id="rLevel" aria-label="Level"><option value="">same level</option><option>quick</option><option>standard</option><option>deep</option></select><button data-act="preview">Replay...</button>');
   if (single && j.status === "done" && open.data.request) b.push('<button data-act="keepForm"' + (good ? ' class="main"' : "") + ">Keep as a test...</button>" + (good ? '<div class="mute">It met all your criteria. Kept as a test, it can be given to each agent, and ask_auto then knows which one does best.</div>' : ""));
+  if (S.agents.some((x) => x.id === j.agent) && j.status === "done") b.push('<span class="mute" id="rateL">Your opinion:</span>' + ["good", "bad"].map((r) => '<button data-act="rate" data-id="' + r + '" aria-pressed="' + (j.rating === r) + '">' + (r === "good" ? "Good" : "Bad") + "</button>").join(""));
   $("jActions").innerHTML = b.join("") + (open.relay ? relayForm(j) : "");
   if ($("rPlan")) $("rPlan").value = open.relay.plan;
 }
@@ -354,6 +374,7 @@ const act = {
     $("kExpect").value = x.join("\n");
   },
   keep: async () => { const { result } = await api("bench/add", { id: open.id }, "POST", { name: $("kName").value, kind: $("kKind").value, expect: $("kExpect").value.split("\n").map((x) => x.trim()).filter(Boolean) }); await refresh(); actions(); say(result, "good"); },
+  rate: async (r) => { const { result } = await api("rate", { id: open.id }, "POST", { rating: current().rating === r ? "clear" : r }); await refresh(); actions(); say(result, "good"); },
   benchPlan: async () => {
     const p = await api("bench/plan", {}, "POST", {});
     $("benchMsg").className = "";
