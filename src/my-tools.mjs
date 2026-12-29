@@ -80,7 +80,7 @@ function usable(name, raw) {
   return { name, url, headers: { ...strings(t.http_headers || t.headers), ...Object.fromEntries(named), ...(env ? { Authorization: `Bearer ${env}` } : {}) } };
 }
 // Brighella itself would start agents that start agents.
-const isSelf = (s) => [s.name, s.command, ...(s.args || [])].some((x) => /(^|[\\/])brighella(\.\w+)?(@[\w.-]+)?$/i.test(x || ""));
+const isSelf = (s) => [s.name, s.command, ...(s.args || [])].some((x) => /(^|[\\/:])brighella(\.\w+)?(@[\w.-]+)?$/i.test(x || ""));
 
 function said(bin, args, ms = 60_000) {
   return new Promise((ok) => {
@@ -120,6 +120,8 @@ const RECIPES = {
 export async function servers(clis) {
   const lists = await Promise.all(clis.map(async (c) => { try { return (await RECIPES[c.id]?.(c.bin)) || []; } catch { return []; } }));
   const out = [], seen = new Set();
+  // Every server Claude Code has, also those left out below: what was not ticked is refused to it by name.
+  out.claude = [...new Set((lists[clis.findIndex((c) => c.id === "claude")] || []).filter(Boolean).map((s) => s.name))];
   lists.forEach((l, i) => {
     for (const s of l) {
       if (!s || isSelf(s)) continue;
@@ -174,11 +176,12 @@ export function skills() {
 }
 
 // A file of a skill, and nothing outside its folder.
-export function skillFile(skill, file = "SKILL.md") {
+export function skillFile(skill, file = "SKILL.md", refused = () => false) {
   const dir = realpathSync(skill.dir), wanted = resolve(dir, file);
   if (!existsSync(wanted)) throw new Error(`no file ${file} in this skill`);
   const f = realpathSync(wanted), r = relative(dir, f);
   if (!r || r.startsWith("..") || isAbsolute(r)) throw new Error("this file is not in the skill");
+  if (refused(f) || refused(wanted)) throw new Error("this file is protected");
   if (!statSync(f).isFile() || statSync(f).size > 300_000) throw new Error("this file is too large, or is a folder");
   return readFileSync(f, "utf8");
 }

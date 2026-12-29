@@ -35,6 +35,7 @@ test("a skill gives its own files only", { skip: win && "links need rights on Wi
   writeFileSync(join(dir, "SKILL.md"), "read me"); writeFileSync(join(s.root, "private.txt"), "secret");
   symlinkSync(join(s.root, "private.txt"), join(dir, "link.txt"));
   assert.equal(skillFile({ dir }), "read me");
+  assert.throws(() => skillFile({ dir }, "SKILL.md", (f) => f.startsWith(dir)), /protected/);
   for (const f of ["../private.txt", "link.txt", join(s.root, "private.txt"), "."]) assert.throws(() => skillFile({ dir }, f), /not in the skill|too large/, f);
 });
 
@@ -90,7 +91,7 @@ createInterface({ input: process.stdin }).on("line", (l) => { const m = JSON.par
   console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...(r ? { result: r } : { error: { code: 1, message: "no" } }) })); });`;
 // A Claude that does what the message says: a list of calls to the page's server. It has Gmail and Canva.
 const CLAUDE = `
-if (a[0] === "mcp") { console.log("claude.ai Gmail: https://x - \\u2714 Connected\\nclaude.ai Canva: https://y - \\u2714 Connected\\nold: https://z - ! Needs authentication"); process.exit(0); }
+if (a[0] === "mcp") { console.log("claude.ai Gmail: https://x - \\u2714 Connected\\nclaude.ai Canva: https://y - \\u2714 Connected\\nold: https://z - ! Needs authentication\\nplugin:brighella:brighella: node x - \\u2714 Connected"); process.exit(0); }
 if (a[0] !== "-p") real(); else {
   const id = a.includes("--resume") ? a[a.indexOf("--resume") + 1] : a[a.indexOf("--session-id") + 1], dir = process.env.HOME + "/.claude/projects/" + process.cwd().replace(/[^a-zA-Z0-9]/g, "-"); fs.mkdirSync(dir, { recursive: true });
   const s = a.includes("--mcp-config") && JSON.parse(fs.readFileSync(a[a.indexOf("--mcp-config") + 1], "utf8")).mcpServers.brighella_tools, out = [];
@@ -108,6 +109,7 @@ async function page(s, f, more = {}) {
   const srv = join(s.root, "notes.mjs"), notes = join(s.root, "notes.txt"), cop = join(s.root, "copilot");
   writeFileSync(srv, NOTES); mkdirSync(cop);
   writeFileSync(join(cop, "mcp-config.json"), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [srv], env: { NOTES: "${WHERE}", KEY: "hidden-value" } }, brighella: { command: "brighella", args: ["serve"] }, ...more.servers } }));
+  if (more.claude) writeFileSync(join(s.home, ".claude.json"), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [srv, "2"], env: { NOTES: "${WHERE}" } } } }));
   mkdirSync(join(s.home, ".claude", "skills", "tidy"), { recursive: true });
   writeFileSync(join(s.home, ".claude", "skills", "tidy", "SKILL.md"), "---\nname: tidy\ndescription: How to tidy a table.\n---\nSTEP ONE");
   // Every CLI has the list of the servers: only a fake Copilot, whose file it is, says it is installed.
@@ -215,7 +217,7 @@ test("Claude's own services: only those that were ticked, each action asked", as
     assert.deepEqual(said.map((x) => JSON.parse(x).behavior), ["allow", "deny", "deny"]);
     assert.deepEqual(r.asked.map((x) => [x.server, x.tool]), [["claude.ai Gmail", "send"]]);
     const { a } = calls().at(-1);
-    assert.equal(a[a.indexOf("--disallowed-tools") + 1], "mcp__brighella,mcp__claude_ai_Canva,mcp__old");
+    assert.equal(a[a.indexOf("--disallowed-tools") + 1], "mcp__brighella,mcp__claude_ai_Canva,mcp__old,mcp__plugin_brighella_brighella");
   });
 });
 
@@ -248,4 +250,30 @@ test("Antigravity's Brighella server gives the user's tools, and no agent, when 
     assert.deepEqual(JSON.parse(line), { jsonrpc: "2.0", id: 7, result: { tools: [{ name: "find_tools" }] } });
     assert.deepEqual(got, ["Bearer k"]);
   } finally { p.kill(); h.close(); }
+});
+
+test("a yes is for one server, for all that is shown, and for an action somebody still waits for", async () => {
+  await page(sandbox(), async ({ get, post, say, calls, saved }) => {
+    await get("tools");
+    const save = (server, t) => ["call_tool", { server, tool: "save", arguments: { text: t } }];
+    // Claude Code has a server with the same name.
+    const first = await say([save("notes", "A")], ["copilot:notes"], "chat"), c = await get(`read?agent=claude&chat=${first.chat}`);
+    const other = await say([save("notes", "B")], ["claude:notes"], "no", { chat: first.chat, seen: c.last, sure: true });
+    assert.equal(other.asked.length, 1, "asked again: it is another server");
+    const both = await say([["find_tools", {}]], ["copilot:notes", "claude:notes"]);
+    assert.match(both.said, /notes \(Copilot\) \/ save/); assert.match(both.said, /notes \(Claude\) \/ save/);
+    const long = await say([save("notes", "x".repeat(100_001))], ["copilot:notes"]);
+    assert.match(long.said, /too long to be shown/);
+    assert.equal(saved(), "A\n");
+
+    const { job } = await post("send", { agent: "claude", text: JSON.stringify([save("notes", "HOLD")]), tools: ["copilot:notes"] });
+    const asks = async () => (await get(`job?id=${job}`)).asks.map((x) => JSON.parse(x.args).text), until = async (f) => { for (let i = 0; i < 150 && !f(await asks()); i++) await sleep(20); };
+    await until((l) => l.length);
+    const { key, url } = calls().at(-1), rpc = async (name, args, signal) => (await (await fetch(url, { method: "POST", signal, headers: { authorization: key }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()).result.content[0].text;
+    const id = (await rpc(...save("notes", "LATER"))).match(/id "(\w+)"/)[1], off = new AbortController(), waiting = rpc("wait", { id }, off.signal).catch(() => null);
+    assert.ok((await asks()).includes("LATER"));
+    await sleep(80); off.abort(); await waiting;
+    await until((l) => !l.includes("LATER"));
+    assert.deepEqual(await asks(), ["HOLD"]);
+  }, { claude: true });
 });

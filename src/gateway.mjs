@@ -5,7 +5,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { connect } from "./mcp-client.mjs";
 import { claudePrefix, servers, skillContents, skillFile, skills } from "./my-tools.mjs";
-import { deniedName } from "./deny.mjs";
+import { deniedFolder, deniedName } from "./deny.mjs";
 import { effective } from "./config.mjs";
 import { launch } from "./dispatch.mjs";
 import { UserError } from "./errors.mjs";
@@ -50,7 +50,8 @@ export function grant(adapters, { agent, session, picked, cwd }) {
   if (!address) throw new UserError("The page is not ready.");
   const chosen = picked.filter((x) => x !== "skills").map((id) => known.list.find((s) => s.id === id && !s.off) || (() => { throw new UserError("The list of your tools has changed. Look at it again."); })());
   const g = { token: randomBytes(24).toString("hex"), agent, label: adapters.find((x) => x.id === agent)?.label || agent, adapters, cwd, job: null, closed: false,
-    direct: chosen.filter((s) => !s.claude), viaClaude: chosen.filter((s) => s.claude), skills: picked.includes("skills"),
+    // Two servers with one name: each says which CLI it comes from.
+    direct: chosen.filter((s) => !s.claude).map((s, _, l) => (l.filter((x) => x.name === s.name).length > 1 ? { ...s, name: `${s.name} (${s.from})` } : s)), viaClaude: chosen.filter((s) => s.claude), skills: picked.includes("skills"),
     asks: new Map(), running: new Map(), clients: new Map(), jobs: new Set(), ok: new Set((session && always.get(`${agent} ${session}`)) || []) };
   grants.set(g.token, g);
   return Object.assign(forAgent(g), {
@@ -59,11 +60,12 @@ export function grant(adapters, { agent, session, picked, cwd }) {
     close: () => close(g),
   });
 }
+// Those with a command or a key of their own are among them: they go through the page, which asks.
+const notTicked = (g) => (known.list.claude || []).filter((n) => !g.viaClaude.some((s) => s.name === n)).map(claudePrefix);
 function forAgent(g) {
   return { url: `${address}/mcp`, token: g.token, names: toolsOf(g).filter((t) => t.name !== "approve").map((t) => t.name),
     // Claude uses its own servers itself.
-    native: g.agent === "claude" && g.viaClaude.length ? { deny: known.list.filter((s) => s.claude && !g.viaClaude.includes(s)).map((s) => claudePrefix(s.name)) } : null,
-    ...(g.parent ? { only: true, deny: known.list.filter((s) => s.claude && !g.viaClaude.includes(s)).map((s) => claudePrefix(s.name)) } : {}) };
+    native: g.agent === "claude" && !g.parent && g.viaClaude.length ? { deny: notTicked(g) } : null, ...(g.parent ? { only: true, deny: notTicked(g) } : {}) };
 }
 function close(g) {
   g.closed = true;
@@ -77,7 +79,8 @@ function close(g) {
 
 function ask(g, server, tool, args, gone) {
   if (g.parent) return ask(g.parent, server, tool, args, gone);
-  const key = JSON.stringify([server, tool]);
+  const key = JSON.stringify([server.id, tool]), shown = JSON.stringify(args ?? {}, null, 2);
+  if (shown.length > SHOWN) return Promise.resolve("long");
   if (g.closed || gone?.aborted) return Promise.resolve("no");
   if (g.ok.has(key)) return Promise.resolve("yes");
   return new Promise((ok) => {
@@ -86,9 +89,7 @@ function ask(g, server, tool, args, gone) {
     const left = () => done("no");
     gone?.addEventListener("abort", left, { once: true });
     const done = (how) => { clearTimeout(timer); gone?.removeEventListener("abort", left); g.asks.delete(id); if (how === "chat") g.ok.add(key); ok(how === "chat" ? "yes" : how); };
-    let shown = JSON.stringify(args ?? {}, null, 2);
-    if (shown.length > 20_000) shown = `${shown.slice(0, 20_000)}\n[${shown.length - 20_000} more characters]`;
-    g.asks.set(id, { id, server, tool, args: shown, done });
+    g.asks.set(id, { id, server: server.name, tool, args: shown, done });
   });
 }
 const of = (job) => [...grants.values()].find((g) => g.job === job);
@@ -99,7 +100,8 @@ export function reply(job, id, how) {
   if (!["yes", "chat", "no"].includes(how)) throw new UserError("bad answer");
   a.done(how);
 }
-const REFUSED = { no: "The user refused this action. Do not try to do it another way: go on without it, or say what is missing.", late: "The user did not answer, so this was not done. Go on without it, and say so." };
+const SHOWN = 100_000; // the user sees all of what is sent, or it is not sent
+const REFUSED = { long: "This was not done: it is too long to be shown to the user, who agrees to each action. Do it in smaller parts.", no: "The user refused this action. Do not try to do it another way: go on without it, or say what is missing.", late: "The user did not answer, so this was not done. Go on without it, and say so." };
 
 // ---------- the tools ----------
 
@@ -154,7 +156,7 @@ const passed = (r) => text((r.content || []).map((c) => (c.type === "text" ? c.t
 async function callTool(g, a, gone) {
   const s = serverOf(g, a.server), c = await clientOf(g, s), t = c.tools.find((x) => x.name === a.tool);
   if (!t) throw new Error(`no tool "${a.tool}" in ${s.name}: look with find_tools`);
-  if (t.annotations?.readOnlyHint !== true) { const how = await ask(g, s.name, t.name, a.arguments, gone); if (how !== "yes") return text(REFUSED[how], true); }
+  if (t.annotations?.readOnlyHint !== true) { const how = await ask(g, s, t.name, a.arguments, gone); if (how !== "yes") return text(REFUSED[how], true); }
   if (g.closed || gone?.aborted) return text(REFUSED.no, true);
   log("info", { event: "chat-tool", agent: g.agent, job: g.job, server: s.name, tool: t.name });
   return passed(await c.call(t.name, a.arguments));
@@ -179,43 +181,46 @@ async function useConnector(g, a, gone) {
 // The question Claude Code asks before a tool: only about the services that were ticked.
 async function approve(g, a, gone) {
   const s = g.viaClaude.find((x) => String(a.tool_name).startsWith(`${claudePrefix(x.name)}__`));
-  const how = s ? await ask(g, s.name, String(a.tool_name).slice(claudePrefix(s.name).length + 2), a.input, gone) : null;
+  const how = s ? await ask(g, s, String(a.tool_name).slice(claudePrefix(s.name).length + 2), a.input, gone) : null;
   if (how === "yes") log("info", { event: "chat-tool", agent: g.agent, job: g.job || g.parent?.job, server: s.name, tool: a.tool_name });
   return text(JSON.stringify(how === "yes" ? { behavior: "allow", updatedInput: a.input || {} } : { behavior: "deny", message: how ? REFUSED[how] : "Brighella does not allow this here." }));
 }
 
-function readSkill(a) {
+function readSkill(g, a) {
   const s = known.skills.find((x) => x.name === a.name) || known.skills.find((x) => x.name.split(":").pop() === a.name);
   if (!s) throw new Error(`no skill "${a.name}": look with find_skills`);
   const file = a.file || "SKILL.md";
-  if (deniedName(file, effective(null).values.deny_paths)) throw new Error("this file is protected");
+  const deny = effective(g.agent).values.deny_paths, refused = (f) => !!(deniedName(f, deny) || deniedFolder(f, deny));
   const others = a.file ? [] : skillContents(s).filter((f) => f !== "SKILL.md");
-  return text(`${skillFile(s, file)}${others.length ? `\n\n[Other files of this skill, for read_skill: ${others.join(", ")}. Its scripts cannot be run from here.]` : ""}`);
+  return text(`${skillFile(s, file, refused)}${others.length ? `\n\n[Other files of this skill, for read_skill: ${others.join(", ")}. Its scripts cannot be run from here.]` : ""}`);
 }
 
 // Long actions are given back in pieces of time: no CLI has to be told to be patient.
-async function sliced(g, id, p) {
+// op: { id, done, off }. Whoever waits for it now and hangs up gives it up, at the first call or later.
+async function sliced(g, op, gone) {
   let timer;
-  const late = new Promise((r) => { timer = setTimeout(r, sliceOf(g), null); });
-  const r = await Promise.race([p, late]);
+  const late = new Promise((r) => { timer = setTimeout(r, sliceOf(g), null); }), giveUp = () => op.off.abort();
+  if (gone.aborted) giveUp(); else gone.addEventListener("abort", giveUp, { once: true });
+  const r = await Promise.race([op.done, late]);
   clearTimeout(timer);
-  if (r) { g.running.delete(id); return r; }
-  return text(`Not finished yet${g.asks.size ? ": the user has not answered the question on their page" : ""}. Do not end your answer now: call the tool wait with id "${id}", as many times as it takes.`);
+  gone.removeEventListener("abort", giveUp);
+  if (r) { g.running.delete(op.id); return r; }
+  return text(`Not finished yet${g.asks.size ? ": the user has not answered the question on their page" : ""}. Do not end your answer now: call the tool wait with id "${op.id}", as many times as it takes.`);
 }
-function begin(g, p) {
-  const id = randomBytes(4).toString("hex"), safe = p.catch((e) => text(String(e.message || e).slice(0, 2_000), true));
-  g.running.set(id, safe);
-  return sliced(g, id, safe);
+function begin(g, act, gone) {
+  const off = new AbortController(), op = { id: randomBytes(4).toString("hex"), off, done: act(off.signal).catch((e) => text(String(e.message || e).slice(0, 2_000), true)) };
+  g.running.set(op.id, op);
+  return sliced(g, op, gone);
 }
 
 function call(g, name, a, gone) {
   if (!toolsOf(g).some((t) => t.name === name)) throw new Error(`unknown tool ${name}`);
   if (name === "find_tools") return findTools(g, a);
-  if (name === "call_tool") return begin(g, callTool(g, a, gone));
-  if (name === "use_connector") return begin(g, useConnector(g, a, gone));
-  if (name === "wait") { const p = g.running.get(a.id); if (!p) throw new Error("nothing is waiting under this id"); return sliced(g, a.id, p); }
+  if (name === "call_tool") return begin(g, (off) => callTool(g, a, off), gone);
+  if (name === "use_connector") return begin(g, (off) => useConnector(g, a, off), gone);
+  if (name === "wait") { const op = g.running.get(a.id); if (!op) throw new Error("nothing is waiting under this id"); return sliced(g, op, gone); }
   if (name === "find_skills") { const l = matching(known.skills, a.query, (s) => `${s.name} ${s.description}`); return text(l.slice(0, 40).map((s) => `- ${s.name}: ${s.description.replace(/\s+/g, " ").slice(0, 300)}`).join("\n") + (l.length > 40 ? `\n(${l.length - 40} more: ask with a query)` : "") || "No skill matches."); }
-  if (name === "read_skill") return readSkill(a);
+  if (name === "read_skill") return readSkill(g, a);
   return approve(g, a, gone);
 }
 
@@ -243,7 +248,7 @@ export async function serveMcp(req, res, readBody) {
     const gone = new AbortController();
     res.on("close", () => { if (!res.writableFinished) gone.abort(); });
     const run = async () => { try { return await call(g, p.name, p.arguments && typeof p.arguments === "object" ? p.arguments : {}, gone.signal); } catch (e) { return text(String(e.message).slice(0, 2_000), true); } };
-    if (!/event-stream/.test(req.headers.accept || "")) return ok(await run());
+    if (!/event-stream/.test(req.headers.accept || "")) { const r = await run(); return gone.signal.aborted ? undefined : ok(r); }
     // The user may take minutes to answer: something is said meanwhile, or the CLI hangs up.
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     res.write(":\n\n");

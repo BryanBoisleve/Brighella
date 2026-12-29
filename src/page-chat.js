@@ -110,7 +110,7 @@ function giveWhat() {
   unplan();
 }
 // What was agreed to is what is sent: a change needs another look.
-function unplan() { const f = C.form, sum = $("gWhat").value === "sum" && !f.summary; f.plan = null; $("gPlan").textContent = ""; $("gGo").dataset.act = sum ? "cSum" : "cPlan"; $("gGo").textContent = sum ? "Write the summary" : "See what is sent"; $("gGo").disabled = false; }
+function unplan() { const f = C.form, sum = $("gWhat").value === "sum" && !f.summary; f.plan = null; f.look = (f.look || 0) + 1; $("gPlan").textContent = ""; $("gGo").dataset.act = sum ? "cSum" : "cPlan"; $("gGo").textContent = sum ? "Write the summary" : "See what is sent"; $("gGo").disabled = false; }
 function giveTo() { const a = agentOf($("gTo").value); unplan(); $("gModel").value = ""; $("gModel").placeholder = a.model || "default"; $("gModels").innerHTML = options(a.models); $("gEffort").innerHTML = efforts(a); }
 const options = (l) => l.map((m) => '<option value="' + esc(m) + '"></option>').join(""), efforts = (a, now) => a.efforts.map((e) => "<option" + (e === (a.efforts.includes(now) ? now : a.effort) ? " selected" : "") + ">" + esc(e) + "</option>").join("");
 function choose(c) { // model, effort and rights for this conversation
@@ -214,19 +214,21 @@ Object.assign(act, {
     } catch (e) { if (!stop()) unplan(); throw e; }
   },
   cPlan: async () => {
-    const f = C.form, sum = $("gWhat").value === "sum", p = await post("plan", { agent: C.agent, chat: C.chat.id, to: $("gTo").value, text: $("gText").value, summary: sum ? $("gSum").value : "" });
-    if (C.form !== f) return;
-    f.plan = p;
+    const f = C.form, sum = $("gWhat").value === "sum", of = { agent: C.agent, chat: C.chat.id, to: $("gTo").value, text: $("gText").value.trim(), summary: sum ? $("gSum").value : "" }, n = (f.look = (f.look || 0) + 1);
+    const p = await post("plan", of);
+    if (C.form !== f || f.look !== n) return; // changed since: what is shown must be what is sent
+    f.plan = { ...p, of };
     $("gPlan").innerHTML = '<div class="row"><span><b>' + (sum ? "The summary" : esc(p.messages) + (p.messages > 1 ? " messages" : " message")) + "</b>, " + p.characters.toLocaleString() + " characters (about " + p.tokens.toLocaleString() + " tokens), " + (sum ? "goes" : p.messages > 1 ? "go" : "goes") + " to <b>" + esc(p.provider) + "</b> through " + esc(p.to) + ". It can read, not edit.</span></div>" +
       (p.left ? '<div class="waiting">' + esc(p.left) + " messages in the middle are left out: the conversation is too long.</div>" : "") + (p.cut ? '<div class="waiting">The last message is cut: it is too long.</div>' : "") + (p.unread ? '<div class="waiting">' + esc(p.unread) + " entries are too large to be read (a picture, most often). If they hold messages, these are not passed on.</div>" : "") + (p.secret ? '<div class="failed">It seems to contain a key or a token. Look at it before you send it.</div>' : "") +
       (p.cwd ? "" : '<div class="waiting">The folder of this conversation is unknown or gone.</div><label>Folder<input id="gDir" list="cDirs" placeholder="/path/of/the/project"></label>');
     $("gGo").dataset.act = "cGo"; $("gGo").textContent = "Send to " + p.provider;
   },
   cGo: async () => {
-    const f = C.form, to = $("gTo").value, text = $("gText").value.trim();
+    const f = C.form;
     if (!f?.plan || f.sent) return;
+    const { to, text } = f.plan.of;
     f.sent = true; $("gGo").disabled = true;
-    const { job } = await post("transfer", { agent: C.agent, chat: C.chat.id, to, text, summary: $("gWhat").value === "sum" ? $("gSum").value : "", last: f.plan.last, model: $("gModel").value, effort: $("gEffort").value, cwd: $("gDir")?.value }).catch((e) => { f.sent = false; if (C.form === f) $("gGo").disabled = false; throw e; });
+    const { job } = await post("transfer", { ...f.plan.of, last: f.plan.last, model: $("gModel").value, effort: $("gEffort").value, cwd: $("gDir")?.value }).catch((e) => { f.sent = false; if (C.form === f) $("gGo").disabled = false; throw e; });
     if (C.form !== f) return;
     const from = C.chat.title;
     $("cAgent").value = C.agent = to; C.list = null;
@@ -268,7 +270,7 @@ let typing = 0;
 $("cFind").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(loadList, 250); });
 $("cForm").addEventListener("change", (e) => { if (e.target.id === "gTo") giveTo(); });
 $("cForm").addEventListener("change", (e) => { if (e.target.id === "gWhat") giveWhat(); });
-$("cForm").addEventListener("input", (e) => { if (["gText", "gSum"].includes(e.target.id) && C.form?.plan) unplan(); });
+$("cForm").addEventListener("input", (e) => { if (["gText", "gSum"].includes(e.target.id) && (C.form?.plan || C.form?.look)) unplan(); });
 $("cSet").addEventListener("input", (e) => { const id = e.target.dataset.tool; if (id) { if (e.target.checked) C.picked.add(id); else C.picked.delete(id); } if (e.target.id === "cUse") drawTools(); drawNow(); });
 $("cText").addEventListener("input", grow);
 $("cText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendIt(false); } });
