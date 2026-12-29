@@ -25,7 +25,7 @@ npx brighella@latest setup     # ajouter --hook pour le verrou des modifications
 npx brighella@latest doctor    # vérifier que tout est en place
 ```
 
-`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.2.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.3.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
@@ -225,10 +225,15 @@ Les sessions Codex lancées par Brighella sont archivées après chaque appel, p
 
 L'onglet **Chat** de la page montre les conversations de chaque CLI sur cette machine : Claude Code, Codex, Antigravity, Vibe, Grok et Copilot, pour ceux qui sont activés. La page demande avant de les lire la première fois (`chat`). Celles des sites (chatgpt.com, claude.ai, gemini.google.com) n'y sont pas.
 
-- **C'est une seule conversation, pas une copie.** Ce que tu écris dans la CLI apparaît sur la page après quelques secondes. Ce que tu écris sur la page est là quand tu rouvres la conversation dans la CLI : **Copy the command** donne la commande (pour PowerShell sous Windows).
+- **C'est une seule conversation, pas une copie.** Ce que tu écris dans la CLI apparaît sur la page après quelques secondes. Ce que tu écris sur la page est là quand tu rouvres la conversation dans la CLI : **Copy command** donne la commande (pour PowerShell sous Windows).
 - **Une fenêtre à la fois.** Tant que la conversation est ouverte dans un terminal, la page la montre sans y écrire. Quand Brighella ne peut pas le savoir (sous Windows, pour certaines CLI), il te le demande. Codex peut garder une conversation quelques minutes après sa fermeture. Si quelque chose a été ajouté depuis l'affichage, le message ne part pas et la page montre ce qui est nouveau.
-- **Droits.** L'IA peut lire le dossier de la conversation, pas le modifier, sauf si tu coches **Can edit files**. Les limites sont celles de tout appel (`deny_paths`, `max_effort`, appels par heure...), et le bas de la réponse donne la commande d'annulation. La mémoire de projet et `short_answers` ne sont pas ajoutés : l'IA ne reçoit que tes mots.
-- **Continue with another AI** ouvre là-bas une nouvelle conversation avec ce que toi et la première IA avez dit, sans ce que ses outils ont renvoyé. Tu vois d'abord la taille et le fournisseur qui recevra le texte, avec un avertissement si quelque chose ressemble à une clé. Au-delà de 300 000 octets, le milieu est retiré et la page dit combien de messages. Elle dit aussi quand un élément était trop gros pour être lu. La première conversation ne change pas.
+- **Droits.** L'IA peut lire le dossier de la conversation, pas le modifier, sauf si tu choisis **Can edit files**. Les limites sont celles de tout appel (`deny_paths`, `max_effort`, appels par heure...), et le bas de la réponse donne la commande d'annulation. La mémoire de projet et `short_answers` ne sont pas ajoutés : l'IA ne reçoit que tes mots.
+- **Send to another AI** ouvre là-bas une nouvelle conversation. Tu choisis ce qui est envoyé :
+  - **toute la conversation** : ce que toi et la première IA avez dit, sans ce que ses outils ont renvoyé. Au-delà de 300 000 octets, le milieu est retiré et la page dit combien de messages. Elle dit aussi quand un élément était trop gros pour être lu ;
+  - **un résumé**, écrit par l'IA de la conversation : le but, les décisions, ce qui est fait, ce qui reste. Il coûte un appel de plus à cette IA, dans une session à part. Tu le lis, et tu le modifies si tu veux, avant l'envoi. Des détails peuvent se perdre.
+
+  Tu vois d'abord la taille et le fournisseur qui recevra le texte, avec un avertissement si quelque chose ressemble à une clé. La première conversation ne change pas.
+- **La page.** Modèle, effort, droits et dossier sont dans le panneau de gauche, qui peut être masqué. Entrée envoie, Maj + Entrée va à la ligne.
 - Rien n'est envoyé, donc aucun quota n'est utilisé, avant que tu appuies sur **Send**.
 
 | CLI | Sur la page | À savoir |
@@ -238,9 +243,27 @@ L'onglet **Chat** de la page montre les conversations de chaque CLI sur cette ma
 | Antigravity | lire, continuer, créer | |
 | Vibe | lire, continuer, créer | Le modèle est celui de tes réglages Vibe. |
 | Copilot | lire, continuer, créer | |
-| Grok | lire, créer | Tes propres conversations Grok peuvent être lues et transmises, pas continuées : Grok garde les droits de leur création. Celles commencées sur la page restent sur la page. |
+| Grok | lire, continuer, créer | Grok ne reprend une conversation que dans le bac à sable où elle a commencé. Pour tes propres conversations, la page dit ce que cela change et te demande d'accepter, une fois pour chacune : Grok tourne alors avec tes réglages et tes hooks Grok, et les limites tiennent par ses règles, sans le bac à sable du système derrière. Celles commencées sur la page gardent le bac à sable, et restent sur la page. |
 
 Les conversations lancées par des programmes, appels de Brighella compris, sont masquées tant que tu ne les demandes pas. Le format de ces fichiers appartient à chaque CLI et peut changer : une conversation que Brighella ne sait pas lire n'est pas présentée comme complète.
+
+#### Tes outils et tes skills dans le chat
+
+Par défaut, une IA appelée depuis le chat n'a aucun de tes serveurs MCP, sauf Codex, qui charge les siens. Coche **Use my tools and skills** dans le panneau, puis ce que cette IA peut utiliser. **Chaque IA peut utiliser ceux des autres** : un serveur réglé dans Codex marche avec Mistral, un skill de Claude Code avec Copilot.
+
+| Quoi | Quelles IA | Comment |
+|---|---|---|
+| Serveurs avec une commande, ou une adresse et une clé dans les réglages d'une CLI | les six | La page lance ou joint le serveur elle-même. |
+| Services auxquels tu es connecté par Claude Code (connecteurs claude.ai comme Gmail ou Google Drive, plugins) | les six | Claude Code garde la connexion, donc c'est Claude qui agit. Claude s'en sert directement. Les autres IA le demandent à Claude par la page : cela fait un appel de plus sur ton abonnement Claude, et Anthropic voit la demande. |
+| Skills des CLI, et des plugins Claude Code activés | les six | L'IA cherche un skill et le lit. Ses scripts ne sont pas lancés. |
+
+- **Tu dis oui à chaque action.** Un outil que son serveur déclare en lecture seule tourne tout de suite. Pour tout autre, la page montre l'outil et ce qu'il va recevoir, avec **Allow**, **Allow in this conversation** et **Refuse**. Pour les services de Claude, la lecture demande aussi, sauf si tes propres permissions Claude Code autorisent déjà l'outil. Sans réponse après dix minutes, l'action n'est pas faite.
+- Ces serveurs agissent **en dehors du dossier**, quels que soient les droits du message : envoyer un mail n'est pas modifier un fichier.
+- Ce qu'un outil renvoie va au fournisseur de l'IA qui s'en sert.
+- Le choix se refait pour chaque conversation. Rien n'est coché d'avance.
+- Pas possible : les serveurs qui utilisent l'ancien transport SSE, ceux auxquels une autre CLI que Claude Code est connectée avec son propre compte, et les serveurs d'un projet (`.mcp.json`). Tes propres conversations Grok ne peuvent pas utiliser tes outils : envoie-les vers une nouvelle.
+- Gemini les reçoit par le serveur Brighella d'Antigravity : il faut `brighella setup`, en 1.3.0 ou plus récent.
+- Quand un service de Claude est coché, Claude ne charge pas les réglages du projet, qui pourraient autoriser un outil sans demander. Il lui est dit de lire `CLAUDE.md`.
 
 ## Ce que l'agent appelé peut faire
 

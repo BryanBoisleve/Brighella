@@ -27,7 +27,7 @@ npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
 npx brighella@latest doctor    # check that everything is in place
 ```
 
-`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.2.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.3.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -282,10 +282,15 @@ A job started from the page runs inside `brighella watch`: stopping it with Ctrl
 
 The **Chat** tab of the watch page shows the conversations of each CLI on this machine: Claude Code, Codex, Antigravity, Vibe, Grok and Copilot, those that are turned on. The page asks before it reads them the first time (`chat`). Conversations of the websites (chatgpt.com, claude.ai, gemini.google.com) are not there.
 
-- **It is one conversation, not a copy.** What you write in the CLI appears on the page after a few seconds. What you write on the page is there when you open the conversation in the CLI again: **Copy the command** gives you the command (for PowerShell on Windows).
+- **It is one conversation, not a copy.** What you write in the CLI appears on the page after a few seconds. What you write on the page is there when you open the conversation in the CLI again: **Copy command** gives you the command (for PowerShell on Windows).
 - **One window at a time.** While the conversation is open in a terminal, the page shows it but does not write in it. When Brighella cannot tell (on Windows, for some CLIs), it asks you. Codex can keep a conversation for a few minutes after you close it. If something was added since you looked, the message is not sent and the page shows what is new.
-- **Rights.** The AI can read the folder of the conversation, not edit it, unless you tick **Can edit files**. The limits are those of any call (`deny_paths`, `max_effort`, calls per hour...), and the footer of the answer gives the command to undo. The project memory and `short_answers` are not added: the AI gets your words only.
-- **Continue with another AI** starts a new conversation there with what you and the first AI said, without what its tools returned. You first see the size and the provider that will receive it, with a warning if something looks like a key. Above 300,000 bytes, the middle is left out and the page says how many messages. It also says when an entry was too large to be read. The first conversation does not change.
+- **Rights.** The AI can read the folder of the conversation, not edit it, unless you choose **Can edit files**. The limits are those of any call (`deny_paths`, `max_effort`, calls per hour...), and the footer of the answer gives the command to undo. The project memory and `short_answers` are not added: the AI gets your words only.
+- **Send to another AI** starts a new conversation there. You choose what is sent:
+  - **the whole conversation**: what you and the first AI said, without what its tools returned. Above 300,000 bytes, the middle is left out and the page says how many messages. It also says when an entry was too large to be read;
+  - **a summary**, written by the AI of the conversation: the goal, the decisions, what is done, what is left. It takes one more call to that AI, in a session of its own. You read it, and change it if you want, before it goes. Details can be lost.
+
+  You first see the size and the provider that will receive it, with a warning if something looks like a key. The first conversation does not change.
+- **The page.** Model, effort, rights and folder are in the panel on the left, which can be hidden. Enter sends, Shift + Enter starts a new line.
 - Nothing is sent, so no quota is used, before you press **Send**.
 
 | CLI | On the page | Good to know |
@@ -295,9 +300,27 @@ The **Chat** tab of the watch page shows the conversations of each CLI on this m
 | Antigravity | read, continue, new | |
 | Vibe | read, continue, new | The model is the one of your Vibe settings. |
 | Copilot | read, continue, new | |
-| Grok | read, new | Your own Grok conversations can be read and passed on, not continued: Grok keeps the rights they were created with. Those started on the page stay on the page. |
+| Grok | read, continue, new | Grok only goes on with a conversation in the sandbox it was started with. For your own conversations, the page says what that changes and asks you to accept, once for each: Grok then runs with your own Grok settings and hooks, and the limits are kept by its rules, without the sandbox of the system behind them. Those started on the page keep the sandbox, and stay on the page. |
 
 Conversations started by programs, Brighella's calls included, are hidden until you ask for them. The format of these files belongs to each CLI and can change: a conversation Brighella cannot read is not shown as if it were complete.
+
+#### Your tools and skills in the chat
+
+By default, an AI called from the chat has none of your MCP servers, except Codex, which loads its own. Tick **Use my tools and skills** in the panel, then what this AI may use. **Every AI can use those of the others**: a server set up in Codex works with Mistral, a skill of Claude Code with Copilot.
+
+| What | Which AIs | How |
+|---|---|---|
+| Servers with a command, or an address with a key in the settings of a CLI | the six | The page starts or reaches the server itself. |
+| Services you signed in to through Claude Code (claude.ai connectors such as Gmail or Google Drive, plugins) | the six | Claude Code keeps the sign-in, so Claude does it. Claude uses them directly. The other AIs ask Claude through the page: that is one more call on your Claude plan, and Anthropic sees the request. |
+| Skills of the CLIs, and of the Claude Code plugins that are on | the six | The AI looks for a skill and reads it. Its scripts are not run. |
+
+- **You say yes to each action.** A tool that its server declares as read-only runs at once. For any other, the page shows the tool and what it will be given, with **Allow**, **Allow in this conversation** and **Refuse**. For the services of Claude, reading asks too, unless your own Claude Code permissions already allow the tool. Without an answer after ten minutes, the action is not done.
+- These servers act **outside the folder**, whatever the rights of the message: sending a mail is not editing a file.
+- What a tool returns goes to the provider of the AI that uses it.
+- The choice is made again for each conversation. Nothing is ticked in advance.
+- Not possible: servers that use the old SSE transport, those another CLI than Claude Code is signed in to with its own account, and the servers of a project (`.mcp.json`). Your own Grok conversations cannot use your tools: send them to a new one.
+- Gemini gets them through the Brighella server of Antigravity: it needs `brighella setup`, with 1.3.0 or newer.
+- With a service of Claude ticked, Claude does not load the settings of the project, which could allow a tool without asking. It is told to read `CLAUDE.md`.
 
 `brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
 

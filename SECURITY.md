@@ -12,7 +12,7 @@ Brighella runs locally. It sends nothing anywhere itself: it starts the official
 - `ask_all` and `ask_team` send the same prompt to every agent they ask, so to every one of those providers. `review_by` and `review_job` send the diff of a change to the reviewer's provider. So do `expect`, a jury with `patch=true`, a relay, a bench task judged by `expect`, recipes that use `{{diff}}`, and the automatic review of `setup --auto-review`, which sends your uncommitted changes, without the files `deny_paths` names.
 - `images` sends the images you name.
 - The project memory you wrote goes with every call on that project, so to the provider of each agent called there. A text that looks like a key is refused, but that check only knows common formats: put no secret in it.
-- The chat of the watch page sends what you write to the provider of the AI you picked, when you press **Send**. **Continue with another AI** sends the text of a whole conversation to another provider: the page names it first, and warns when something looks like a key, with the same limits as above.
+- The chat of the watch page sends what you write to the provider of the AI you picked, when you press **Send**. **Send to another AI** sends the text of a whole conversation, or a summary you have read, to another provider: the page names it first, and warns when something looks like a key, with the same limits as above.
 - `mode="research"` sends the question to each agent, and what they found to the one that writes the report. Their searches go through their own web tools.
 
 So a file one of them would not have sent can reach the other provider. Keep that in mind with private code or data.
@@ -80,10 +80,22 @@ The **Chat** tab reads the conversations your CLIs keep on this machine, and can
 - `chat` is `ask` by default: nothing is read until you agree on the page. `off` turns it off, and the page cannot turn it back on.
 - Brighella does not copy your conversations. It keeps which ones it started, with a title taken from your first words, and the settings of a Codex conversation until they are put back. Your messages sent from the page, and their answers, are kept like any job (`keep_prompts`, `retention_days`).
 - No MCP tool gives access to the chat. An agent still cannot continue a Codex or Grok session it does not know.
-- A message is read-only unless you tick **Can edit files**, even in a conversation whose own rights are wider, and has the limits of any other call. For Codex, that means changing the settings of the conversation for the time of the message, then putting them back through Codex's own server. When Brighella cannot read these settings, or when they use a profile of your own, it does not write in the conversation. If they could not be put back, the page says so.
-- Vibe and Copilot get the same limits as in other calls, on your own conversations. Grok's conversations are never continued, since Grok keeps their first rights.
+- A message is read-only unless you choose **Can edit files**, even in a conversation whose own rights are wider, and has the limits of any other call. For Codex, that means changing the settings of the conversation for the time of the message, then putting them back through Codex's own server. When Brighella cannot read these settings, or when they use a profile of your own, it does not write in the conversation. If they could not be put back, the page says so.
+- Vibe and Copilot get the same limits as in other calls, on your own conversations. For your own Grok conversations, Grok refuses Brighella's sandbox, so the page warns you and asks you to accept, once for each. The tools stay limited by Grok's rules (no shell, no edit unless you allow it, `deny_paths` refused), but nothing in the system stops them if a rule fails, and your own Grok settings and hooks are loaded.
 - A conversation passed to another AI is presented to it as something to know, not to obey. A model can still be influenced by what it reads.
 - Brighella does not write in a conversation it sees open elsewhere. When it cannot tell, it asks. A window you open at the very moment a message leaves can still miss it.
+
+### Your tools and skills
+
+**Use my tools and skills** lets the AI act outside the folder, with your MCP servers. It is off for each new conversation, and gives only what you tick.
+
+- The agents reach the page at `/mcp` on 127.0.0.1, with a key made for one message, which stops working when the message ends. A request from a web page is refused. The key is passed in a private file or an environment variable, never on a command line.
+- A tool that its server does not declare as read-only waits for your yes on the page, with what it will be given. Brighella believes this declaration: only tick servers you trust. An action the agent has stopped waiting for is dropped, not done later.
+- Read what you accept. A page or a mail the AI has read can contain instructions meant to make it use your tools, and **Allow in this conversation** covers the next uses of that tool, whatever they contain.
+- The servers run with your rights, as they do in your CLIs, not in the sandbox of the agent. Brighella never offers itself as a tool there.
+- Brighella does not read, copy or pass on any sign-in kept by a CLI. The services you signed in to through Claude Code are used by Claude Code. It then asks through the page, unless your own Claude Code settings already allow the tool; the settings of the project are not loaded.
+- The page gets the names of your servers, not their commands, addresses or keys.
+- The log keeps which tool was used, not what it was given.
 
 ## The bench and its test commands
 

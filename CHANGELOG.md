@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0
+
+**Your tools and skills, with every AI**
+- **Use my tools and skills** in the chat: tick your MCP servers and skills, and any of the six AIs can use them, wherever you set them up. A server of Codex works with Mistral, a skill of Claude Code with Copilot.
+- The services you signed in to through Claude Code (Gmail, Google Drive...) work too: Claude does it for the others, on your Claude plan.
+- The page asks you before each action that is not known to only read: **Allow**, **Allow in this conversation** or **Refuse**.
+
+**A simpler chat**
+- One conversation view with the writing box at the bottom. Model, effort and rights are in the panel on the left, which can be hidden. No more dates or "You". Enter sends.
+- **Send to another AI**: the whole conversation, or a summary written by the first AI, which you can change before it goes.
+- Your own Grok conversations can be continued, once you have read what changes and accepted.
+
+
 ## 1.2.0
 
 **A chat on the watch page**

@@ -59,6 +59,8 @@ The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets 
 5. `src/doctor.mjs`: version, sign-in status and registration checks; add the tested version to `TESTED`, and for a called-only agent its entries in `INSTALL` and `SIGN_IN`.
 6. Tests: a fake CLI in `test/fakes/<binName>` (plus `<binName>.cmd` for Windows) that answers `--help`, `--version` and the headless mode with the same event format as the real one, and supports the `FAKE_*` variables the other fakes support. Add the tool to the loops in `test/protocol.test.mjs`, `test/lock.test.mjs` and `test/run.test.mjs`, and add a test for the arguments `build` produces in read-only and write mode.
    For the chat of the watch page, add the agent to `SOURCES` in `src/chat-sources.mjs`: how to list its conversations, read their messages, tell whether one is open, and the command that opens it. Without that it simply is not in the chat.
+
+   For the user's tools in the chat, `o.chat.tools` holds `{ url, token, names }`: give the CLI this one MCP server (HTTP, with `Authorization: Bearer <token>`), named `brighella_tools`, and allow the tools in `names` only. The key must not be on the command line. The CLI must wait 15 minutes for a tool; if it cannot, add it to the short ones in `sliceOf` (`src/gateway.mjs`).
 7. `test/live.mjs` (or `test/live-called.mjs` for an agent that is only called): add the agent to the live pairs, including the "read-only call cannot write" and "sensitive files are denied" steps. Run `npm run test:live`: a new adapter is not done until these pass with the real CLI.
 8. Docs: README (which agents), `docs/REFERENCE.md` (requirements, the table of what the called agent may do), `docs/INSTALL.md`, `SECURITY.md`.
 
