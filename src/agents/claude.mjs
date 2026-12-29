@@ -119,6 +119,7 @@ export default {
     return null;
   },
 
+  models: async () => ["opus", "sonnet", "haiku"],
   levelModel: (level) => (level === "quick" ? "haiku" : "opus"),
   openArgs: (o) => ["--resume", o.sessionId],
 

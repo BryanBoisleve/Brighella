@@ -14,6 +14,7 @@ import { replay } from "./replay.mjs";
 import { installedAgents, launch } from "./dispatch.mjs";
 import { canResume, readState, nextStep } from "./relay.mjs";
 import { addTask, benchHistory, benchSummary, blocked, latestResults, listTasks, planBench, removeTask, runBench, KINDS } from "./bench.mjs";
+import * as chats from "./chats.mjs";
 import { rate, readRatings } from "./ratings.mjs";
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
 import { computeDigest } from "./digest.mjs";
@@ -22,7 +23,7 @@ import { openBrowser } from "./dashboard.mjs";
 import { effective, setSetting } from "./config.mjs";
 import { fileURLToPath } from "node:url";
 
-const PAGE = fileURLToPath(new URL("./page.html", import.meta.url));
+const PAGE = fileURLToPath(new URL("./page.html", import.meta.url)), CHAT = fileURLToPath(new URL("./page-chat.js", import.meta.url));
 
 // The page counts whole days, and whole months above 90 days, the current one included: the bars of
 // its charts then add up to its totals.
@@ -123,7 +124,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
     const id = u.searchParams.get("id") || "";
     if (id && !/^[0-9a-f]{8}$/.test(id)) return send(400, "text/plain", "bad id");
     try {
-      if (get && u.pathname === "/") return send(200, "text/html; charset=utf-8", readFileSync(PAGE, "utf8").replaceAll("__NONCE__", nonce).replace("__TOKEN__", token).replace("__VERSION__", VERSION));
+      if (get && u.pathname === "/") return send(200, "text/html; charset=utf-8", readFileSync(PAGE, "utf8").replace("__CHAT__", () => readFileSync(CHAT, "utf8")).replaceAll("__NONCE__", nonce).replace("__TOKEN__", token).replace("__VERSION__", VERSION));
       if (get && u.pathname === "/api/state") {
         const days = Math.min(Math.max(Number(u.searchParams.get("days")) || 7, 1), 365);
         const ratings = cached("ratings", 5_000, readRatings);
@@ -155,6 +156,17 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         if (!s) throw new UserError(`Relay ${id} has nothing to go on with.`);
         return json(200, { next: nextStep(s), plan: s.done.at(-1)?.text || "" });
       }
+      if (get && u.pathname.startsWith("/api/chat/")) {
+        const q = (k) => u.searchParams.get(k) ?? undefined, num = (k) => (/^\d+$/.test(q(k) || "") ? Number(q(k)) : undefined);
+        if (u.pathname === "/api/chat/agents") {
+          const setting = effective(null).values.chat;
+          return json(200, { setting, agents: setting === "on" ? await cached("chat agents", 300_000, () => chats.choices(adapters())) : [], folders: projects().map((p) => p.dir) });
+        }
+        chats.allowed();
+        if (u.pathname === "/api/chat/list") return json(200, chats.list(q("agent"), { all: q("all") === "1", q: q("q"), limit: Math.min(num("n") || 60, 500) }));
+        if (u.pathname === "/api/chat/read") return json(200, chats.read(q("agent"), q("chat"), { before: num("before"), have: q("have") }));
+        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { status: m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
+      }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
       if (post) {
         const b = await readBody(req);
@@ -162,6 +174,17 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         if (u.pathname === "/api/opens") {
           setSetting("open_dashboard", words(b.when) ?? "");
           return json(200, { ok: true, when: effective(null).values.open_dashboard });
+        }
+        if (u.pathname === "/api/chat/allow") {
+          if (effective(null).values.chat === "off") chats.allowed(); // off is said in the settings, and changed there
+          setSetting("chat", "on");
+          return json(200, { ok: true });
+        }
+        if (u.pathname.startsWith("/api/chat/")) {
+          const c = { agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last };
+          if (u.pathname === "/api/chat/send") return json(200, { ok: true, ...chats.send(adapters(), c) });
+          if (u.pathname === "/api/chat/plan") return json(200, chats.plan(adapters(), c));
+          if (u.pathname === "/api/chat/transfer") return json(200, { ok: true, ...chats.transfer(adapters(), c) });
         }
         if (u.pathname === "/api/rate") { const result = rate(id, words(b.rating)); kept.clear(); return json(200, { ok: true, result }); }
         if (u.pathname === "/api/resume") return json(200, { ok: true, id: launch(adapters(), "ask_team", { mode: "relay", resume: id, note: words(b.note), plan: words(b.plan), background: true }).job.id });
@@ -181,13 +204,14 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         if (u.pathname === "/api/memory/decide") { const dir = projectDir(words(b.project)); decide(dir, words(b.id), b.accept === true); return json(200, memoryOf(b.project)); }
       }
       return send(404, "text/plain", "not found");
-    } catch (e) { return json(400, { ok: false, error: e.message }); }
+    } catch (e) { return json(400, { ok: false, error: e.message, code: e.code }); }
   });
 
   return new Promise((resolve, reject) => {
     srv.once("error", reject);
     srv.listen(port, host, () => {
       addr = srv.address();
+      chats.repair().catch(() => {});
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
       if (open) openBrowser(link());
       resolve({ url, port: addr.port, token, asked: () => asked, close: () => new Promise((r) => srv.close(r)) });

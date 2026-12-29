@@ -13,7 +13,8 @@
 //   - the folder is not trusted: its MCP servers and hooks are not loaded.
 import { spawnSyncBin } from "../proc.mjs";
 import { stateDir } from "../paths.mjs";
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { userCopilot } from "../chat-sources.mjs";
+import { mkdirSync, realpathSync, symlinkSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -107,9 +108,16 @@ export default {
     return args;
   },
 
-  env() {
-    const home = copilotHome();
+  env(o) {
+    const home = o?.chat ? `${copilotHome()}-chat` : copilotHome();
     mkdirSync(home, { recursive: true, mode: 0o700 });
+    if (o?.chat) {
+      // The user's conversations, with Brighella's settings.
+      const theirs = join(userCopilot(), "session-state"), ours = join(home, "session-state");
+      mkdirSync(theirs, { recursive: true, mode: 0o700 });
+      try { symlinkSync(theirs, ours, "junction"); } catch (e) { if (e.code !== "EEXIST") throw e; }
+      if (realpathSync(ours) !== realpathSync(theirs)) throw new Error(`${ours} does not lead to your Copilot conversations any more. Delete it, then try again.`);
+    }
     const account = signedInAccount(), f = join(home, "config.json");
     if (account) { writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify(account), { mode: 0o600 }); renameSync(`${f}.${process.pid}.tmp`, f); }
     const keep = /^COPILOT_(GITHUB_TOKEN|GH_HOST|PROVIDER_.*)$/i;
