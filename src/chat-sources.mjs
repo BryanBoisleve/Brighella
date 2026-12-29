@@ -33,8 +33,8 @@ function entry(id, file, more) {
 const PIECE = 256 * 1024, LONGEST = 16 * 1024 * 1024; // a longer line (a picture, most often) is skipped
 
 // The lines before `end`, last first: f(line, offset) returns true to stop. Returns the offset of the
-// last line given, or 0 when the start was reached.
-export function linesBack(file, end, f, { max = 64 * 1024 * 1024 } = {}) {
+// last line given, or 0 when the start was reached. skipped(): a line was too long.
+export function linesBack(file, end, f, { max = 64 * 1024 * 1024, skipped } = {}) {
   const fd = openSync(file, "r");
   try {
     let pos = Math.min(end ?? Infinity, fstatSync(fd).size), rest = Buffer.alloc(0), skipping = false, last = pos;
@@ -53,7 +53,7 @@ export function linesBack(file, end, f, { max = 64 * 1024 * 1024 } = {}) {
         if (i <= 0) { if (i < 0 || pos === 0) return 0; break; }
       }
       rest = Buffer.from(buf.subarray(0, stop));
-      if (rest.length > LONGEST) { rest = Buffer.alloc(0); skipping = true; }
+      if (rest.length > LONGEST) { rest = Buffer.alloc(0); if (!skipping) skipped?.(); skipping = true; }
       if (pos <= floor) return last;
     }
     return 0;
@@ -61,7 +61,7 @@ export function linesBack(file, end, f, { max = 64 * 1024 * 1024 } = {}) {
 }
 
 // Every line from the start: f(line, offset) returns true to stop.
-export function linesForward(file, f, { max = Infinity } = {}) {
+export function linesForward(file, f, { max = Infinity, skipped } = {}) {
   const fd = openSync(file, "r");
   try {
     let pos = 0, at = 0, rest = Buffer.alloc(0), skipping = false;
@@ -78,7 +78,7 @@ export function linesForward(file, f, { max = Infinity } = {}) {
       }
       at += from;
       rest = Buffer.from(buf.subarray(from));
-      if (rest.length > LONGEST) { at += rest.length; rest = Buffer.alloc(0); skipping = true; }
+      if (rest.length > LONGEST) { at += rest.length; rest = Buffer.alloc(0); if (!skipping) skipped?.(); skipping = true; }
     }
   } finally { closeSync(fd); }
 }

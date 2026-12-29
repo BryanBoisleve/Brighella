@@ -1,5 +1,5 @@
 // The Chat tab of the watch page. Put inside page.html by watch.mjs; uses its api(), esc() and act.
-const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60 };
+const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0 };
 const TOOLS = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity", mistral: "Vibe", grok: "Grok", copilot: "Copilot" };
 const agentOf = (id) => C.agents.find((x) => x.id === id), labelOf = (id) => agentOf(id)?.label || NAMES[id] || id;
 const cSay = (html, kind = "") => { $("cMsg").innerHTML = html; $("cMsg").className = kind; };
@@ -56,7 +56,7 @@ function drawBar() {
   $("cDirL").hidden = !!c && !!c.cwd;
   $("cModel").disabled = !!c && !!a?.fixedModel;
   $("cModel").title = c && a?.fixedModel ? "Vibe keeps the model a conversation was started with" : "";
-  $("cSend").disabled = !!C.job || (!!c && !c.messages);
+  $("cSend").disabled = !!C.job || C.sending || (!!c && !c.messages);
 }
 function drawForm() {
   const f = C.form;
@@ -82,10 +82,10 @@ function choose(c) { // model, effort and rights for this conversation
 async function readChat(first) {
   const c = C.chat;
   if (!c) return;
-  const got = await api("chat/read", { agent: C.agent, chat: c.id, have: first ? "" : c.version });
+  const got = await api("chat/read", { agent: C.agent, chat: c.id, have: first ? "" : c.version, open: c.open ? 1 : "" });
   if (C.chat !== c) return;
   if (got.busy && !C.job) C.job = { id: got.busy };
-  if (got.same) return;
+  if (got.same) { if ("open" in got && got.open !== c.open) { c.open = got.open; drawBar(); } return; }
   const start = got.messages[0]?.k, joined = c.messages?.some((m) => m.k === start), old = joined ? c.messages.filter((m) => m.k < start) : [];
   Object.assign(c, got, { messages: [...old, ...got.messages], more: old.length ? c.more : got.more });
   if (first) choose(c);
@@ -93,6 +93,7 @@ async function readChat(first) {
   if (first) $("cView").scrollTop = $("cView").scrollHeight;
 }
 async function openChat(id) {
+  C.view++;
   Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null });
   cSay(""); drawForm(); drawList(); drawBar(); drawChat(); $("chat").classList.toggle("reading", true);
   if (id) await readChat(true); else choose(null);
@@ -118,20 +119,21 @@ async function followJob() {
 }
 async function sendIt(sure) {
   const text = $("cText").value, c = C.chat;
-  if (!text.trim() || C.job) return;
-  cSay("");
+  if (!text.trim() || C.job || C.sending) return;
+  const view = C.view;
+  C.sending = true; cSay(""); drawBar();
   try {
     const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure, model: c && agentOf(C.agent).fixedModel ? "" : $("cModel").value, effort: $("cEffort").value, cwd: $("cDir").value, write: $("cRights").value === "write", web: $("cWeb").checked });
-    if (C.chat !== c) return;
+    if ($("cText").value === text) $("cText").value = ""; // not what was typed meanwhile
+    if (C.view !== view) return;
     Object.assign(C, { job: { id: job, started: Date.now() }, pending: { text, seen: c?.last }, after: "" });
-    $("cText").value = "";
     drawBar(); drawChat(); $("cView").scrollTop = $("cView").scrollHeight;
   } catch (e) {
-    if (C.chat !== c) return;
+    if (C.view !== view) return;
     if (e.code === "changed") await readChat();
     if (e.code === "open") { c.open = true; drawBar(); }
     cSay(esc(e.message) + (e.code === "open" ? '<div class="row"><button data-act="cGive" data-id="' + esc(C.agent) + '">Continue in a copy...</button></div>' : e.code === "unsure" ? '<div class="row"><button data-act="cSure">It is not open elsewhere: send</button></div>' : ""), "failed");
-  }
+  } finally { C.sending = false; drawBar(); }
 }
 
 Object.assign(act, {
@@ -153,13 +155,15 @@ Object.assign(act, {
     if (C.form !== f) return;
     f.plan = p;
     $("gPlan").innerHTML = '<div class="row"><span><b>' + esc(p.messages) + (p.messages > 1 ? " messages" : " message") + "</b>, " + p.characters.toLocaleString() + " characters (about " + p.tokens.toLocaleString() + " tokens), go to <b>" + esc(p.provider) + "</b> through " + esc(p.to) + ". It can read, not edit.</span></div>" +
-      (p.left ? '<div class="waiting">' + esc(p.left) + " messages in the middle are left out: the conversation is too long.</div>" : "") + (p.cut ? '<div class="waiting">The last message is cut: it is too long.</div>' : "") + (p.secret ? '<div class="failed">It seems to contain a key or a token. Look at it before you send it.</div>' : "") +
+      (p.left ? '<div class="waiting">' + esc(p.left) + " messages in the middle are left out: the conversation is too long.</div>" : "") + (p.cut ? '<div class="waiting">The last message is cut: it is too long.</div>' : "") + (p.unread ? '<div class="waiting">' + esc(p.unread) + " entries are too large to be read (a picture, most often). If they hold messages, these are not passed on.</div>" : "") + (p.secret ? '<div class="failed">It seems to contain a key or a token. Look at it before you send it.</div>' : "") +
       (p.cwd ? "" : '<div class="waiting">The folder of this conversation is unknown or gone.</div><label>Folder<input id="gDir" list="cDirs" placeholder="/path/of/the/project"></label>');
     $("gGo").dataset.act = "cGo"; $("gGo").textContent = "Send to " + p.provider;
   },
   cGo: async () => {
     const f = C.form, to = $("gTo").value, text = $("gText").value.trim();
-    const { job } = await post("transfer", { agent: C.agent, chat: C.chat.id, to, text, last: f.plan.last, model: $("gModel").value, effort: $("gEffort").value, cwd: $("gDir")?.value });
+    if (!f?.plan || f.sent) return;
+    f.sent = true; $("gGo").disabled = true;
+    const { job } = await post("transfer", { agent: C.agent, chat: C.chat.id, to, text, last: f.plan.last, model: $("gModel").value, effort: $("gEffort").value, cwd: $("gDir")?.value }).catch((e) => { f.sent = false; if (C.form === f) $("gGo").disabled = false; throw e; });
     if (C.form !== f) return;
     const from = C.chat.title;
     $("cAgent").value = C.agent = to; C.list = null;

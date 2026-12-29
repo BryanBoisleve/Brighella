@@ -48,10 +48,15 @@ const where = (id) => { const d = process.env.CODEX_HOME + "/sessions/2026/12/29
 if (a[0] === "app-server") {
   let t = ""; process.stdin.on("data", (d) => { t += d; let i; while ((i = t.indexOf("\\n")) >= 0) { const m = JSON.parse(t.slice(0, i)); t = t.slice(i + 1);
     if (m.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
-    if (m.id === 2) { fs.appendFileSync(process.env.CALLS, JSON.stringify(m.params) + "\\n");
-      if (process.env.NO_RESTORE) { console.log(JSON.stringify({ id: 2, error: { message: "no" } })); continue; }
+    if (m.id === 2) setTimeout(() => { fs.appendFileSync(process.env.CALLS, JSON.stringify(m.params) + "\\n");
+      if (process.env.NO_RESTORE) { console.log(JSON.stringify({ id: 2, error: { message: "no" } })); return; }
       fs.appendFileSync(where(m.params.threadId), JSON.stringify({ type: "event_msg", payload: { type: "thread_settings_applied", thread_settings: { model: m.params.model, approval_policy: m.params.approvalPolicy, permission_profile: m.params.sandbox === "danger-full-access" ? { type: "disabled" } : { type: "managed", file_system: { type: "restricted", entries: [{ path: { value: { kind: "root" } }, access: "read" }] } }, active_permission_profile: { id: ":" + m.params.sandbox } } } }) + "\\n");
-      console.log(JSON.stringify({ id: 2, result: {} })); } } }).on("end", () => process.exit(0));
+      console.log(JSON.stringify({ id: 2, result: {} })); }, Number(process.env.SLOW_BACK || 0)); } }).on("end", () => process.exit(0));
+} else if (a[0] === "exec" && a[1] !== "resume" && !a.includes("--help") && process.env.NEW_ID) {
+  const d = process.env.CODEX_HOME + "/sessions/2026/12/29/"; fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(d + "rollout-2026-12-29T11-00-00-" + process.env.NEW_ID + ".jsonl", JSON.stringify({ type: "session_meta", payload: { id: process.env.NEW_ID, cwd: process.cwd(), originator: "codex_exec" } }) + "\\n" + JSON.stringify({ type: "turn_context", payload: { sandbox_policy: { type: "read-only" }, active_permission_profile: { id: "brighella" } } }) + "\\n");
+  console.log(JSON.stringify({ type: "thread.started", thread_id: process.env.NEW_ID }));
+  setTimeout(() => {}, 60_000);
 } else if (a[0] === "exec" && a[1] === "resume") {
   const item = (role, text) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }] } }) + "\\n";
   fs.appendFileSync(process.env.CALLS, JSON.stringify(a) + "\\n");
@@ -73,7 +78,7 @@ async function page(s, more, f) {
     const post = async (path, body) => (await raw(path, { method: "POST", headers: { origin: base, "x-brighella-token": t }, body: JSON.stringify(body) })).json();
     const end = async (job) => { for (let i = 0; i < 400; i++) { const j = await get(`job?id=${job}`); if (j.status !== "running") { await sleep(400); return j; } await sleep(50); } throw new Error("too long"); };
     const calls = () => (existsSync(env.CALLS) ? readFileSync(env.CALLS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-    return await f({ base, t, raw, get, post, end, calls });
+    return await f({ base, t, raw, get, post, end, calls, stop: () => w.kill("SIGKILL") });
   } finally { w.kill(); }
 }
 
@@ -95,7 +100,7 @@ test("lines are read the same from both ends, whatever their size", () => {
   for (let end; end !== 0;) { const part = []; end = linesBack(f, end, (l) => { part.unshift(l); return part.length === 70; }); parts.unshift(...part); }
   assert.deepEqual(parts, want.map((x) => x[0]));
   writeFileSync(f, `a\n${"z".repeat(17 * 1024 * 1024)}\nb\n`);
-  for (const read of [(g) => linesForward(f, g), (g) => linesBack(f, undefined, g)]) { const got = []; read((l) => { got.push(l); }); assert.deepEqual(got.sort(), ["a", "b"], "a line too long is left out, not the others"); }
+  for (const read of [(g, o) => linesForward(f, g, o), (g, o) => linesBack(f, undefined, g, o)]) { const got = []; let left = 0; read((l) => { got.push(l); }, { skipped: () => left++ }); assert.equal(left, 1); assert.deepEqual(got.sort(), ["a", "b"], "a line too long is left out, not the others"); }
 });
 
 test("what each CLI adds around the words is taken out", () => {
@@ -253,6 +258,45 @@ test("Codex: what could not be put back is said, and tried again when the page s
   });
 });
 
+test("Codex: the next message waits until the settings are back", async () => {
+  const s = sandbox(), { id } = codexChat(s, SET("danger-full-access"));
+  await page(s, { SLOW_BACK: "1500" }, async ({ get, post, end, calls }) => {
+    const look = () => get(`read?agent=codex&chat=${id}`), job = async (j) => JSON.parse(readFileSync(join(s.state, "jobs", `${j}.json`), "utf8")).status;
+    const { job: first } = await post("send", { agent: "codex", chat: id, text: "one", seen: (await look()).last });
+    for (let i = 0; i < 200 && (await job(first)) === "running"; i++) await sleep(20);
+    assert.equal((await get(`job?id=${first}`)).status, "running", "done, but not put back yet");
+    assert.equal((await post("send", { agent: "codex", chat: id, text: "two", seen: (await look()).last })).code, "busy");
+    assert.equal((await end(first)).status, "done");
+    assert.equal((await look()).busy, null);
+    const next = await post("send", { agent: "codex", chat: id, text: "two", seen: (await look()).last });
+    await end(next.job);
+    assert.deepEqual(calls().filter((c) => c.sandbox).map((c) => c.sandbox), ["danger-full-access", "danger-full-access"]);
+  });
+});
+
+test("Codex: a page killed during a new conversation puts it right at its next start", async () => {
+  const s = sandbox(), id = randomUUID(), file = join(s.state, "chats", `codex-${id}.settings.json`);
+  await page(s, { NEW_ID: id }, async ({ post, stop }) => {
+    assert.ok((await post("send", { agent: "codex", text: "hello", cwd: s.work })).job);
+    for (let i = 0; i < 200 && !existsSync(file); i++) await sleep(50);
+    assert.ok(existsSync(file), "written while it runs");
+    stop();
+    const { job } = JSON.parse(readFileSync(join(s.state, "chats", `codex-${id}.json`), "utf8"));
+    try { process.kill(JSON.parse(readFileSync(join(s.state, "jobs", `${job}.json`), "utf8")).agentPid, "SIGKILL"); } catch { /* gone with it */ }
+    await sleep(300);
+  });
+  await page(s, {}, async ({ calls }) => {
+    for (let i = 0; i < 100 && existsSync(file); i++) await sleep(50);
+    assert.ok(!existsSync(file));
+    assert.equal(calls().at(-1).sandbox, "read-only");
+  });
+  // A conversation that cannot be read now is not one that needs nothing.
+  const lost = join(s.state, "chats", `codex-${randomUUID()}.settings.json`);
+  writeFileSync(lost, JSON.stringify({ sandbox: "workspace-write" }));
+  await page(s, {}, () => sleep(700));
+  assert.ok(existsSync(lost));
+});
+
 test("an agent cannot use the way of the page", async () => {
   const s = sandbox(), { id } = codexChat(s, SET("danger-full-access")), srv = server("ask_codex", s.env);
   try {
@@ -283,6 +327,10 @@ test("a conversation goes on with another AI: seen first, as context, and never 
     const big = await post("plan", { agent: "codex", chat: id, to: "claude" });
     assert.ok(big.left > 0 && big.messages + big.left === 903);
     assert.ok(big.characters <= 300_000);
+    assert.equal(big.unread, 0);
+    appendFileSync(file, `${"z".repeat(17 * 1024 * 1024)}\n`);
+    assert.equal((await post("plan", { agent: "codex", chat: id, to: "claude" })).unread, 1, "what could not be read is said");
+    assert.equal((await get(`read?agent=codex&chat=${id}`)).messages.at(-1).role, "note");
   });
 });
 

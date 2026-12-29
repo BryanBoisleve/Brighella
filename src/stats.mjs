@@ -48,10 +48,10 @@ export function computeStats(days = 30, end = Date.now()) {
   let fallbacks = 0;
   // passed of judged: one opinion per job is what the choice of an agent looks at. The user's
   // rating stands alone; without one, the reviews and the criteria count.
-  const rated = readRatings(), judge = (e, r, ok) => { if (!rated.has(e.job)) { r.judged++; if (ok) r.passed++; } };
+  const rated = readRatings(), inside = (x) => { const t = Date.parse(x.ts); return t > end - days * 86_400_000 && t <= end; };
+  const judge = (e, r, ok) => { if (!rated.has(e.job) || !inside(rated.get(e.job))) { r.judged++; if (ok) r.passed++; } };
   for (const x of rated.values()) {
-    const t = Date.parse(x.ts);
-    if (!(t > end - days * 86_400_000 && t <= end)) continue;
+    if (!inside(x)) continue;
     const r = seat(x.agent, x.model);
     r[x.rating]++; r.judged++; if (x.rating === "good") r.passed++;
   }

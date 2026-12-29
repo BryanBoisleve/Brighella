@@ -164,8 +164,8 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         }
         chats.allowed();
         if (u.pathname === "/api/chat/list") return json(200, chats.list(q("agent"), { all: q("all") === "1", q: q("q"), limit: Math.min(num("n") || 60, 500) }));
-        if (u.pathname === "/api/chat/read") return json(200, chats.read(q("agent"), q("chat"), { before: num("before"), have: q("have") }));
-        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { status: m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
+        if (u.pathname === "/api/chat/read") return json(200, chats.read(q("agent"), q("chat"), { before: num("before"), have: q("have"), wasOpen: q("open") === "1" }));
+        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { status: chats.settling(m.agent, m.sessionId, id) ? "running" : m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
       }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
       if (post) {

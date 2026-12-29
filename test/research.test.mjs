@@ -31,7 +31,7 @@ test("research: each searches alone, one writes without the web, and who found w
   const { r, calls } = await ask();
   assert.ok(!r.isError, r.text);
   assert.match(r.text, /^REPORT: 4 or 5/);
-  assert.match(r.text, /Searched by Codex \(job \w{8}\), Claude \(job \w{8}\)[\s\S]*1 address, 1 found by more than one agent/);
+  assert.match(r.text, /Searched by Codex \(job \w{8}\), Claude \(job \w{8}\)[\s\S]*1 address, 1 found by more than one agent[\s\S]*Who gave each address:\n- http\S+ \((Codex, Claude|Claude, Codex)\)/);
   assert.doesNotMatch(r.text, /in no search/);
   assert.deepEqual(calls.map((c) => [c.writes, c.web]).sort(), [[false, true], [false, true], [true, false]]);
   const w = calls.find((c) => c.writes);

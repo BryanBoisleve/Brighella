@@ -27,6 +27,11 @@ test("rate: the user's word replaces the automatic one, can be changed and taken
   assert.match(cli(s.env, "usage").stdout, /rated by you: 0 good, 1 bad/);
   assert.equal(cli(s.env, "rate", id, "clear").status, 0);
   assert.deepEqual(mine(), [0, 0, 1, 3]);
+  // An opinion from before the period does not hide a review made during it.
+  const old = join(s.state, "ratings.jsonl"), kept = readFileSync(old, "utf8");
+  writeFileSync(old, `${JSON.stringify({ ts: "2020-01-01T00:00:00Z", job: id, agent: "codex", model, rating: "bad" })}\n`);
+  assert.deepEqual(mine(), [0, 0, 1, 3]);
+  writeFileSync(old, kept);
   assert.match(cli(s.env, "rate", id, "great").stderr, /one of good, bad, clear/);
   assert.match(cli(s.env, "rate", "ffffffff", "good").stderr, /Unknown job/);
   assert.match(cli({ ...s.env, BRIGHELLA_DEPTH: "1" }, "rate", id, "good").stderr, /an agent cannot rate/);

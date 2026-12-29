@@ -258,7 +258,7 @@ export function start(p, { onProgress, group } = {}) {
   const id = newJobId();
   const job = {
     id, agent: p.adapter.id, kind: "agent", status: "running", started: Date.now(), background: p.background, cancelRequested: false,
-    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group, chosen: p.chosen, fromChat: p.chat || undefined,
+    cwd: p.cwd, title: titleOf(p.task, p.cfg.keep_prompts), group, chosen: p.chosen, fromChat: !!p.chat || undefined,
     mode: p.patch ? "patch" : p.worktree ? "worktree" : p.write ? "write" : "read",
   };
   let proc = null;
@@ -568,9 +568,11 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   const t0 = Date.now(), budget = deadline - t0;
   if (budget < 1_000) throw new Error("No time left in this call: use a longer timeout_s, or background=true.");
   const st = { sessionId: o.newSessionId || o.sessionId || null, final: "", usage: null, error: null, write: o.write, outDir: o.outDir };
+  let told = !p.chat?.onSession;
+  const tell = () => { if (told || !st.sessionId) return; told = true; try { p.chat.onSession(st.sessionId, job); } catch (e) { log("error", { event: "chat", job: job.id, error: e.message }); } };
   const proc = runProcess(p.bin, args, {
     cwd: o.cwd, env, timeoutMs: budget,
-    onLine: (line) => { const m = adapter.parse(line, st); if (m) onProgress(m); },
+    onLine: (line) => { const m = adapter.parse(line, st); tell(); if (m) onProgress(m); },
   });
   setProc(proc);
   onPid(proc.pid);
@@ -579,6 +581,7 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   const r = await proc.done;
   r.ms = Date.now() - t0;
   adapter.afterRun?.(st, r);
+  tell();
   if (st.model) job.model = st.model;
   if (st.effort) job.effort = st.effort;
   if (toArchive && st.sessionId) adapter.archive?.(p.bin, st.sessionId, caps);

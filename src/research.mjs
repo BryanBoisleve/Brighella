@@ -87,9 +87,10 @@ export function research(adapters, a, { base, title, onProgress }) {
     }
     if (!report) return { ok: true, body: [`${jobsOf()} Nobody could write one report from them: here they are.`, ...live.map((s) => `## ${s.label}\n${s.text}`)].join("\n\n") + tail(), footer: "research: separate reports" };
     const cited = addresses(report.text), unknown = [...cited].filter(([k]) => !found.has(k)).map(([, u]) => u), shared = [...cited.keys()].filter((k) => found.get(k)?.length > 1).length;
+    const from = [...cited].filter(([k]) => found.has(k)).map(([k, u]) => `- ${u} (${found.get(k).join(", ")})`);
     if (unknown.length) notes.push(`In the report, but in no search: check ${unknown.length > 1 ? "these addresses" : "this address"} first. ${unknown.slice(0, 20).join(" ")}`);
     if (!cited.size) notes.push("The report gives no address: read the searches for their sources.");
-    return { ok: true, body: `${report.text}\n\n---\n${jobsOf()} Report by ${report.ad.label} (job ${report.job.id}). It gives ${cited.size} address${cited.size === 1 ? "" : "es"}, ${shared} found by more than one agent. Brighella opened none: an address says where a claim comes from, not that it is right.${tail()}`,
+    return { ok: true, body: `${report.text}\n\n---\n${jobsOf()} Report by ${report.ad.label} (job ${report.job.id}). It gives ${cited.size} address${cited.size === 1 ? "" : "es"}, ${shared} found by more than one agent. Brighella opened none: an address says where a claim comes from, not that it is right.${from.length ? `\n\nWho gave each address:\n${from.slice(0, 40).join("\n")}${from.length > 40 ? `\n- and ${from.length - 40} more` : ""}` : ""}${tail()}`,
       footer: `research: ${live.length} of ${seats.length} searched, report by ${report.ad.label}` };
   })());
 }
