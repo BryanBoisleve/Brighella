@@ -119,7 +119,7 @@ export default {
     const { names } = profiles(o.denyPaths, o.cwd);
     const tools = ["read_file", "list_dir", ...(ripgrepDir() ? ["grep"] : []), ...(o.write ? ["search_replace", "write"] : []), ...(o.webSearch ? ["web_search", "web_fetch"] : [])];
     const args = ["-p", o.prompt, "--output-format", "streaming-json", "--cwd", o.cwd,
-      "--sandbox", o.write ? names.write : names.read, "--permission-mode", "dontAsk", "--tools", tools.join(",")];
+      ...(o.chat?.own ? [] : ["--sandbox", o.write ? names.write : names.read]), "--permission-mode", "dontAsk", "--tools", tools.join(",")];
     // A path no rule covers makes Grok ask, and with nobody to answer it cancels the whole run. So
     // reads and edits are allowed here, refused by rule in the folders the profile leaves open, and
     // refused by the kernel everywhere else. When cwd is in one of those folders, Grok asks (cancels).
@@ -129,6 +129,8 @@ export default {
     args.push(...(o.write ? ["--allow", plain ? "Edit" : `Edit(${o.cwd}/**)`] : ["--deny", "Edit"]));
     if (plain) for (const d of open) args.push("--deny", `Read(${d}/**)`, "--deny", `Grep(${d}/**)`, ...(o.write ? ["--deny", `Edit(${d}/**)`] : []));
     if (o.webSearch) args.push("--allow", "WebSearch", "--allow", "WebFetch"); else args.push("--disable-web-search");
+    // The user's own conversation runs in the sandbox it was made with: what ours refuses is refused by rule.
+    if (o.chat?.own) for (const p of denyEntries(o.denyPaths)) for (const x of p.startsWith("**/") || /[*?[]/.test(p) ? [p] : [p, `${p}/**`]) { const abs = x.startsWith("~/") ? join(homedir(), x.slice(2)) : x; for (const k of ["Read", "Grep", "Edit"]) args.push("--deny", `${k}(${abs})`); }
     // The process reads the sign-in, the tools must not.
     for (const d of new Set([dirname(authPath()), grokHome()])) args.push("--deny", `Read(${d}/**)`, "--deny", `Grep(${d}/**)`, "--deny", `Edit(${d}/**)`);
     args.push("--deny", "Bash", "--deny", "MCPTool(*)");
@@ -145,6 +147,10 @@ export default {
 
   env(o) {
     if (o.bin) renewSignIn(o.bin);
+    if (o.chat?.own) {
+      const none = Object.fromEntries(Object.keys(process.env).filter((k) => /^GROK_/i.test(k)).map((k) => [k, undefined]));
+      return { ...none, GROK_HOME: userHome(), GROK_AUTH_PATH: process.env.GROK_AUTH_PATH, GROK_DISABLE_AUTOUPDATER: "1", GROK_SUBAGENTS: "0", GROK_MEMORY: "0" };
+    }
     const home = grokHome(), f = join(home, "sandbox.toml");
     let { text } = profiles(o.denyPaths, o.cwd);
     mkdirSync(home, { recursive: true, mode: 0o700 });

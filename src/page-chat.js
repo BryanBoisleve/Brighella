@@ -1,5 +1,5 @@
 // The Chat tab of the watch page. Put inside page.html by watch.mjs; uses its api(), esc() and act.
-const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0 };
+const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, model: null, sure: false };
 const TOOLS = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity", mistral: "Vibe", grok: "Grok", copilot: "Copilot" };
 const agentOf = (id) => C.agents.find((x) => x.id === id), labelOf = (id) => agentOf(id)?.label || NAMES[id] || id;
 const cSay = (html, kind = "") => { $("cMsg").innerHTML = html; $("cMsg").className = kind; };
@@ -7,18 +7,25 @@ const post = (path, data) => fetch("/api/chat/" + path, { method: "POST", header
 
 // ---------- text ----------
 // Escaped first; then only code, bold and headings get a tag of ours.
-const inline = (s) => esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/^#{1,6} (.+)$/gm, "<b>$1</b>");
+const inline = (s) => esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/^#{1,6} (.+)$/gm, "<b>$1</b>").replace(/^(\s*)[-*] (?=\S)/gm, "$1\u2022 ");
 const rich = (s) => String(s).split(/^```/m).map((p, i) => (i % 2 ? "<pre>" + esc(p.replace(/^[^\n]*\n/, "").replace(/\n$/, "")) + "</pre>" : p.trim() ? "<div>" + inline(p.trim()) + "</div>" : "")).join("");
-const cWhen = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
-function bubbles(list, agent) {
-  let out = "", steps = [];
+// The name of the AI, and its model, once: again only when the model changes.
+const who = (agent, model) => '<div class="who">' + esc(labelOf(agent)) + (model ? " <span>" + esc(model) + "</span>" : "") + "</div>";
+function bubbles(list, agent, fallback) {
+  let out = "", steps = [], named = null;
   const flush = () => { if (steps.length) out += '<details class="steps"><summary>' + steps.length + (steps.length > 1 ? " steps" : " step") + "</summary>" + steps.map((x) => "<div>" + esc(x) + "</div>").join("") + "</details>"; steps = []; };
   for (const m of list) {
     if (m.role === "tool") { steps.push(m.text); continue; }
     flush();
     if (m.role === "note") { out += '<div class="note">' + esc(m.text) + "</div>"; continue; }
-    const mine = m.role === "user", body = mine && (m.text.length > 1500 || m.text.startsWith("The user goes on with you a conversation they had")) ? "<details><summary>" + esc(m.text.slice(0, 300)) + "... (" + m.text.length.toLocaleString() + " characters)</summary><div>" + esc(m.text) + "</div></details>" : mine ? "<div>" + esc(m.text) + "</div>" : rich(m.text);
-    out += '<div class="bubble ' + (mine ? "me" : "them") + '"><div class="mute">' + (mine ? "You" : esc(labelOf(agent))) + (m.t ? ", " + esc(cWhen(m.t)) : "") + "</div>" + body + "</div>";
+    if (m.role === "user") {
+      const long = m.text.length > 1500 || m.text.startsWith("The user goes on with you a conversation they had");
+      out += '<div class="said me">' + (long ? "<details><summary>" + esc(m.text.slice(0, 300)) + "... (" + m.text.length.toLocaleString() + " characters)</summary><div>" + esc(m.text) + "</div></details>" : "<div>" + esc(m.text) + "</div>") + "</div>";
+      continue;
+    }
+    const model = m.model || fallback || "";
+    out += '<div class="said">' + (named === model ? "" : who(agent, model)) + rich(m.text) + "</div>";
+    named = model;
   }
   flush();
   return out;
@@ -38,37 +45,56 @@ async function loadList() {
 }
 
 // ---------- the conversation ----------
-const atEnd = () => { const v = $("cView"); return v.scrollHeight - v.scrollTop - v.clientHeight < 80; };
+const atEnd = () => { const v = $("cScroll"); return v.scrollHeight - v.scrollTop - v.clientHeight < 80; };
+const toEnd = () => { $("cScroll").scrollTop = $("cScroll").scrollHeight; };
 function drawChat(stay) {
-  const v = $("cView"), c = C.chat, end = !stay && atEnd(), was = v.scrollHeight - v.scrollTop;
-  v.innerHTML = (c?.more != null ? '<button data-act="cEarlier">Show earlier messages</button>' : "") + (c?.messages ? bubbles(c.messages, C.agent) : c ? '<div class="empty">Reading...</div>' : C.pending ? "" : '<div class="empty">A new conversation with ' + esc(labelOf(C.agent)) + ". It is kept with those of " + esc(TOOLS[C.agent]) + ".</div>") +
+  const v = $("cScroll"), c = C.chat, end = !stay && atEnd(), was = v.scrollHeight - v.scrollTop, open = $("cView").querySelector(".now details")?.open;
+  const steps = C.job?.steps || [];
+  $("cView").innerHTML = (c?.more != null ? '<button data-act="cEarlier">Show earlier messages</button>' : "") + (c?.messages ? bubbles(c.messages, C.agent, c.model) : c ? '<div class="empty">Reading...</div>' : C.pending ? "" : '<div class="hi"><b>' + esc(labelOf(C.agent)) + '</b><span class="mute">A new conversation. It is kept with those of ' + esc(TOOLS[C.agent]) + ".</span></div>") +
     (C.pending && c?.last === C.pending.seen ? bubbles([{ role: "user", text: C.pending.text }], C.agent) : "") +
-    (C.job ? '<div class="bubble them"><div class="mute"><span class="running">' + esc(labelOf(C.agent)) + " is working</span> " + dur(Date.now() - (C.job.started || Date.now())) + "</div>" + (C.job.steps || []).slice(-6).map((x) => '<div class="mute">' + esc(x) + "</div>").join("") + '<div class="row"><button data-act="cStop">Stop</button></div></div>' : "") +
+    (C.job ? '<div class="said now"><div class="mute"><span class="dots">' + esc(steps.at(-1) || "Working") + "</span></div>" + (steps.length > 1 ? '<details class="steps"' + (open ? " open" : "") + "><summary>" + steps.length + " steps</summary>" + steps.map((x) => "<div>" + esc(x) + "</div>").join("") + "</details>" : "") + "</div>" : "") +
     (C.after ? '<details class="steps"' + (/Files changed(?!: none)|Undo/.test(C.after) ? " open" : "") + "><summary>About this answer</summary><div>" + esc(C.after) + "</div></details>" : "");
-  if (end) v.scrollTop = v.scrollHeight; else if (stay) v.scrollTop = v.scrollHeight - was;
+  if (end) toEnd(); else if (stay) v.scrollTop = v.scrollHeight - was;
 }
 function drawBar() {
   const c = C.chat, a = agentOf(C.agent);
-  $("cTitle").textContent = c?.title || (c ? "" : "New conversation with " + labelOf(C.agent));
-  $("cInfo").innerHTML = c?.messages ? esc([c.cwd, c.model, c.effort].filter(Boolean).join(", ")) + (c.open ? '<div class="waiting">Open in another window: you can read it here, and write once it is closed there.</div>' : "") + (c.gone ? '<div class="failed">Its folder is gone: it can only go on in a copy.</div>' : "") + (c.locked ? "<div>" + esc(c.locked) + "</div>" : "") + (c.warning ? '<div class="waiting">' + esc(c.warning) + "</div>" : "") : "";
-  $("cTools").innerHTML = c?.messages ? '<button data-act="cGive">Continue with another AI...</button>' + (c.resume ? '<button data-act="cCopy" title="' + esc(c.resume) + '">Copy the command for ' + esc(TOOLS[C.agent]) + "</button>" : "") : "";
-  $("cWrite").hidden = !a || !!c?.locked || !!c?.gone || !!C.form;
+  $("cTitle").textContent = c?.title || (c ? "" : "New conversation");
+  $("cInfo").innerHTML = c?.messages ? esc(c.cwd || "") + (c.open ? '<div class="waiting">Open in another window: you can read it here, and write once it is closed there.</div>' : "") + (c.gone ? '<div class="failed">Its folder is gone: it can only go on in a copy.</div>' : "") + (c.warning ? '<div class="waiting">' + esc(c.warning) + "</div>" : "") : "";
+  $("cTools").innerHTML = c?.messages ? '<button data-act="cGive" title="Continue with another AI">Send to another AI</button>' + (c.resume ? '<button data-act="cCopy" title="' + esc(c.resume) + '">Copy command</button>' : "") : "";
+  $("cPen").hidden = !a || !!c?.gone || !!C.form;
   $("cDirL").hidden = !!c && !!c.cwd;
   $("cModel").disabled = !!c && !!a?.fixedModel;
   $("cModel").title = c && a?.fixedModel ? "Vibe keeps the model a conversation was started with" : "";
-  $("cSend").disabled = !!C.job || C.sending || (!!c && !c.messages);
+  $("cSend").disabled = C.sending || (!!c && !c.messages); $("cSend").hidden = !!C.job; $("cStop").hidden = !C.job;
+  $("cText").placeholder = a ? "Message " + a.label : "";
+  drawNow();
 }
+// What a message would be sent with, in view when the panel is not.
+function drawNow() { const a = agentOf(C.agent); $("cNow").textContent = a ? [$("cModel").value || $("cModel").placeholder, $("cEffort").value, $("cRights").value === "write" ? "can edit files" : "read only", ...($("cWeb").checked ? ["web search"] : [])].filter(Boolean).join(" \u00b7 ") : ""; }
+const grow = () => { const t = $("cText"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+const narrow = () => matchMedia("(max-width:760px)").matches;
+function side(show) { $("chat").classList.toggle("wide", !show); $("cShow").hidden = show; if (!narrow()) try { localStorage.setItem("brighella-side", show ? "1" : "0"); } catch { /* private window */ } }
 function drawForm() {
   const f = C.form;
-  $("cForm").hidden = !f;
+  $("cForm").hidden = !f; $("cView").hidden = !!f;
   if (!f) return;
-  $("cForm").innerHTML = '<div class="card"><h3>Continue this conversation with another AI</h3><div class="mute">It starts a new conversation there, with what you and ' + esc(labelOf(C.agent)) + " said. This one does not change.</div>" +
+  const from = esc(labelOf(C.agent));
+  $("cForm").innerHTML = '<div class="card"><h2>Send this conversation to another AI</h2><div class="mute">It starts a new conversation there. This one does not change.</div>' +
     '<div class="row"><label>AI<select id="gTo">' + C.agents.map((x) => '<option value="' + esc(x.id) + '">' + esc(x.label) + (x.id === C.agent ? " (a copy)" : "") + "</option>").join("") + '</select></label><label>Model<input id="gModel" list="gModels" placeholder="default"></label><datalist id="gModels"></datalist><label>Effort<select id="gEffort"></select></label></div>' +
+    '<label>What is sent<select id="gWhat"><option value="all">The whole conversation</option><option value="sum">A summary, written by ' + from + '</option></select></label><div class="mute" id="gWhy"></div><div id="gSumBox" hidden><label>The summary: read it, change it if you want<textarea id="gSum" rows="12"></textarea></label></div>' +
     '<label>What you ask it (optional)<textarea id="gText" rows="2" placeholder="Go on with what is left."></textarea></label><div id="gPlan"></div><div class="row"><button class="main" data-act="cPlan" id="gGo">See what is sent</button><button data-act="cGiveNo">Cancel</button></div></div>';
   $("gTo").value = f.to;
-  giveTo();
+  giveTo(); giveWhat();
 }
-function giveTo() { const a = agentOf($("gTo").value); C.form.plan = null; $("gPlan").textContent = ""; $("gGo").dataset.act = "cPlan"; $("gGo").textContent = "See what is sent"; $("gModel").value = ""; $("gModel").placeholder = a.model || "default"; $("gModels").innerHTML = options(a.models); $("gEffort").innerHTML = efforts(a); }
+function giveWhat() {
+  const f = C.form, sum = $("gWhat").value === "sum";
+  $("gWhy").textContent = sum ? "Shorter, so it leaves more room to the other AI. It takes one more call to " + labelOf(C.agent) + ", and details can be lost." : "Every message, without what the tools returned.";
+  $("gSumBox").hidden = !sum || !f.summary;
+  unplan();
+}
+// What was agreed to is what is sent: a change needs another look.
+function unplan() { const f = C.form, sum = $("gWhat").value === "sum" && !f.summary; f.plan = null; $("gPlan").textContent = ""; $("gGo").dataset.act = sum ? "cSum" : "cPlan"; $("gGo").textContent = sum ? "Write the summary" : "See what is sent"; $("gGo").disabled = false; }
+function giveTo() { const a = agentOf($("gTo").value); unplan(); $("gModel").value = ""; $("gModel").placeholder = a.model || "default"; $("gModels").innerHTML = options(a.models); $("gEffort").innerHTML = efforts(a); }
 const options = (l) => l.map((m) => '<option value="' + esc(m) + '"></option>').join(""), efforts = (a, now) => a.efforts.map((e) => "<option" + (e === (a.efforts.includes(now) ? now : a.effort) ? " selected" : "") + ">" + esc(e) + "</option>").join("");
 function choose(c) { // model, effort and rights for this conversation
   const a = agentOf(C.agent);
@@ -90,12 +116,12 @@ async function readChat(first) {
   Object.assign(c, got, { messages: [...old, ...got.messages], more: old.length ? c.more : got.more });
   if (first) choose(c);
   drawBar(); drawChat();
-  if (first) $("cView").scrollTop = $("cView").scrollHeight;
+  if (first) toEnd();
 }
 async function openChat(id) {
   C.view++;
-  Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null });
-  cSay(""); drawForm(); drawList(); drawBar(); drawChat(); $("chat").classList.toggle("reading", true);
+  Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null, sure: false });
+  cSay(""); drawForm(); drawList(); drawBar(); drawChat(); if (narrow()) side(false);
   if (id) await readChat(true); else choose(null);
 }
 async function followJob() {
@@ -121,18 +147,19 @@ async function sendIt(sure) {
   const text = $("cText").value, c = C.chat;
   if (!text.trim() || C.job || C.sending) return;
   const view = C.view;
+  if (sure) C.sure = true; // for as long as this conversation is shown
   C.sending = true; cSay(""); drawBar();
   try {
-    const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure, model: c && agentOf(C.agent).fixedModel ? "" : $("cModel").value, effort: $("cEffort").value, cwd: $("cDir").value, write: $("cRights").value === "write", web: $("cWeb").checked });
-    if ($("cText").value === text) $("cText").value = ""; // not what was typed meanwhile
+    const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure: sure || C.sure, model: c && agentOf(C.agent).fixedModel ? "" : $("cModel").value, effort: $("cEffort").value, cwd: $("cDir").value, write: $("cRights").value === "write", web: $("cWeb").checked });
+    if ($("cText").value === text) { $("cText").value = ""; grow(); } // not what was typed meanwhile
     if (C.view !== view) return;
     Object.assign(C, { job: { id: job, started: Date.now() }, pending: { text, seen: c?.last }, after: "" });
-    drawBar(); drawChat(); $("cView").scrollTop = $("cView").scrollHeight;
+    drawBar(); drawChat(); toEnd();
   } catch (e) {
     if (C.view !== view) return;
     if (e.code === "changed") await readChat();
     if (e.code === "open") { c.open = true; drawBar(); }
-    cSay(esc(e.message) + (e.code === "open" ? '<div class="row"><button data-act="cGive" data-id="' + esc(C.agent) + '">Continue in a copy...</button></div>' : e.code === "unsure" ? '<div class="row"><button data-act="cSure">It is not open elsewhere: send</button></div>' : ""), "failed");
+    cSay(esc(e.message) + (e.code === "open" ? '<div class="row"><button data-act="cGive" data-id="' + esc(C.agent) + '">Continue in a copy...</button></div>' : e.code === "risk" ? '<div class="row"><button data-act="cAccept">I accept, for this conversation: send</button><button data-act="cGive">Continue in a copy...</button></div>' : e.code === "unsure" ? '<div class="row"><button data-act="cSure">It is not open elsewhere: send</button></div>' : ""), "failed");
   } finally { C.sending = false; drawBar(); }
 }
 
@@ -141,7 +168,9 @@ Object.assign(act, {
   cAllow: async () => { await post("allow", {}); await startChat(); },
   cOpen: (id) => openChat(id),
   cNew: () => openChat(null).then(() => $("cText").focus()),
-  cBack: () => $("chat").classList.remove("reading"),
+  cSide: () => side($("chat").classList.contains("wide")),
+  cSet: () => { side(true); $("cModel").focus(); },
+  cAccept: async () => { await post("accept", { agent: C.agent, chat: C.chat.id }); await sendIt(false); },
   cAll: () => { C.all = !C.all; return loadList(); },
   cMore: () => { C.n += 100; return loadList(); },
   cEarlier: async () => { const c = C.chat, got = await api("chat/read", { agent: C.agent, chat: c.id, before: c.more }); if (C.chat !== c) return; c.messages = [...got.messages, ...c.messages]; c.more = got.more; drawChat(true); },
@@ -150,11 +179,25 @@ Object.assign(act, {
   cCopy: async (_, b) => { await navigator.clipboard.writeText(C.chat.resume); cSay("Copied" + (C.chat.shell ? " (for " + esc(C.chat.shell) + ")" : "") + ": <code>" + esc(C.chat.resume) + "</code>"); },
   cGive: (to) => { C.form = { to: to || C.agents.find((x) => x.id !== C.agent)?.id || C.agent }; cSay(""); drawForm(); drawBar(); },
   cGiveNo: () => { C.form = null; drawForm(); drawBar(); },
+  cSum: async () => {
+    const f = C.form, c = C.chat, stop = () => C.form !== f;
+    $("gGo").disabled = true; $("gPlan").innerHTML = '<div class="mute"><span class="dots">' + esc(labelOf(C.agent)) + " writes the summary</span></div>";
+    try {
+      const { job, left, unread } = await post("summarize", { agent: C.agent, chat: c.id });
+      let got;
+      do { await new Promise((r) => setTimeout(r, 1200)); if (stop()) { api("cancel", { id: job }, "POST").catch(() => {}); return; } got = await api("chat/job", { id: job }); } while (got.status === "running");
+      if (got.status !== "done") throw new Error("No summary: " + (got.error || got.status).split("\n\n---\n")[0].slice(0, 600));
+      f.summary = (await api("chat/summary", { id: job })).text;
+      if (stop()) return;
+      $("gSum").value = f.summary; giveWhat();
+      if (left || unread) $("gPlan").innerHTML = '<div class="waiting">' + esc(left + unread) + " entries were too long to be read for this summary.</div>";
+    } catch (e) { if (!stop()) unplan(); throw e; }
+  },
   cPlan: async () => {
-    const f = C.form, p = await post("plan", { agent: C.agent, chat: C.chat.id, to: $("gTo").value, text: $("gText").value });
+    const f = C.form, sum = $("gWhat").value === "sum", p = await post("plan", { agent: C.agent, chat: C.chat.id, to: $("gTo").value, text: $("gText").value, summary: sum ? $("gSum").value : "" });
     if (C.form !== f) return;
     f.plan = p;
-    $("gPlan").innerHTML = '<div class="row"><span><b>' + esc(p.messages) + (p.messages > 1 ? " messages" : " message") + "</b>, " + p.characters.toLocaleString() + " characters (about " + p.tokens.toLocaleString() + " tokens), go to <b>" + esc(p.provider) + "</b> through " + esc(p.to) + ". It can read, not edit.</span></div>" +
+    $("gPlan").innerHTML = '<div class="row"><span><b>' + (sum ? "The summary" : esc(p.messages) + (p.messages > 1 ? " messages" : " message")) + "</b>, " + p.characters.toLocaleString() + " characters (about " + p.tokens.toLocaleString() + " tokens), " + (sum ? "goes" : p.messages > 1 ? "go" : "goes") + " to <b>" + esc(p.provider) + "</b> through " + esc(p.to) + ". It can read, not edit.</span></div>" +
       (p.left ? '<div class="waiting">' + esc(p.left) + " messages in the middle are left out: the conversation is too long.</div>" : "") + (p.cut ? '<div class="waiting">The last message is cut: it is too long.</div>' : "") + (p.unread ? '<div class="waiting">' + esc(p.unread) + " entries are too large to be read (a picture, most often). If they hold messages, these are not passed on.</div>" : "") + (p.secret ? '<div class="failed">It seems to contain a key or a token. Look at it before you send it.</div>' : "") +
       (p.cwd ? "" : '<div class="waiting">The folder of this conversation is unknown or gone.</div><label>Folder<input id="gDir" list="cDirs" placeholder="/path/of/the/project"></label>');
     $("gGo").dataset.act = "cGo"; $("gGo").textContent = "Send to " + p.provider;
@@ -163,7 +206,7 @@ Object.assign(act, {
     const f = C.form, to = $("gTo").value, text = $("gText").value.trim();
     if (!f?.plan || f.sent) return;
     f.sent = true; $("gGo").disabled = true;
-    const { job } = await post("transfer", { agent: C.agent, chat: C.chat.id, to, text, last: f.plan.last, model: $("gModel").value, effort: $("gEffort").value, cwd: $("gDir")?.value }).catch((e) => { f.sent = false; if (C.form === f) $("gGo").disabled = false; throw e; });
+    const { job } = await post("transfer", { agent: C.agent, chat: C.chat.id, to, text, summary: $("gWhat").value === "sum" ? $("gSum").value : "", last: f.plan.last, model: $("gModel").value, effort: $("gEffort").value, cwd: $("gDir")?.value }).catch((e) => { f.sent = false; if (C.form === f) $("gGo").disabled = false; throw e; });
     if (C.form !== f) return;
     const from = C.chat.title;
     $("cAgent").value = C.agent = to; C.list = null;
@@ -191,23 +234,25 @@ async function startChat() {
   if (!C.agent) { $("cList").textContent = "No agent is installed."; return; }
   $("cAgent").value = C.agent;
   if (!C.chat && !C.job) await openChat(null);
-  $("chat").classList.remove("reading");
   await loadList();
 }
 const chatShown = () => location.hash === "#talk";
 function showTab() {
-  $("chat").hidden = !chatShown(); $("watch").hidden = chatShown(); $("viewBtn").hidden = chatShown();
+  $("chat").hidden = !chatShown(); document.body.classList.toggle("talk", chatShown()); $("watch").hidden = chatShown(); $("viewBtn").hidden = chatShown();
   $("tabWatch").setAttribute("aria-pressed", !chatShown()); $("tabChat").setAttribute("aria-pressed", chatShown());
   if (chatShown() && !C.agents.length) startChat().catch((e) => { $("cAsk").hidden = false; $("cAsk").textContent = e.message; });
 }
 addEventListener("hashchange", showTab);
-$("cAgent").addEventListener("change", () => { C.agent = $("cAgent").value; C.list = null; C.n = 60; openChat(null).then(() => { $("chat").classList.remove("reading"); return loadList(); }); });
+$("cAgent").addEventListener("change", () => { C.agent = $("cAgent").value; C.list = null; C.n = 60; openChat(null).then(() => { if (narrow()) side(true); return loadList(); }); });
 let typing = 0;
 $("cFind").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(loadList, 250); });
 $("cForm").addEventListener("change", (e) => { if (e.target.id === "gTo") giveTo(); });
-// What was agreed to is what is sent: another text needs another look.
-$("cForm").addEventListener("input", (e) => { if (e.target.id === "gText" && C.form?.plan) { C.form.plan = null; $("gPlan").textContent = ""; $("gGo").dataset.act = "cPlan"; $("gGo").textContent = "See what is sent"; } });
-$("cText").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendIt(false); } });
+$("cForm").addEventListener("change", (e) => { if (e.target.id === "gWhat") giveWhat(); });
+$("cForm").addEventListener("input", (e) => { if (["gText", "gSum"].includes(e.target.id) && C.form?.plan) unplan(); });
+$("cSet").addEventListener("input", drawNow);
+$("cText").addEventListener("input", grow);
+$("cText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendIt(false); } });
+{ let show = true; try { show = localStorage.getItem("brighella-side") !== "0"; } catch { /* private window */ } side(narrow() || show); }
 let ticks = 0, ticking = false;
 setInterval(async () => {
   if (!chatShown() || document.hidden || !C.agents.length || ticking) return;

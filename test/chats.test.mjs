@@ -164,7 +164,7 @@ test("the page shows a text as text, and holds the chat code", async () => {
     assert.doesNotMatch(html, /__(NONCE|TOKEN|CHAT|VERSION)__/);
     assert.equal((await get(`read?agent=claude&chat=${id}`)).messages[0].text, bad);
     // The functions of the page itself, on the same text.
-    const code = readFileSync(new URL("../src/page-chat.js", import.meta.url), "utf8"), from = code.indexOf("const inline ="), body = code.slice(from, code.indexOf("const cWhen ="));
+    const code = readFileSync(new URL("../src/page-chat.js", import.meta.url), "utf8"), from = code.indexOf("const inline ="), body = code.slice(from, code.indexOf("// The name of the AI"));
     const rich = new Function(`const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); ${body}; return rich;`)();
     for (const x of [bad, `**${bad}**`, `\`${bad}\``, `# ${bad}`, `\`\`\`${bad}\n${bad}\n\`\`\``]) assert.doesNotMatch(rich(x), /<(img|script|\/script)/);
     assert.equal(rich("a **b** `c`"), "<div>a <b>b</b> <code>c</code></div>");
@@ -344,6 +344,29 @@ test("a conversation goes on with another AI: seen first, as context, and never 
   });
 });
 
+test("a summary: written by the AI of the conversation, outside of it, and sent as the user left it", async () => {
+  const s = sandbox(), { id, file } = codexChat(s, SET("read-only"), { type: "response_item", payload: { type: "function_call", name: "shell", arguments: '{"command":"npm test"}' } }), before = readFileSync(file, "utf8");
+  const { file: mine, id: from } = claudeChat(s, [["user", "fix the parser"], ["assistant", "done in src/date.mjs"]]);
+  await page(s, {}, async ({ get, post, end, calls }) => {
+    const { job } = await post("summarize", { agent: "claude", chat: from });
+    await end(job);
+    const [a] = calls();
+    assert.ok(!a.includes("--resume"));
+    assert.match(a.at(-1), /Sum up the conversation[\s\S]*fix the parser[\s\S]*Leave out keys/);
+    assert.equal((await get(`summary?id=${job}`)).text, "answer");
+    assert.equal(readFileSync(mine, "utf8").split("\n").length, 3, "nothing is added to the conversation");
+    const p = await post("plan", { agent: "claude", chat: from, to: "claude", text: "go", summary: "my own words" });
+    const { job: next } = await post("transfer", { agent: "claude", chat: from, to: "claude", text: "go", summary: "my own words", last: p.last });
+    await end(next);
+    const sent = calls().at(-1).at(-1);
+    assert.match(sent, /a summary of it[\s\S]*my own words[\s\S]*now:\ngo$/);
+    assert.doesNotMatch(sent, /fix the parser/);
+    assert.match((await get("summary?id=ffffffff")).error, /not ready/);
+  });
+  assert.equal(readFileSync(file, "utf8"), before);
+  assert.ok(id);
+});
+
 // ---------- the other CLIs ----------
 
 test("Vibe and Copilot: the user's conversations, Brighella's limits", () => {
@@ -363,16 +386,26 @@ test("Vibe and Copilot: the user's conversations, Brighella's limits", () => {
   } finally { for (const k of ["COPILOT_HOME", "BRIGHELLA_STATE_DIR"]) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; }
 });
 
-test("Grok: its own conversations are read, not written in", { skip: win }, async () => {
-  const s = sandbox(), id = randomUUID(), d = join(s.root, "grok", "sessions", "%2Fx", id);
+test("Grok: the user accepts first, once, that a conversation of theirs runs without Brighella's sandbox", { skip: win }, async () => {
+  const s = sandbox(), id = randomUUID(), args = join(s.root, "args"), d = join(s.root, "grok", "sessions", "%2Fx", id);
   mkdirSync(d, { recursive: true });
   writeFileSync(join(d, "chat_history.jsonl"), lines({ type: "user", content: [{ type: "text", text: "<user_query>\nhi grok\n</user_query>" }] }, { type: "assistant", content: "hi" }));
   writeFileSync(join(d, "summary.json"), JSON.stringify({ info: { cwd: s.work } }));
-  await page(s, { GROK_HOME: join(s.root, "grok"), BRIGHELLA_GROK_BIN: fake("grok"), BRIGHELLA_GROK_ENABLED: "true" }, async ({ get, post }) => {
+  await page(s, { GROK_HOME: join(s.root, "grok"), BRIGHELLA_GROK_BIN: fake("grok"), BRIGHELLA_GROK_ENABLED: "true", FAKE_ARGS_FILE: args }, async ({ get, post, end }) => {
     const c = await get(`read?agent=grok&chat=${id}`);
-    assert.deepEqual([c.title, c.resume], ["hi grok", null]);
-    assert.match(c.locked, /not write/);
-    assert.match((await post("send", { agent: "grok", chat: id, text: "x", seen: c.last })).error, /not write/);
+    assert.deepEqual([c.title, c.open], ["hi grok", null]);
+    assert.match(c.resume, /grok --resume /);
+    assert.match(c.risk, /not in Brighella's/);
+    const send = (more) => post("send", { agent: "grok", chat: id, text: "x", seen: c.last, ...more });
+    assert.equal((await send({ sure: true })).code, "risk", "being sure it is closed is not accepting");
+    assert.ok((await post("accept", { agent: "grok", chat: id })).ok);
+    assert.equal((await get(`read?agent=grok&chat=${id}`)).risk, null);
+    assert.equal((await send()).code, "unsure", "Grok does not show whether it is open");
+    await end((await send({ sure: true })).job);
+    const a = JSON.parse(readFileSync(args, "utf8").split("\n").filter((l) => l.includes(id)).at(-1));
+    assert.ok(!a.includes("--sandbox"));
+    assert.equal(a[a.indexOf("--tools") + 1].includes("write"), false);
+    for (const rule of ["Bash", "Edit", "MCPTool(*)", "Read(**/.env)"]) assert.ok(a.some((x, i) => x === rule && a[i - 1] === "--deny"), rule);
     assert.equal((await post("plan", { agent: "grok", chat: id, to: "claude" })).messages, 2);
   });
 });

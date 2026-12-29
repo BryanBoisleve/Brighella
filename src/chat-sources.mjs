@@ -6,9 +6,9 @@
 //   entries()      the conversations, cheaply: [{ id, file, at, size }]
 //   about(e)       { title (given by the CLI), asked (the first message), cwd, model, effort, program (started by a program), child (a subagent's) }
 //   messages(line) the messages of one line of the file, or all(e) when it is not a line-based file
-//   isOpen(id)     true, false, or null when it cannot be told
+//   isOpen(id, e)  true, false, or null when it cannot be told
 //   resume(id)     the command that continues it in the CLI
-//   locked(e)      why the page may read it but not write in it, or null
+//   risk(e)        what the user has to accept before the page writes in it, or null
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -325,7 +325,8 @@ const copilot = {
 };
 
 // A Grok conversation keeps the name of the sandbox it was made with, and Grok refuses to open it
-// without that sandbox: those of the page stay in Brighella's folder, those of Grok are only read.
+// with another: those of the page stay in Brighella's folder, with its sandbox. Those of the user go
+// on with their own, so without Brighella's: the user agrees to it first (risk).
 const userGrok = () => process.env.GROK_HOME || join(homedir(), ".grok");
 const grok = {
   entries() {
@@ -343,9 +344,9 @@ const grok = {
     if (x?.type !== "assistant") return [];
     return [...say("assistant", textOf(x.content), null), ...(x.tool_calls || []).map((c) => tool(c.function?.name || c.name, c.function?.arguments ?? c.arguments, null))];
   },
-  isOpen: () => false, // Brighella's own: nothing else opens them
-  locked: (e) => (e.ours ? null : "Grok opens a conversation only with the sandbox it was started with, so Brighella can read this one but not write in it."),
-  resume: () => null,
+  isOpen: (id, e) => (e?.ours ? false : null), // nothing else opens Brighella's own; Grok does not show which of the others are open
+  risk: (e) => (e.ours ? null : "Grok only goes on with a conversation in the sandbox it was started with, not in Brighella's. If you accept, your own Grok settings and hooks apply here, and the limits (no shell, no edit unless you allow it, protected files) are kept by Grok's rules only: the system no longer stops it if they fail."),
+  resume: (id, e) => (e?.ours ? null : ["grok", "--resume", id]),
 };
 
 export const SOURCES = { claude, codex, gemini, mistral, grok, copilot };

@@ -165,6 +165,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         chats.allowed();
         if (u.pathname === "/api/chat/list") return json(200, chats.list(q("agent"), { all: q("all") === "1", q: q("q"), limit: Math.min(num("n") || 60, 500) }));
         if (u.pathname === "/api/chat/read") return json(200, chats.read(q("agent"), q("chat"), { before: num("before"), have: q("have"), wasOpen: q("open") === "1" }));
+        if (u.pathname === "/api/chat/summary") return json(200, { text: chats.summaryOf(id) });
         if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { status: chats.settling(m.agent, m.sessionId, id) ? "running" : m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
       }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
@@ -181,9 +182,11 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
           return json(200, { ok: true });
         }
         if (u.pathname.startsWith("/api/chat/")) {
-          const c = { agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last };
+          const c = { agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last, summary: words(b.summary) };
           if (u.pathname === "/api/chat/send") return json(200, { ok: true, ...chats.send(adapters(), c) });
           if (u.pathname === "/api/chat/plan") return json(200, chats.plan(adapters(), c));
+          if (u.pathname === "/api/chat/accept") { chats.accept(c.agent, c.id); return json(200, { ok: true }); }
+          if (u.pathname === "/api/chat/summarize") return json(200, { ok: true, ...chats.summarize(adapters(), c) });
           if (u.pathname === "/api/chat/transfer") return json(200, { ok: true, ...chats.transfer(adapters(), c) });
         }
         if (u.pathname === "/api/rate") { const result = rate(id, words(b.rating)); kept.clear(); return json(200, { ok: true, result }); }
