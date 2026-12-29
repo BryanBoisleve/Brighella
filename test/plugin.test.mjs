@@ -41,4 +41,11 @@ test("the plugin alone starts and answers", async () => {
   const [entry, ...args] = json(".mcp.json").mcpServers.brighella.args;
   const r = spawnSync(process.execPath, [entry.replace("${CLAUDE_PLUGIN_ROOT}", out), ...args], { env: s.env, encoding: "utf8", input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' });
   assert.match(r.stdout, /"ask_codex"/, r.stderr);
+  // The page starts from the plugin alone too.
+  const env = { ...s.env, DISPLAY: ":1", BRIGHELLA_BROWSER: process.execPath };
+  for (const k of ["CI", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) delete env[k];
+  const page = join(s.state, "watch.json");
+  spawnSync(process.execPath, [join(out, "src", "main.mjs"), "serve", "--self", "claude"], { env, encoding: "utf8", input: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_jobs","arguments":{"open_page":true}}}\n' });
+  for (let i = 0; i < 200 && !existsSync(page); i++) await new Promise((r) => setTimeout(r, 50));
+  process.kill(JSON.parse(readFileSync(page, "utf8")).pid);
 });

@@ -220,17 +220,21 @@ export async function main(argv) {
       case "stats": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "watch": {
         const { startWatch } = await import("./watch.mjs");
-        const { firstTime, forgetPage, openBrowser, runningPage } = await import("./dashboard.mjs");
-        const port = Number(opt(args, "--port") || 0), auto = flag(args, "--auto"), open = !flag(args, "--no-open");
+        const { firstTime, forgetPage, onePage, openBrowser, runningPage, savePage } = await import("./dashboard.mjs");
+        const port = Number(opt(args, "--port") || 0), auto = flag(args, "--auto"), asked = flag(args, "--asked"), open = !flag(args, "--no-open");
         firstTime(); // the user knows the page now
         // One page for everybody, unless a port or a page without a browser is asked for.
-        const live = open && !port ? await runningPage() : null;
-        if (live) {
-          if (!auto || !live.viewed) openBrowser(live.url);
-          console.log(`Brighella watch is already running: ${live.url}`);
-          return;
+        const begin = async () => { const x = await startWatch({ port, open, auto: auto && !asked }); savePage(x); return x; };
+        let w = await onePage(begin);
+        if (!w && open && !port) {
+          const live = await runningPage();
+          if (live) {
+            if (!auto || asked || !live.viewed) openBrowser(await live.link());
+            console.log(`Brighella watch is already running: ${live.url}`);
+            return;
+          }
         }
-        const w = await startWatch({ port, open, auto: auto && !flag(args, "--asked") });
+        w ||= await startWatch({ port, open, auto: auto && !asked }); // its own page: the shared one keeps its place
         // Replayed jobs run in this process: stop their agents and free their folders on the way out.
         const { cancelAll, listJobs } = await import("./run.mjs");
         const { killAll, anyRunning } = await import("./proc.mjs");

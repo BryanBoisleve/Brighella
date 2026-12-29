@@ -17,7 +17,7 @@ import { addTask, benchSummary, blocked, latestResults, listTasks, planBench, re
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
 import { computeDigest } from "./digest.mjs";
 import { UserError } from "./errors.mjs";
-import { openBrowser, savePage } from "./dashboard.mjs";
+import { openBrowser } from "./dashboard.mjs";
 import { effective, setSetting } from "./config.mjs";
 import { fileURLToPath } from "node:url";
 
@@ -57,6 +57,17 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
   };
   let addr = null, asked = 0; // asked: when a tab last asked for something
 
+  // For the browser: other accounts of the machine can read the command line that opens it, so it
+  // gets an address that works once, for a minute, and leads to the real one.
+  const links = new Map();
+  const link = () => {
+    for (const [k, until] of links) if (until < Date.now()) links.delete(k);
+    const k = randomBytes(16).toString("hex");
+    links.set(k, Date.now() + 60_000);
+    asked = Date.now(); // a tab is on its way
+    return `http://127.0.0.1:${addr.port}/?once=${k}`;
+  };
+
   // The page asks every second and a half: what costs time is worked out less often.
   const kept = new Map();
   const cached = (key, ms, f) => {
@@ -94,10 +105,19 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
     const hosts = [`127.0.0.1:${addr?.port}`, `localhost:${addr?.port}`];
     if (!hosts.includes(req.headers.host)) return send(403, "text/plain", "forbidden host");
     const get = req.method === "GET", post = req.method === "POST";
+    const once = get && u.pathname === "/" && u.searchParams.get("once");
+    if (once) {
+      const until = links.get(once);
+      links.delete(once);
+      if (!(until > Date.now())) return send(403, "text/plain", "This address works only once. Open the page again with `brighella watch`, or /brighella:watch in Claude Code.");
+      res.writeHead(302, { location: `/?t=${token}`, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+      return res.end();
+    }
     // An action needs the token in a header, which another site cannot send, and our own origin.
     if (post && (!okToken(req.headers["x-brighella-token"]) || !hosts.some((h) => req.headers.origin === `http://${h}`))) return send(403, "text/plain", "forbidden");
     if (!post && !okToken(req.headers["x-brighella-token"] ?? u.searchParams.get("t"))) return send(403, "text/plain", "missing or wrong token: open the URL printed by `brighella watch`");
     if (get && u.pathname === "/api/alive") return json(200, { brighella: VERSION, viewed: Date.now() - asked < VIEWED_MS });
+    if (get && u.pathname === "/api/link") return json(200, { url: link() });
     asked = Date.now();
     const id = u.searchParams.get("id") || "";
     if (id && !/^[0-9a-f]{8}$/.test(id)) return send(400, "text/plain", "bad id");
@@ -166,8 +186,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
     srv.listen(port, host, () => {
       addr = srv.address();
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
-      savePage({ url, token, port: addr.port });
-      if (open) openBrowser(url);
+      if (open) openBrowser(link());
       resolve({ url, port: addr.port, token, asked: () => asked, close: () => new Promise((r) => srv.close(r)) });
     });
   });

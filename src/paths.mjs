@@ -1,6 +1,6 @@
 // Where brighella keeps its files. Never inside the package: the npx cache is ephemeral.
 import { homedir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, mkdirSync, chmodSync, statSync } from "node:fs";
 
@@ -50,6 +50,8 @@ export const lockDir = () => join(stateDir(), "locks");
 export const jobsDir = () => join(stateDir(), "jobs");
 export const logFile = () => join(stateDir(), "brighella.log");
 export const spawnedDir = () => join(stateDir(), "spawned");
+// The address of the watch page that is running, token included: refused to every agent.
+export const pageFile = () => resolve(stateDir(), "watch.json");
 export const callsFile = () => join(stateDir(), "calls.log");
 
 // A folder replaced by another one, or by a link, is not the same folder any more.

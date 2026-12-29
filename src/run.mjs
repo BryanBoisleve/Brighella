@@ -7,7 +7,7 @@ import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { effective, EFFORTS, AGENTS } from "./config.mjs";
 import { configFile } from "./paths.mjs";
-import { jobsDir, callsFile, callsDir, privateState } from "./paths.mjs";
+import { jobsDir, callsFile, callsDir, privateState, pageFile } from "./paths.mjs";
 import { deniedFolder, deniedName } from "./deny.mjs";
 import { withMutexSync } from "./mutex.mjs";
 import { cutBytes, fit } from "./text.mjs";
@@ -24,7 +24,6 @@ import { acquireWriteLock, recordWriteSession, writeSessionDir, pidAlive, normPa
 import { snapshot, changes, formatChanges, diffText, undoOf, git } from "./checkpoint.mjs";
 import { isolate, collect, discard, formatIsolated } from "./worktree.mjs";
 import { runProcess, which, depth } from "./proc.mjs";
-import { pageFile } from "./dashboard.mjs";
 import { BY_ID } from "./agents/index.mjs";
 import { log } from "./log.mjs";
 

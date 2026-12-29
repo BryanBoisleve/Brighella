@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { jobsDir } from "./paths.mjs";
+import { jobsDir, pageFile } from "./paths.mjs";
 import { effective, ConfigError } from "./config.mjs";
 import { BY_ID } from "./agents/index.mjs";
 import { agentBin } from "./run.mjs";
@@ -26,7 +26,7 @@ export function openPlan(ref, { write = false } = {}) {
   if (write && !cfg.allow_write) throw new ConfigError("--write is disabled by your settings (allow_write=false)");
   const bin = agentBin(adapter, cfg);
   if (!bin) throw new ConfigError(`${adapter.binName} not found`);
-  return { adapter, bin, sessionId, cwd: cwd && existsSync(cwd) ? cwd : process.cwd(), args: adapter.openArgs({ sessionId, write, denyPaths: cfg.deny_paths, strictRead: cfg.strict_read }, adapter.capabilities(bin)) };
+  return { adapter, bin, sessionId, cwd: cwd && existsSync(cwd) ? cwd : process.cwd(), args: adapter.openArgs({ sessionId, write, denyPaths: [...cfg.deny_paths, pageFile()], strictRead: cfg.strict_read }, adapter.capabilities(bin)) };
 }
 
 export function open(ref, opts) {

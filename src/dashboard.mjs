@@ -2,14 +2,12 @@
 // first call that starts an agent (setting: open_dashboard). It runs in its own process, is shared
 // by every conversation, and stops when nobody looks at it any more.
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { PKG_DIR, VERSION, privateState, stateDir } from "./paths.mjs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { PKG_DIR, VERSION, configDir, dataDir, pageFile, privateState, stateDir } from "./paths.mjs";
 import { effective } from "./config.mjs";
-import { depth, resolveLaunch } from "./proc.mjs";
+import { depth, resolveLaunch, which } from "./proc.mjs";
 
-// The address of the page that is running, token included: private, and refused to every agent.
-export const pageFile = () => join(stateDir(), "watch.json");
 const openedFile = () => join(stateDir(), "dashboard-opened");
 
 export function openBrowser(url) {
@@ -26,11 +24,12 @@ export function openBrowser(url) {
 }
 
 // Why a page must not open here, or null. An agent called by Brighella never opens one.
-export function whyNot({ env = process.env, platform = process.platform, nested = depth() } = {}) {
+export function whyNot({ env = process.env, platform = process.platform, nested = depth(), opener = env.BRIGHELLA_BROWSER || which("xdg-open") } = {}) {
   if (nested > 0) return "this is an agent called by Brighella";
   if (env.CI && env.CI !== "false") return "this is a CI machine";
   if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return "this is a remote session: the browser would open on the other machine";
   if (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY) return "there is no display here";
+  if (platform === "linux" && !opener) return "xdg-open, which opens the browser, is not installed";
   return null;
 }
 
@@ -41,8 +40,10 @@ export function firstTime() {
 
 function startPage(...more) {
   privateState();
-  // In a folder of ours: a process keeps the folder it runs in busy on Windows.
-  const c = spawn(process.execPath, [join(PKG_DIR, "bin", "brighella.mjs"), "watch", "--auto", ...more], { cwd: stateDir(), stdio: "ignore", detached: true, windowsHide: true });
+  // From a folder of ours, since a process keeps the folder it runs in busy on Windows: a relative
+  // folder in the environment would then mean another one. Not from bin/, which the plugin lacks.
+  const env = { ...process.env, BRIGHELLA_STATE_DIR: resolve(stateDir()), BRIGHELLA_CONFIG_DIR: resolve(configDir()), BRIGHELLA_DATA_DIR: resolve(dataDir()) };
+  const c = spawn(process.execPath, [join(PKG_DIR, "src", "main.mjs"), "watch", "--auto", ...more], { cwd: stateDir(), env, stdio: "ignore", detached: true, windowsHide: true });
   c.on("error", () => {});
   c.unref();
 }
@@ -72,12 +73,11 @@ export function openOnRequest() {
 
 // ---------- the page that is running ----------
 
-export function savePage({ url, token, port }) {
+export function savePage({ token, port }) {
   try {
     privateState();
-    mkdirSync(stateDir(), { recursive: true });
     const t = `${pageFile()}.${process.pid}.tmp`;
-    writeFileSync(t, JSON.stringify({ url, token, port, pid: process.pid, version: VERSION }), { mode: 0o600 });
+    writeFileSync(t, JSON.stringify({ token, port, pid: process.pid, version: VERSION }), { mode: 0o600 });
     chmodSync(t, 0o600);
     renameSync(t, pageFile());
   } catch { /* the next one starts its own */ }
@@ -86,13 +86,31 @@ export function forgetPage() {
   try { if (JSON.parse(readFileSync(pageFile(), "utf8")).pid === process.pid) rmSync(pageFile(), { force: true }); } catch { /* none, or another one's */ }
 }
 
-// { url, viewed } of a page of this version that answers, or null. viewed: a tab shows it now.
+// Two sessions that begin together start one page: the second waits for the first.
+// f starts the page and registers it. Returns what f returned, or null when a page is running.
+export async function onePage(f) {
+  const lock = join(stateDir(), "watch.starting");
+  privateState();
+  for (;;) {
+    if (await runningPage()) return null;
+    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); } catch {
+      try { if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true }); } catch { /* just released */ }
+      await new Promise((r) => setTimeout(r, 100));
+      continue;
+    }
+    try { return (await runningPage()) ? null : await f(); } finally { rmSync(lock, { force: true }); }
+  }
+}
+
+// { url, viewed, link } of a page of this version that answers, or null. viewed: a tab shows it now.
+// link(): an address for the browser, which works once.
 export async function runningPage() {
   try {
     const p = JSON.parse(readFileSync(pageFile(), "utf8"));
     if (p.version !== VERSION || !Number.isInteger(p.port)) return null;
-    const r = await fetch(`http://127.0.0.1:${p.port}/api/alive`, { headers: { "x-brighella-token": p.token }, signal: AbortSignal.timeout(2000) });
-    const b = r.ok && await r.json();
-    return b?.brighella === VERSION ? { url: `http://127.0.0.1:${p.port}/?t=${p.token}`, viewed: b.viewed } : null;
+    const api = async (path) => { const r = await fetch(`http://127.0.0.1:${p.port}/api/${path}`, { headers: { "x-brighella-token": p.token }, signal: AbortSignal.timeout(2000) }); return r.ok ? r.json() : null; };
+    const b = await api("alive");
+    if (b?.brighella !== VERSION) return null;
+    return { url: `http://127.0.0.1:${p.port}/?t=${p.token}`, viewed: b.viewed, link: async () => (await api("link")).url };
   } catch { return null; }
 }

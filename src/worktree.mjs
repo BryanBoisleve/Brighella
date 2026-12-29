@@ -4,7 +4,7 @@
 // copy of the folder, made into a throwaway git repo so the diff comes from git too.
 import { mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, cpSync, existsSync, statSync, realpathSync, lstatSync, readlinkSync } from "node:fs";
 import { join, basename, dirname, resolve, relative, isAbsolute } from "node:path";
-import { stateDir, jobsDir, folderId, shellQuote as q } from "./paths.mjs";
+import { stateDir, jobsDir, folderId, shellQuote as q, pageFile } from "./paths.mjs";
 import { git, gitTree, GIT_IDENTITY } from "./checkpoint.mjs";
 import { deniedFolder, deniedInside, deniedName } from "./deny.mjs";
 
@@ -66,6 +66,7 @@ function copyFolder(src, dest, denyPaths) {
 // keep=true: a branch brighella/<job> that stays after the call (worktree=true).
 // from: a commit to start from, instead of the folder as it is (bench).
 export function isolate(cwd, job, { keep = false, denyPaths = [], from = null } = {}) {
+  denyPaths = [...denyPaths, pageFile()];
   mkdirSync(worktreesDir(), { recursive: true });
   const wt = join(worktreesDir(), job);
   const root = gitRoot(cwd);

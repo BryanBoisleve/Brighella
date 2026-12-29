@@ -1,9 +1,9 @@
 // The watch page that opens by itself: once, never where it must not, one page for everybody.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { sandbox, server, cli, sleep, special, alive, BIN } from "./helpers.mjs";
 import { whyNot } from "../src/dashboard.mjs";
 
@@ -39,8 +39,12 @@ test("the first call that starts an agent opens the page, and no later one does"
     assert.equal(s.opened().length, 1);
     // It outlives the conversation that opened it, and only this user can read its address.
     const p = s.page();
-    assert.equal(s.opened()[0], p.url);
-    assert.equal((await fetch(p.url)).status, 200);
+    const url = `http://127.0.0.1:${p.port}/?t=${p.token}`, first = s.opened()[0];
+    assert.ok(first.startsWith(`http://127.0.0.1:${p.port}/?once=`) && !first.includes(p.token), "other accounts can read a command line");
+    const r = await fetch(first);
+    assert.equal(r.url, url);
+    assert.match(await r.text(), /<title>Brighella watch/);
+    assert.equal((await fetch(first)).status, 403, "it works once");
     assert.equal((await (await fetch(`http://127.0.0.1:${p.port}/api/state?t=${p.token}`)).json()).opens.auto, true);
     if (process.platform !== "win32") assert.equal(statSync(join(s.state, "watch.json")).mode & 0o777, 0o600);
   } finally { s.end(); }
@@ -57,7 +61,8 @@ test("never opened: setting, CI, remote session, agent called by another", async
   assert.equal(whyNot(on), null);
   assert.match(whyNot({ ...on, nested: 1 }), /called by Brighella/);
   assert.match(whyNot({ ...on, platform: "linux" }), /no display/);
-  assert.equal(whyNot({ ...on, platform: "linux", env: { WAYLAND_DISPLAY: "wayland-0" } }), null);
+  assert.equal(whyNot({ ...on, platform: "linux", opener: "/usr/bin/xdg-open", env: { WAYLAND_DISPLAY: "wayland-0" } }), null);
+  assert.match(whyNot({ ...on, platform: "linux", opener: null, env: { DISPLAY: ":0" } }), /xdg-open/);
   const s = withBrowser();
   assert.match((await ask(s, { CI: "1" }, "list_jobs", { open_page: true })).text, /not opened: this is a CI machine/);
 });
@@ -73,7 +78,9 @@ test("on request, one page for everybody: a tab that is open is not opened twice
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /already running/);
     assert.ok(await until(() => s.opened().length === 2));
-    assert.deepEqual(new Set(s.opened()), new Set([p.url]));
+    assert.equal(new Set(s.opened().map((x) => new URL(x).port)).size, 1);
+    await ask(s, {}, "list_jobs", { open_page: true });
+    assert.ok(await until(() => s.opened().length === 3), "asked for: opened even just after a tab");
     // "always", while a tab shows it.
     const api = (path, o = {}) => fetch(`http://127.0.0.1:${p.port}/api/${path}`, { ...o, headers: { "x-brighella-token": p.token, origin: `http://127.0.0.1:${p.port}` } });
     assert.deepEqual((await (await api("state")).json()).opens, { auto: false, when: "once" }, "asked for: it does not say that it came by itself");
@@ -82,7 +89,7 @@ test("on request, one page for everybody: a tab that is open is not opened twice
     assert.match(cli(s.env, "config", "get", "open_dashboard").stdout, /always/);
     await ask(s);
     await sleep(1500);
-    assert.equal(s.opened().length, 2);
+    assert.equal(s.opened().length, 3);
     assert.equal(s.page().pid, p.pid);
   } finally { s.end(); }
 });
@@ -92,12 +99,46 @@ test("the page that opened by itself stops when nobody looks at it; one started 
   s.env.BRIGHELLA_WATCH_CHECK_MS = "100";
   await ask(s, {}, "list_jobs", { open_page: true });
   assert.ok(await until(() => s.page()));
-  const p = s.page();
-  for (let i = 0; i < 15; i++) { assert.equal((await fetch(p.url)).status, 200); await sleep(100); }
+  const p = s.page(), url = `http://127.0.0.1:${p.port}/?t=${p.token}`;
+  for (let i = 0; i < 15; i++) { assert.equal((await fetch(url)).status, 200); await sleep(100); }
   assert.ok(await until(() => !alive(p.pid)), "it stopped");
   assert.equal(s.page(), null, "its address is gone too");
   const w = spawn(process.execPath, [BIN, "watch", "--no-open"], { env: s.env, stdio: "ignore" });
   try { assert.ok(await until(() => s.page())); await sleep(1500); assert.ok(alive(w.pid)); } finally { w.kill(); }
+});
+
+test("sessions that begin together share one page, and a page apart leaves it its place", async () => {
+  const s = withBrowser();
+  s.env.BRIGHELLA_OPEN_DASHBOARD = "always";
+  try {
+    await Promise.all([ask(s), ask(s), ask(s)]);
+    assert.ok(await until(() => s.page()));
+    await sleep(2500);
+    assert.equal(s.opened().length, 1);
+    const { pid } = s.page();
+    const w = spawn(process.execPath, [BIN, "watch", "--no-open"], { env: s.env, stdio: ["ignore", "pipe", "ignore"] });
+    try { await new Promise((r) => w.stdout.once("data", r)); assert.equal(s.page().pid, pid); } finally { w.kill(); }
+  } finally { s.end(); }
+});
+
+test("a relative state folder means the same folder for the page", async () => {
+  const s = withBrowser();
+  const srv = spawn(process.execPath, [BIN, "serve", "--expose", "ask_codex"], { cwd: s.root, env: { ...s.env, BRIGHELLA_STATE_DIR: "state" }, stdio: ["pipe", "ignore", "inherit"] });
+  try {
+    srv.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_jobs", arguments: { open_page: true } } })}\n`);
+    assert.ok(await until(() => s.page()));
+    assert.equal(existsSync(join(s.state, "state")), false);
+  } finally { srv.kill(); s.end(); }
+});
+
+test("a copy for an agent never holds the page's address", async () => {
+  const s = withBrowser(), state = join(s.work, "state");
+  mkdirSync(state);
+  writeFileSync(join(state, "watch.json"), '{"token":"secret"}');
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: s.work }).status, 0);
+  const r = await ask(s, { BRIGHELLA_STATE_DIR: state, BRIGHELLA_OPEN_DASHBOARD: "never" }, "ask_codex", { prompt: "hi", patch: true });
+  assert.ok(r.isError);
+  assert.match(r.text, /denied path \(state\/watch\.json\)/);
 });
 
 test("agents are refused the file that holds the page's address", async () => {
