@@ -137,8 +137,8 @@ test("a copy for an agent never holds the page's address", async () => {
   writeFileSync(join(state, "watch.json"), '{"token":"secret"}');
   assert.equal(spawnSync("git", ["init", "-q"], { cwd: s.work }).status, 0);
   const r = await ask(s, { BRIGHELLA_STATE_DIR: state, BRIGHELLA_OPEN_DASHBOARD: "never" }, "ask_codex", { prompt: "hi", patch: true });
-  assert.ok(r.isError);
-  assert.match(r.text, /denied path \(state\/watch\.json\)/);
+  assert.ok(!r.isError, r.text);
+  assert.equal(spawnSync("git", ["log", "--all", "--name-only", "--format="], { cwd: s.work, encoding: "utf8" }).stdout.trim(), "", "nor the repository");
 });
 
 test("agents are refused the file that holds the page's address", async () => {

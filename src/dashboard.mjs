@@ -74,13 +74,13 @@ export function openOnRequest() {
 // ---------- the page that is running ----------
 
 export function savePage({ token, port }) {
+  const t = `${pageFile()}.${process.pid}.tmp`;
   try {
     privateState();
-    const t = `${pageFile()}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ token, port, pid: process.pid, version: VERSION }), { mode: 0o600 });
     chmodSync(t, 0o600);
     renameSync(t, pageFile());
-  } catch { /* the next one starts its own */ }
+  } catch { rmSync(t, { force: true }); /* the next one starts its own */ }
 }
 export function forgetPage() {
   try { if (JSON.parse(readFileSync(pageFile(), "utf8")).pid === process.pid) rmSync(pageFile(), { force: true }); } catch { /* none, or another one's */ }
@@ -91,9 +91,10 @@ export function forgetPage() {
 export async function onePage(f) {
   const lock = join(stateDir(), "watch.starting");
   privateState();
-  for (;;) {
+  for (const t0 = Date.now(); ;) {
     if (await runningPage()) return null;
-    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); } catch {
+    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); } catch (e) {
+      if (Date.now() - t0 > 30_000 || !["EEXIST", "EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e; // Windows: EPERM while it is being removed
       try { if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true }); } catch { /* just released */ }
       await new Promise((r) => setTimeout(r, 100));
       continue;
@@ -102,8 +103,8 @@ export async function onePage(f) {
   }
 }
 
-// { url, viewed, link } of a page of this version that answers, or null. viewed: a tab shows it now.
-// link(): an address for the browser, which works once.
+// { url, link } of a page of this version that answers, or null.
+// link(): an address for the browser, which works once. link(true): null when a tab shows the page.
 export async function runningPage() {
   try {
     const p = JSON.parse(readFileSync(pageFile(), "utf8"));
@@ -111,6 +112,6 @@ export async function runningPage() {
     const api = async (path) => { const r = await fetch(`http://127.0.0.1:${p.port}/api/${path}`, { headers: { "x-brighella-token": p.token }, signal: AbortSignal.timeout(2000) }); return r.ok ? r.json() : null; };
     const b = await api("alive");
     if (b?.brighella !== VERSION) return null;
-    return { url: `http://127.0.0.1:${p.port}/?t=${p.token}`, viewed: b.viewed, link: async () => (await api("link")).url };
+    return { url: `http://127.0.0.1:${p.port}/?t=${p.token}`, link: async (unlessViewed) => (await api(`link${unlessViewed ? "?unless=viewed" : ""}`))?.url };
   } catch { return null; }
 }

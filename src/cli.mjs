@@ -229,7 +229,8 @@ export async function main(argv) {
         if (!w && open && !port) {
           const live = await runningPage();
           if (live) {
-            if (!auto || asked || !live.viewed) openBrowser(await live.link());
+            const link = await live.link(auto && !asked);
+            if (link) openBrowser(link);
             console.log(`Brighella watch is already running: ${live.url}`);
             return;
           }

@@ -59,7 +59,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
 
   // For the browser: other accounts of the machine can read the command line that opens it, so it
   // gets an address that works once, for a minute, and leads to the real one.
-  const links = new Map();
+  const links = new Map(), viewed = () => Date.now() - asked < VIEWED_MS;
   const link = () => {
     for (const [k, until] of links) if (until < Date.now()) links.delete(k);
     const k = randomBytes(16).toString("hex");
@@ -116,8 +116,8 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
     // An action needs the token in a header, which another site cannot send, and our own origin.
     if (post && (!okToken(req.headers["x-brighella-token"]) || !hosts.some((h) => req.headers.origin === `http://${h}`))) return send(403, "text/plain", "forbidden");
     if (!post && !okToken(req.headers["x-brighella-token"] ?? u.searchParams.get("t"))) return send(403, "text/plain", "missing or wrong token: open the URL printed by `brighella watch`");
-    if (get && u.pathname === "/api/alive") return json(200, { brighella: VERSION, viewed: Date.now() - asked < VIEWED_MS });
-    if (get && u.pathname === "/api/link") return json(200, { url: link() });
+    if (get && u.pathname === "/api/alive") return json(200, { brighella: VERSION, viewed: viewed() });
+    if (get && u.pathname === "/api/link") return json(200, { url: u.searchParams.get("unless") && viewed() ? null : link() });
     asked = Date.now();
     const id = u.searchParams.get("id") || "";
     if (id && !/^[0-9a-f]{8}$/.test(id)) return send(400, "text/plain", "bad id");

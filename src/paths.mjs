@@ -2,7 +2,7 @@
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync, mkdirSync, chmodSync, statSync } from "node:fs";
+import { readFileSync, mkdirSync, chmodSync, statSync, writeFileSync } from "node:fs";
 
 export const NAME = "brighella";
 export const PKG_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +37,11 @@ export function dataDir() {
 }
 // The state folder holds answers, diffs and copies of source code: for this user only.
 export function privateState() {
+  privateFolder();
+  // Moved into a repository: git, and so the copies and diffs given to agents, leaves it out.
+  try { writeFileSync(join(stateDir(), ".gitignore"), "*\n", { flag: "wx" }); } catch { /* already there */ }
+}
+function privateFolder() {
   try { mkdirSync(stateDir(), { recursive: true, mode: 0o700 }); chmodSync(stateDir(), 0o700); } catch { /* best effort */ }
 }
 export const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
