@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { server, BIN, jobId } from "./helpers.mjs";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-teamwork-")));
-const env = { ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state") };
+const env = { ...process.env, BRIGHELLA_OPEN_DASHBOARD: "never", BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state") };
 for (const k of ["CLAUDECODE", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB"]) delete env[k];
 const cwd = join(root, "repo"), file = join(cwd, "mean.mjs");
 const code = "// Average of a list of numbers.\nexport function mean(xs) {\n  let sum = 0;\n  for (let i = 0; i <= xs.length; i++) sum += xs[i];\n  return sum / xs.length;\n}\n";

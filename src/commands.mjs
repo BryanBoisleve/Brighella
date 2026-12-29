@@ -30,6 +30,7 @@ export const COMMANDS = {
   recipe: ["Run a saved recipe", "[name] <what it is about>",
     `Call the Brighella tool run_recipe with the recipe I name first and the rest as input. Without a name, pick the one that fits best among those the tool lists, and say which. ${CWD} Then sum up the result and check its main claims against the code. My request:`],
   jobs: ["What the agents are doing", "", "Call the Brighella tool list_jobs, and tell me briefly what is running, what finished lately and what failed."],
+  watch: ["Open the page that shows what the agents do", "", "Call the Brighella tool list_jobs with open_page=true: it opens a local page in my browser. Tell me what it answers, in one line."],
 };
 
 export const commandsDir = () => join(claudeHome(), "commands", "brighella");

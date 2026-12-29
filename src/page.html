@@ -68,6 +68,7 @@ details summary { cursor:pointer; color:var(--mute); font-size:13px; margin-top:
 </style></head><body>
 <header><h1>Brighella</h1><span>v__VERSION__</span><span id="clock" role="status"></span><span class="spacer"></span><button id="viewBtn" data-act="toggleView" aria-pressed="false">Show charts</button></header>
 <main>
+  <section id="hello" class="card" hidden><b>Brighella opened this page by itself, this once, to show you that it exists.</b> <span>It shows what the agents do, on this computer only. To see it again: <code>/brighella:watch</code> in Claude Code, or <code>brighella watch</code> in a terminal.</span><div class="row"><button class="main" data-act="helloAlways">Open it at each session</button><button data-act="helloDone">Got it</button></div></section>
   <section id="waitingBox" hidden><div class="head"><h2>Waiting for you</h2></div><div id="waiting" class="cards"></div></section>
   <section><div class="head"><h2>Running</h2></div><div id="running" class="cards"></div></section>
   <section id="recentBox"><div class="head"><h2>Recent jobs</h2><input id="find" type="search" placeholder="Filter" aria-label="Filter the jobs"></div>
@@ -78,6 +79,7 @@ details summary { cursor:pointer; color:var(--mute); font-size:13px; margin-top:
     <div id="tables"><h3>On your own tasks</h3><div id="ranking"></div><h3>Usage</h3><div id="stats"></div></div></section>
   <section><div class="head"><h2>Bench: the same tasks for each agent</h2><button data-act="benchPlan" id="benchBtn">Run...</button></div><div id="benchMsg" role="status"></div><div id="bench"></div></section>
   <section><div class="head"><h2>Project memory</h2><select id="project" aria-label="Project"></select></div><div id="memory"></div></section>
+  <label class="mute" id="opensBox">This page opens by itself: <select id="opens"><option value="once">once, at the first call</option><option value="always">at the first call of each session</option><option value="never">never</option></select></label>
 </main>
 <dialog id="job" aria-labelledby="jTitle">
   <div class="top"><h2 id="jTitle"></h2><button data-act="close">Close</button></div>
@@ -106,7 +108,10 @@ const status = (s) => '<span class="' + (STATUS.includes(s) ? s : "") + '">' + e
 const used = (j) => j.level ? esc(j.model || "CLI default") + ' <span class="tag" title="Reasoning effort">' + esc(j.effort || "default") + "</span>" : "";
 const kidsOf = (j) => (j.children || []).map((c) => S.jobs.find((x) => x.id === c)).filter(Boolean);
 
+let helloSeen = false;
 function render() {
+  $("hello").hidden = helloSeen || !S.opens.auto || S.opens.when !== "once";
+  if (document.activeElement !== $("opens")) $("opens").value = S.opens.when;
   const ids = new Set(S.jobs.map((j) => j.id)), top = S.jobs.filter((j) => !j.group || !ids.has(j.group));
   const running = top.filter((j) => j.status === "running");
   $("running").innerHTML = running.map((j) => '<div class="card"><div class="top"><span><b>' + esc(j.agent) + '</b> <span class="tag">' + esc(j.mode || j.kind) + '</span></span><span class="running">' + dur(S.now - j.started) + "</span></div>" +
@@ -295,12 +300,13 @@ function actions() {
     kidsOf(j).map((k) => '<br><button class="link" data-act="show" data-id="' + esc(k.id) + '">' + esc(k.agent) + " " + esc(k.id) + "</button> " + status(k.status) + (k.patch ? ' <span class="tag">' + (k.applied ? "applied" : "patch") + "</span>" : "")).join("") +
     (j.group && S.jobs.some((x) => x.id === j.group) ? '<br><button class="link" data-act="show" data-id="' + esc(j.group) + '">Back to the whole job</button>' : "");
   const single = S.agents.some((x) => x.id === j.agent) || ["read", "write", "patch", "worktree"].includes(j.mode);
+  const good = j.expect && j.expect.total > 0 && j.expect.met === j.expect.total && !S.bench.tasks.some((t) => t.prompt && open.data.request?.prompt?.startsWith(t.prompt));
   const b = [];
   if (j.status === "running") b.push('<button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button>');
   if (j.patch && j.status !== "running") b.push(j.applied ? '<button data-act="undo">Undo the change</button>' : '<button class="main" data-act="apply">Apply the change</button>');
   if (j.status !== "running" && j.status !== "waiting" && open.data.request) b.push((single ? '<select id="rAgent" aria-label="Agent">' + S.agents.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === j.agent ? " selected" : "") + ">" + esc(x.label) + "</option>").join("") + "</select>" : "") +
     '<select id="rLevel" aria-label="Level"><option value="">same level</option><option>quick</option><option>standard</option><option>deep</option></select><button data-act="preview">Replay...</button>');
-  if (single && j.status === "done" && open.data.request) b.push('<button data-act="keepForm">Keep as a test...</button>');
+  if (single && j.status === "done" && open.data.request) b.push('<button data-act="keepForm"' + (good ? ' class="main"' : "") + ">Keep as a test...</button>" + (good ? '<div class="mute">It met all your criteria. Kept as a test, it can be given to each agent, and ask_auto then knows which one does best.</div>' : ""));
   $("jActions").innerHTML = b.join("") + (open.relay ? relayForm(j) : "");
   if ($("rPlan")) $("rPlan").value = open.relay.plan;
 }
@@ -335,7 +341,10 @@ async function play() {
   if (film === me) film = 0;
 }
 
+const setOpens = async (when) => { S.opens.when = (await api("opens", {}, "POST", { when })).when; render(); };
 const act = {
+  helloAlways: () => setOpens("always"),
+  helloDone: () => { helloSeen = true; render(); },
   toggleView: () => { charts = !charts; document.cookie = "brighella_view=" + (charts ? "charts" : "tables") + "; max-age=31536000; samesite=strict; path=/"; drawn = ""; applyView(); renderCharts(); if (charts) $("agentsBox").scrollIntoView({ block: "nearest" }); },
   resume: async () => { const { id } = await api("resume", { id: open.id }, "POST", { note: $("rNote")?.value, plan: $("rPlan")?.value }); await refresh(); await show(id, "film"); },
   keepForm: () => {
@@ -386,6 +395,7 @@ document.addEventListener("click", async (e) => {
 $("job").addEventListener("close", () => { open = null; playing++; });
 $("find").addEventListener("input", () => S && render());
 $("days").addEventListener("change", () => refresh());
+$("opens").addEventListener("change", (e) => setOpens(e.target.value).catch((err) => { $("clock").textContent = err.message; quiet = Date.now() + 6000; }));
 
 let asked = 0, shown = 0, quiet = 0; // quiet: until when a message stays in place of the time
 async function refresh() {

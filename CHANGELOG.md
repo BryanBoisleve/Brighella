@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+- The watch page opens by itself in your browser, **once**, at your first call, so that you know it exists. `open_dashboard` changes that: `once`, `always` (at the first call of each session) or `never`; the page has the same choice at the bottom.
+- `/brighella:watch` in Claude Code, or "open the Brighella page" in the other CLIs, opens it again.
+- One page for every conversation: `brighella watch` shows the one that is already running. The page that opened by itself stops after about ten minutes without a tab. It never opens on a CI machine, in a remote session, without a display, or from an agent called by another.
+- A job that met all your criteria suggests **Keep as a test**, and `brighella digest` says how many results `ask_auto` still needs to compare your agents.
+- `brighella watch` no longer stops with an error on a Linux without `xdg-open`.
+
 ## 1.1.0
 
 **Which agent is best at your work**

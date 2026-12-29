@@ -3,6 +3,7 @@
 import { computeStats } from "./stats.mjs";
 import { listJobs } from "./run.mjs";
 import { UserError } from "./errors.mjs";
+import { choiceData, MIN_RESULTS } from "./pick.mjs";
 
 const ENOUGH = 5;
 const done = (a) => (a ? a.calls - a.cancelled : 0);
@@ -26,6 +27,12 @@ export function computeDigest(days = 7, now = Date.now()) {
     }
     if (reviews >= ENOUGH && a.fix / reviews >= 0.5) tips.push(`Reviewers asked to fix or discard ${a.fix} of the ${reviews} changes by ${a.label}: give it criteria with expect, or a deeper level.`);
     if (a.checked >= ENOUGH && a.allMet / a.checked < 0.5) tips.push(`${a.label} met all the criteria in only ${a.allMet} of ${a.checked} calls: try another agent for these, or \`brighella bench\` to compare.`);
+  }
+  // What ask_auto still misses: it needs MIN_RESULTS for two agents.
+  const choice = agents.length ? choiceData(agents.map((a) => a.agent)) : null;
+  if (choice && !choice.ready) {
+    const enough = choice.has.filter((h) => h.n >= MIN_RESULTS).length > 1;
+    tips.push(`ask_auto cannot compare your agents yet: it takes ${MIN_RESULTS} results for two of them${enough ? ", on the same tasks" : ""} (now ${choice.has.map((h) => `${h.label} ${h.n}`).join(", ")}). Keep good jobs as tests on the watch page, then \`brighella bench run\`.`);
   }
   const jobs = listJobs({ limit: Infinity });
   return { days, calls: cur.total.calls, ok: cur.total.ok, callsBefore: before.total.calls, agents, tips, waiting: jobs.filter((j) => j.status === "waiting").map((j) => ({ id: j.id, title: j.title })) };

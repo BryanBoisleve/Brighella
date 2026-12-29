@@ -9,7 +9,7 @@ import { findBin } from "../src/setup.mjs";
 import { BY_ID } from "../src/agents/index.mjs";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-team-")));
-const env = { ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state") };
+const env = { ...process.env, BRIGHELLA_OPEN_DASHBOARD: "never", BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state") };
 for (const k of ["CLAUDECODE", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB"]) delete env[k];
 const cwd = join(root, "repo");
 spawnSync("git", ["init", "-q", cwd]);

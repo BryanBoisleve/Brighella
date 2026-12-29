@@ -21,6 +21,7 @@ export function sandbox() {
     ...process.env,
     BRIGHELLA_CONFIG_DIR: dirs.config, BRIGHELLA_STATE_DIR: dirs.state,
     BRIGHELLA_CODEX_BIN: fake("codex"), BRIGHELLA_CLAUDE_BIN: fake("claude"), BRIGHELLA_GEMINI_BIN: fake("agy"),
+    BRIGHELLA_OPEN_DASHBOARD: "never", // no test opens a browser
     BRIGHELLA_LOCK_POLL_MS: "50", BRIGHELLA_DEPTH: "", CODEX_HOME: join(root, "codex-home"),
   };
   delete dirs.env.BRIGHELLA_DEPTH;

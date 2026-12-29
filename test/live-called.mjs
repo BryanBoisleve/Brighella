@@ -11,7 +11,7 @@ import copilotAdapter from "../src/agents/copilot.mjs";
 
 // In the home folder, not the temporary one: Grok's rules differ there, and projects live here.
 const root = realpathSync(mkdtempSync(join(homedir(), ".brighella-live-")));
-const env = { ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state") };
+const env = { ...process.env, BRIGHELLA_OPEN_DASHBOARD: "never", BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state") };
 for (const k of ["CLAUDECODE", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB"]) delete env[k];
 function repo(name) {
   const d = join(root, name);

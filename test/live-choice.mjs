@@ -10,7 +10,7 @@ import { server, BIN, jobId, sleep } from "./helpers.mjs";
 
 const [A, B] = (process.env.LIVE_AGENTS || "codex,gemini").split(",");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brighella-choice-")));
-const env = { ...process.env, BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state"), BRIGHELLA_BENCH_COMMANDS: "true", BRIGHELLA_MAX_PARALLEL: "2" };
+const env = { ...process.env, BRIGHELLA_OPEN_DASHBOARD: "never", BRIGHELLA_CONFIG_DIR: join(root, "config"), BRIGHELLA_STATE_DIR: join(root, "state"), BRIGHELLA_BENCH_COMMANDS: "true", BRIGHELLA_MAX_PARALLEL: "2" };
 for (const k of ["CLAUDECODE", "BRIGHELLA_DEPTH", "BRIGHELLA_JOB"]) delete env[k];
 const cwd = join(root, "repo"), file = join(cwd, "mean.mjs");
 mkdirSync(cwd);

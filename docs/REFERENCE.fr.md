@@ -25,7 +25,7 @@ npx brighella@latest setup     # ajouter --hook pour le verrou des modifications
 npx brighella@latest doctor    # vérifier que tout est en place
 ```
 
-`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.1.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.1.1`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
@@ -126,7 +126,7 @@ Niveaux : l'agent qui dirige choisit un `level` pour chaque tâche, qui fixe le 
 
 Rôles : `role` ajoute une consigne toute prête avant la demande, dans `ask_<agent>`, `ask_all`, `ask_team` et les tâches d'un swarm. Fournis : `reviewer`, `security`, `tester`, `skeptic`, `architect`, `simplifier`, `debugger`, `teacher`. Pour ajouter le tien, écris la consigne dans `~/.config/brighella/roles/<nom>.md` (Windows : `%APPDATA%\brighella\roles`). `brighella roles` les liste. Un rôle ne change jamais ce qu'un agent peut lire ou écrire.
 
-Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe` et `/brighella:jobs`.
+Commandes dans Claude Code, ajoutées par `setup` (sauf avec `--no-commands`) : `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs` et `/brighella:watch`.
 
 ### Résultats vérifiés
 
@@ -202,6 +202,8 @@ brighella resume <job_id> # continue un relais
 brighella open <job_id>   # reprend à la main la session d'un appel, dans la CLI de l'agent
 ```
 
+La page s'ouvre toute seule une fois, au premier appel qui lance un agent. Ensuite : `/brighella:watch`, ou demande à ton agent d'ouvrir la page de Brighella, ou lance `brighella watch`. Pour l'avoir à chaque session, ou jamais, change `open_dashboard` (`once`, `always`, `never`) ou le choix en bas de la page. Toutes les conversations partagent la même page. Celle qui s'est ouverte seule s'arrête après environ dix minutes sans onglet, sauf si un job lancé depuis elle tourne encore ; un onglet resté ouvert affiche alors « Not connected ».
+
 Sur la page de `brighella watch`, **Show charts** dessine les appels par jour, la réussite, la vitesse et les tokens de chaque agent, et le banc d'essai. Passe sur une barre, ou va dessus avec Tab, pour voir ses nombres. Les relais qui t'attendent sont en haut ; le banc et la mémoire de projet sont en bas.
 
 Ouvre un job pour voir sa réponse, ses changements, ses étapes (**Play** les déroule) et ce qui lui a été demandé. De là, tu peux :
@@ -212,7 +214,7 @@ Ouvre un job pour voir sa réponse, ses changements, ses étapes (**Play** les d
 
 **On your own tasks** compte, par agent et par modèle, les courses et jurys gagnés, les relectures KEEP, FIX ou DISCARD, les points d'`expect` remplis et les changements appliqués. Avec peu de cas, cela dit peu : les nombres sont toujours affichés. Un job lancé depuis la page tourne dans `brighella watch` : fermer la page dans le terminal l'arrête.
 
-Réglages liés : `bench_commands`, `bench_max_calls`, `memory_suggest`, `notify` (notification quand un job de plus d'une minute se termine, sur macOS, Linux et Windows, désactivée par défaut), `keep_prompts` (garder ce qui a été demandé, pour pouvoir rejouer), `short_answers`.
+Réglages liés : `open_dashboard`, `bench_commands`, `bench_max_calls`, `memory_suggest`, `notify` (notification quand un job de plus d'une minute se termine, sur macOS, Linux et Windows, désactivée par défaut), `keep_prompts` (garder ce qui a été demandé, pour pouvoir rejouer), `short_answers`.
 
 Les sessions Codex lancées par Brighella sont archivées après chaque appel, pour ne pas remplir ta liste Codex (réglage `archive_sessions`). Elles peuvent toujours être reprises. `brighella open` les rouvre avec les bons droits, en lecture seule sauf avec `--write`. Ouvertes depuis la liste de Codex, elles échouent avec « Could not load saved permission profile `brighella` ».
 
