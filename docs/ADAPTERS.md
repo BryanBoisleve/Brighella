@@ -44,6 +44,8 @@ An adapter is a default-exported object:
 | `openArgs(o, caps)` | Optional: arguments that open a session in the CLI's interactive mode, for `brighella open`. |
 | `beforeResume(bin, id, caps)`, `archive(bin, id, caps)` | Optional: keep called sessions out of the user's session list, and bring one back before it is continued. |
 | `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex, Grok). Such a write session is only continued with `write=true`. |
+| `models()` | Optional: the models to offer in the chat. |
+| `profileOnResume`, `restoreSettings(...)` | Optional: the CLI takes new rights when a conversation goes on, and how to put its own settings back afterwards (Codex). |
 | `images` | Optional: how it sees an image. `"option"`: `build` passes `images` to the CLI; `"read"`: its reading tool opens any path; `"cwd"`: only inside the folder. Without it, `images` is refused. |
 
 The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets the lock hook recognise the agent's own edits); keep the inherited environment otherwise.
@@ -56,6 +58,7 @@ The child process gets `BRIGHELLA_DEPTH` (loop guard) and `BRIGHELLA_JOB` (lets 
 4. `src/setup.mjs`: add its name to `NAMES`. For a master, also add a block that registers Brighella as an MCP server in that CLI as a **master** (`serve --self <id>`), with a tool timeout of at least `max_timeout_s + 60` and, if the CLI asks before running MCP tools, a pre-approval for Brighella's tools only. Back up every file you edit and make `uninstall` restore it exactly (see `restoreJson`). If the CLI has a PreToolUse hook, install `brighella hook` with `--hook` and teach `src/hook.mjs` its payload.
 5. `src/doctor.mjs`: version, sign-in status and registration checks; add the tested version to `TESTED`, and for a called-only agent its entries in `INSTALL` and `SIGN_IN`.
 6. Tests: a fake CLI in `test/fakes/<binName>` (plus `<binName>.cmd` for Windows) that answers `--help`, `--version` and the headless mode with the same event format as the real one, and supports the `FAKE_*` variables the other fakes support. Add the tool to the loops in `test/protocol.test.mjs`, `test/lock.test.mjs` and `test/run.test.mjs`, and add a test for the arguments `build` produces in read-only and write mode.
+   For the chat of the watch page, add the agent to `SOURCES` in `src/chat-sources.mjs`: how to list its conversations, read their messages, tell whether one is open, and the command that opens it. Without that it simply is not in the chat.
 7. `test/live.mjs` (or `test/live-called.mjs` for an agent that is only called): add the agent to the live pairs, including the "read-only call cannot write" and "sensitive files are denied" steps. Run `npm run test:live`: a new adapter is not done until these pass with the real CLI.
 8. Docs: README (which agents), `docs/REFERENCE.md` (requirements, the table of what the called agent may do), `docs/INSTALL.md`, `SECURITY.md`.
 

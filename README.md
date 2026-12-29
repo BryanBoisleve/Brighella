@@ -53,6 +53,7 @@ Just say it in plain words. Your agent picks the right tool.
 | *"Have them debate: should this return null or throw?"* | Each one answers, reads the others, and says what it keeps or changes. |
 | *"Race them on this bug, as a patch."* | All start at once. The first diff wins, and the others are stopped. |
 | *"Ask all of them, and have a jury pick the best answer."* | They mark each other's answers without knowing who wrote them. You get the marks and the ranking. |
+| *"Research this on the web with all of them, one report."* | They search separately. One report says what they agree on, what they do not, and who found each source. |
 | *"Relay: plan, code, then review this feature."* | One agent after another, in a separate worktree. |
 | *"Relay this feature, but let me approve the plan first."* | It stops after the plan. You change it if you want, then the others go on. |
 | *"Give this fix to whoever does best."* | Your own past results choose the agent, and the answer says why. |
@@ -69,11 +70,11 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 
 - **Any of the three can lead.** Claude Code, Codex and Antigravity each get the others as tools, and sessions can be continued.
 - **Panels and swarms:** `ask_all` for one question to everyone, `ask_swarm` for many tasks at once.
-- **Races, debates, juries and relays:** `ask_team` for the fastest good answer, for agents that answer each other, for a blind ranking, or for plan, code and review in turn.
+- **Races, debates, juries, research and relays:** `ask_team` for the fastest good answer, for agents that answer each other, for a blind ranking, for one report from several web searches, or for plan, code and review in turn.
 - **Checked results:** `expect` lists what must be true at the end, and another agent checks it.
-- **The best agent for your work:** `brighella bench` gives your own past tasks to each agent and compares them, and `ask_auto` uses the results.
+- **The best agent for your work:** `brighella bench` gives your own past tasks to each agent and compares them over time, and `ask_auto` uses the results. Your own **Good** or **Bad** on a job counts too.
 - **Project memory:** a short text every agent gets on this project, written once with `brighella memory`.
-- **Recipes:** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, or your own in a small JSON file.
+- **Recipes:** `pre-release`, `build-and-check`, `second-opinion`, `find-bug`, `research`, or your own in a small JSON file.
 - **The right model for each task:** `quick`, `standard` or `deep` sets the model and effort, and every answer shows what was used.
 - **Roles:** `reviewer`, `security`, `tester`, `skeptic` and more, or your own in a text file.
 - **Commands in Claude Code:** `/brighella:ask`, `/brighella:review`, `/brighella:debate`, `/brighella:race`, `/brighella:jury`, `/brighella:relay`, `/brighella:auto`, `/brighella:patch`, `/brighella:split`, `/brighella:recipe`, `/brighella:jobs`, `/brighella:watch`.
@@ -81,6 +82,7 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 - **Cross review:** on demand, after every change of an agent, or after every turn of Claude Code itself (`setup --auto-review`).
 - **Images:** show a screenshot or a mockup to Codex, Claude, Mistral, Grok or Copilot.
 - **A page to follow it all:** `brighella watch` shows each step, replays a job with another agent, applies or undoes a patch in one click, and compares the agents on your own tasks, as charts or tables. It opens by itself once, at your first call; later, `/brighella:watch`. `brighella digest` sums up the week.
+- **A chat with any of them:** the **Chat** tab of that page shows the conversations of each CLI. Go on with one, start a new one, or pass a whole conversation to another AI. What you write there is in the CLI too, and the other way round.
 - **Quota care:** a preview before sending, short answers, a fallback agent, or a job that waits for the quota to come back.
 - **Your limits:** calls per hour and per day, reasoning effort, tasks at once, forbidden paths.
 - **Light:** no dependencies, no server to host, no account to create.
@@ -115,6 +117,8 @@ Another one in mind? [docs/ADAPTERS.md](docs/ADAPTERS.md) explains how to add it
 ## Questions
 
 **Does it cost anything?** Brighella is free and open source. Calls count against the quota of the plans you already have. No API key is needed: each CLI uses your own sign-in.
+
+**Does the chat show my conversations from chatgpt.com, claude.ai or gemini.google.com?** No, only those of the command-line tools on this machine.
 
 **Does it send my code somewhere?** Brighella itself sends nothing. It starts the official CLIs on your machine, and each one talks to its own provider.
 
