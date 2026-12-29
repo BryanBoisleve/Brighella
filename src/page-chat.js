@@ -147,7 +147,7 @@ Object.assign(act, {
   cEarlier: async () => { const c = C.chat, got = await api("chat/read", { agent: C.agent, chat: c.id, before: c.more }); if (C.chat !== c) return; c.messages = [...got.messages, ...c.messages]; c.more = got.more; drawChat(true); },
   cStop: () => api("cancel", { id: C.job.id }, "POST"),
   cSend: () => sendIt(false), cSure: () => sendIt(true),
-  cCopy: async (_, b) => { await navigator.clipboard.writeText(C.chat.resume); cSay("Copied: <code>" + esc(C.chat.resume) + "</code>"); },
+  cCopy: async (_, b) => { await navigator.clipboard.writeText(C.chat.resume); cSay("Copied" + (C.chat.shell ? " (for " + esc(C.chat.shell) + ")" : "") + ": <code>" + esc(C.chat.resume) + "</code>"); },
   cGive: (to) => { C.form = { to: to || C.agents.find((x) => x.id !== C.agent)?.id || C.agent }; cSay(""); drawForm(); drawBar(); },
   cGiveNo: () => { C.form = null; drawForm(); drawBar(); },
   cPlan: async () => {

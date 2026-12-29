@@ -101,6 +101,9 @@ test("lines are read the same from both ends, whatever their size", () => {
   assert.deepEqual(parts, want.map((x) => x[0]));
   writeFileSync(f, `a\n${"z".repeat(17 * 1024 * 1024)}\nb\n`);
   for (const read of [(g, o) => linesForward(f, g, o), (g, o) => linesBack(f, undefined, g, o)]) { const got = []; let left = 0; read((l) => { got.push(l); }, { skipped: () => left++ }); assert.equal(left, 1); assert.deepEqual(got.sort(), ["a", "b"], "a line too long is left out, not the others"); }
+  // Longer than what one call reads: it still moves on.
+  const at = linesBack(f, 3 + 17 * 1024 * 1024, () => {}, { max: 1024 * 1024 });
+  assert.equal(at, 0);
 });
 
 test("what each CLI adds around the words is taken out", () => {
@@ -293,7 +296,14 @@ test("Codex: a page killed during a new conversation puts it right at its next s
   // A conversation that cannot be read now is not one that needs nothing.
   const lost = join(s.state, "chats", `codex-${randomUUID()}.settings.json`);
   writeFileSync(lost, JSON.stringify({ sandbox: "workspace-write" }));
-  await page(s, {}, () => sleep(700));
+  // Nor does one that is taken stop the others from being put right.
+  const other = codexChat(s, { type: "turn_context", payload: { sandbox_policy: { type: "read-only" }, active_permission_profile: { id: "brighella" } } }), kept = join(s.state, "chats", `codex-${other.id}.settings.json`);
+  writeFileSync(kept, JSON.stringify({ sandbox: "workspace-write" }));
+  const bad = join(s.state, "chats", "codex-00000000-0000-0000-0000-000000000000");
+  writeFileSync(`${bad}.settings.json`, "{}");
+  mkdirSync(`${bad}.json`); // its claim cannot be written
+  await page(s, {}, async () => { for (let i = 0; i < 60 && existsSync(kept); i++) await sleep(50); await sleep(300); });
+  assert.ok(!existsSync(kept));
   assert.ok(existsSync(lost));
 });
 

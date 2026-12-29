@@ -569,7 +569,7 @@ async function callCli(p, o, caps, job, { deadline, onProgress, setProc, onPid }
   if (budget < 1_000) throw new Error("No time left in this call: use a longer timeout_s, or background=true.");
   const st = { sessionId: o.newSessionId || o.sessionId || null, final: "", usage: null, error: null, write: o.write, outDir: o.outDir };
   let told = !p.chat?.onSession;
-  const tell = () => { if (told || !st.sessionId) return; told = true; try { p.chat.onSession(st.sessionId, job); } catch (e) { log("error", { event: "chat", job: job.id, error: e.message }); } };
+  const tell = () => { if (told || !st.sessionId) return; try { p.chat.onSession(st.sessionId, job); told = true; } catch (e) { log("error", { event: "chat", job: job.id, error: e.message }); } };
   const proc = runProcess(p.bin, args, {
     cwd: o.cwd, env, timeoutMs: budget,
     onLine: (line) => { const m = adapter.parse(line, st); tell(); if (m) onProgress(m); },

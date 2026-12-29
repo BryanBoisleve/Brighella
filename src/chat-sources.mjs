@@ -38,6 +38,7 @@ export function linesBack(file, end, f, { max = 64 * 1024 * 1024, skipped } = {}
   const fd = openSync(file, "r");
   try {
     let pos = Math.min(end ?? Infinity, fstatSync(fd).size), rest = Buffer.alloc(0), skipping = false, last = pos;
+    const start = pos;
     const floor = Math.max(0, pos - max);
     while (pos > 0) {
       const from = Math.max(0, pos - PIECE), b = Buffer.alloc(pos - from);
@@ -54,7 +55,8 @@ export function linesBack(file, end, f, { max = 64 * 1024 * 1024, skipped } = {}
       }
       rest = Buffer.from(buf.subarray(0, stop));
       if (rest.length > LONGEST) { rest = Buffer.alloc(0); if (!skipping) skipped?.(); skipping = true; }
-      if (pos <= floor) return last;
+      // Inside one line longer than all that was allowed: on to its start, or the next call would begin here again.
+      if (pos <= floor && last < start) return last;
     }
     return 0;
   } finally { closeSync(fd); }

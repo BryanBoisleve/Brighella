@@ -117,7 +117,7 @@ export function read(agent, id, { before, have, wasOpen } = {}) {
   return { ...c, version, busy: working, more, last: before === undefined ? messages.filter(spoken).at(-1)?.k ?? null : undefined,
     messages: messages.map((m) => ({ ...m, text: m.text.length > SHOWN ? `${m.text.slice(0, SHOWN)}\n[${m.text.length - SHOWN} more characters are not shown here]` : m.text })),
     open: src.isOpen(id), gone: !!c.cwd && !existsSync(c.cwd), warning: working ? null : unrestored(agent, id),
-    resume: command ? `${c.cwd ? `cd ${shellQuote(c.cwd)}${process.platform === "win32" ? "; " : " && "}` : ""}${command.join(" ")}` : null };
+    resume: command ? `${c.cwd ? `cd ${shellQuote(c.cwd)}${process.platform === "win32" ? "; " : " && "}` : ""}${command.join(" ")}` : null, shell: process.platform === "win32" ? "PowerShell" : null };
 }
 
 // ---------- one message at a time ----------
@@ -177,7 +177,10 @@ export async function repair() {
   try { files = readdirSync(dir()); } catch { return; }
   for (const f of files) { const id = f.match(/^codex-(.+)\.settings\.json$/)?.[1]; 
     if (!isId(id)) continue;
-    const mine = withMutexSync(`${claimFile("codex", id)}.mutex`, () => { if (busy("codex", id)) return false; claim("codex", id, "settings"); return true; });
+    // One that cannot be taken now must not keep the others waiting: it is tried again at the next start.
+    let mine = false;
+    try { mine = withMutexSync(`${claimFile("codex", id)}.mutex`, () => { if (busy("codex", id)) return false; claim("codex", id, "settings"); return true; }); }
+    catch (e) { log("error", { event: "chat", what: "settings", session: id, error: e.message }); }
     if (mine) try { await putBack(id); } finally { release("codex", id, "settings"); }
   }
 }
