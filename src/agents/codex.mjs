@@ -129,6 +129,7 @@ export default {
     common.push("--json");
     if (caps.outFile) common.push("-o", o.outFile);
     if (o.model) common.push("-m", o.model);
+    if (o.chat?.tools) common.push("-c", `mcp_servers.brighella_tools.url=${JSON.stringify(o.chat.tools.url)}`, "-c", 'mcp_servers.brighella_tools.bearer_token_env_var="BRIGHELLA_TOOLS_TOKEN"', "-c", 'mcp_servers.brighella_tools.default_tools_approval_mode="approve"', "-c", "mcp_servers.brighella_tools.tool_timeout_sec=900");
     // With profiles: reads of deny_paths are refused by the sandbox, network stays off, writes
     // only in cwd for write calls. Without (older Codex): the plain -s sandbox modes.
     const sandbox = caps.permissionProfiles
@@ -141,6 +142,8 @@ export default {
       ...(caps.subagents ? [o.subagents ? "--subagents" : "--no-subagents"] : []),
       ...common, o.prompt];
   },
+
+  env: (o) => (o.chat?.tools ? { BRIGHELLA_TOOLS_TOKEN: o.chat.tools.token } : {}),
 
   levelModel(level) {
     try { return pickModel(JSON.parse(readFileSync(join(codexHome(), "models_cache.json"), "utf8")).models, level); } catch { return null; }

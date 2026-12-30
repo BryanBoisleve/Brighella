@@ -76,7 +76,7 @@ Dis-le simplement. Ton agent choisit le bon outil.
 - **Relecture croisée :** à la demande, après chaque modification d'un agent, ou après chaque tour de Claude Code lui-même (`setup --auto-review`).
 - **Images :** montre une capture ou une maquette à Codex, Claude, Mistral, Grok ou Copilot.
 - **Une page pour tout suivre :** `brighella watch` montre chaque étape, rejoue un job avec un autre agent, applique ou annule un patch d'un clic, et compare les agents sur tes propres tâches, en graphiques ou en tableaux. Elle s'ouvre toute seule une fois, à ton premier appel ; ensuite, `/brighella:watch`. `brighella digest` résume la semaine.
-- **Un chat avec chacun d'eux :** l'onglet **Chat** de cette page montre les conversations de chaque CLI. Continue une conversation, commence-en une, ou passe une conversation entière à une autre IA. Ce que tu y écris se retrouve dans la CLI, et inversement.
+- **Un chat avec chacun d'eux :** l'onglet **Chat** de cette page montre les conversations de chaque CLI. Continue une conversation, commence-en une, ou passes-en une à une autre IA, entière ou résumée. Coche tes serveurs MCP et tes skills : chacune des six peut s'en servir, avec ton accord avant d'agir. Ce que tu y écris se retrouve dans la CLI, et inversement.
 - **Quota ménagé :** un aperçu avant l'envoi, des réponses courtes, un agent de secours, ou un job qui attend le retour du quota.
 - **Tes limites :** appels par heure et par jour, effort de réflexion, tâches simultanées, chemins interdits.
 - **Léger :** aucune dépendance, aucun serveur à héberger, aucun compte à créer.

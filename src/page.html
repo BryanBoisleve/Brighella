@@ -68,20 +68,30 @@ label { display:block; font-size:13px; color:var(--mute); margin-top:10px; } lab
 #tip div { display:flex; gap:8px; align-items:center; } #tip svg { width:12px; height:3px; } #tip b { min-width:30px; }
 details summary { cursor:pointer; color:var(--mute); font-size:13px; margin-top:8px; }
 #msg { margin-top:10px; white-space:pre-wrap; overflow-wrap:anywhere; } #msg.err { color:var(--bad); } #msg.good { color:var(--ok); }
-#chat { padding:0 24px 24px; } #cMsg { overflow-wrap:anywhere; } #cAsk { max-width:640px; }
-#cBox { display:grid; grid-template-columns:290px minmax(0,1fr); gap:16px; height:calc(100vh - 84px); min-height:420px; }
-#cSide, #cMain { display:flex; flex-direction:column; min-height:0; gap:8px; }
+#cAsk { max-width:640px; margin:0 24px; } #cMsg { overflow-wrap:anywhere; } #cMsg:empty { display:none; }
+body.talk { height:100vh; height:100dvh; display:flex; flex-direction:column; } body.talk header { padding:10px 16px; border-bottom:1px solid var(--line); } body.talk #chat { flex:1; min-height:0; }
+#cBox { display:grid; grid-template-columns:280px minmax(0,1fr); height:100%; } #chat.wide #cBox { grid-template-columns:minmax(0,1fr); } #chat.wide #cSide { display:none; }
+#cSide { display:flex; flex-direction:column; min-height:0; gap:8px; padding:12px; border-right:1px solid var(--line); }
 #cSide .row { margin:0; flex-wrap:nowrap; } #cAgent, #cFind { flex:1; min-width:0; } #cFind { flex:none; }
-#cList { overflow:auto; display:flex; flex-direction:column; gap:4px; min-height:0; flex:1; } #cList > button:not(.conv) { align-self:start; }
-.conv { display:grid; gap:2px; text-align:left; border-color:transparent; background:none; padding:7px 10px; overflow-wrap:anywhere; flex:none; } .conv b { font-weight:600; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
-.conv:hover { color:inherit; border-color:var(--line); } .conv[aria-current="true"] { background:var(--card); border-color:var(--line); }
-#cView { flex:1; min-height:0; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--card); padding:14px; display:flex; flex-direction:column; gap:12px; } #cView > button { align-self:center; }
-.bubble { max-width:min(760px, 100%); display:grid; gap:6px; overflow-wrap:anywhere; grid-template-columns:minmax(0,1fr); } .bubble > div:not(.mute, .row), .bubble details > div { white-space:pre-wrap; } .bubble summary { margin:0; white-space:pre-wrap; }
-.bubble.me { align-self:flex-end; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:8px 12px; max-width:min(640px, 90%); }
+#cList { overflow:auto; display:flex; flex-direction:column; gap:2px; min-height:80px; flex:1; } #cList > button:not(.conv) { align-self:start; }
+.conv { display:grid; gap:1px; text-align:left; border-color:transparent; background:none; padding:6px 10px; overflow-wrap:anywhere; flex:none; } .conv b { font-weight:500; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; } .conv .mute { font-size:12px; }
+.conv:hover { color:inherit; background:var(--grid); border-color:transparent; } .conv[aria-current="true"] { background:var(--grid); } .conv[aria-current="true"] b { font-weight:600; }
+#cSet { flex:none; border-top:1px solid var(--line); padding-top:10px; display:grid; gap:8px; max-height:55%; overflow:auto; } #cSet label { margin:0; display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px; align-items:center; font-size:13px; color:var(--mute); } #cSet label.check { display:flex; } #cSet input:not([type=checkbox]), #cSet select { margin:0; width:100%; min-width:0; }
+#cToolList { font-size:13px; display:grid; gap:4px; } #cSet #cToolList label { display:flex; gap:6px; color:var(--fg); overflow-wrap:anywhere; } #cToolList label .mute { font-size:12px; } .ask { border-color:var(--acc); } .ask pre { max-height:260px; overflow:auto; white-space:pre-wrap; margin:8px 0 0; }
+#cMain { display:flex; flex-direction:column; min-width:0; min-height:0; }
+#cTop { display:flex; gap:8px; align-items:center; padding:8px 16px; } #cTop > div { min-width:0; flex:1; } #cTitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #cInfo { font-size:12px; overflow-wrap:anywhere; } #cTop > #cTools { display:flex; gap:6px; flex:none; } #cTools button { white-space:nowrap; }
+#cScroll { flex:1; min-height:0; overflow:auto; padding:8px 16px 0; } #cScroll:focus { outline:none; } #cView, #cForm, #cFoot { max-width:760px; margin:0 auto; width:100%; }
+#cView { display:flex; flex-direction:column; gap:18px; padding-bottom:20px; font-size:15px; line-height:1.6; } #cView > button { align-self:center; font-size:13px; } #cView pre { font-size:13px; line-height:1.5; }
+.hi { margin:18vh auto 0; text-align:center; } .hi b { display:block; font-size:22px; font-weight:600; margin-bottom:6px; }
+.said { overflow-wrap:anywhere; display:grid; gap:8px; grid-template-columns:minmax(0,1fr); } .said > div:not(.mute, .row), .said details > div { white-space:pre-wrap; } .said summary { margin:0; white-space:pre-wrap; } .who { font-size:13px; color:var(--mute); font-weight:600; } .who span { font-weight:400; }
+.said.me { align-self:flex-end; background:var(--grid); border-radius:18px; padding:9px 16px; max-width:min(560px, 88%); }
 .steps { color:var(--mute); font-size:13px; } .steps summary { margin:0; } .steps div { white-space:pre-wrap; overflow-wrap:anywhere; padding-left:14px; } .note { align-self:center; color:var(--mute); font-size:13px; }
-#cWrite .row { margin-top:8px; } #cWrite label { margin:0; display:flex; gap:6px; align-items:center; } #cWrite label input, #cWrite label select { margin:0; } #cModel { width:190px; } #cDirL { flex:1 1 260px; } #cDir { flex:1; min-width:0; }
-#cBack { display:none; flex:none; } #cMain .top > div { min-width:0; overflow-wrap:anywhere; }
-@media (max-width:760px) { header, main, #chat { padding-left:14px; padding-right:14px; } #cBox { grid-template-columns:minmax(0,1fr); height:auto; } #cMain { display:none; min-height:calc(100vh - 100px); } #cView { min-height:180px; max-height:70vh; } .reading #cMain { display:flex; } .reading #cSide { display:none; } #cList { max-height:70vh; } #cBack { display:inline-block; } }
+#cFoot { flex:none; padding:0 0 14px; display:grid; gap:8px; } #cPen { border:1px solid var(--line); background:var(--card); border-radius:20px; padding:10px 10px 8px 16px; box-shadow:0 2px 12px rgb(0 0 0 / .05); } #cPen:focus-within { border-color:var(--mute); }
+#cText { border:0; outline:none; background:none; resize:none; width:100%; margin:0; padding:2px 0; font:inherit; font-size:15px; line-height:1.5; max-height:40vh; color:var(--fg); display:block; } #cPen .bar { display:flex; align-items:center; gap:8px; margin-top:4px; }
+#cNow { border:0; background:none; padding:2px 0; color:var(--mute); font-size:12px; text-align:left; min-width:0; overflow:hidden; text-overflow:ellipsis; } #cSend, #cStop { width:34px; height:34px; border-radius:50%; padding:0; flex:none; font-size:17px; line-height:1; } #cFootBox { padding:0 16px; flex:none; }
+.dots::after { content:"..."; display:inline-block; width:0; overflow:hidden; vertical-align:bottom; animation:dots 1.2s steps(4, end) infinite; } @keyframes dots { to { width:1.2em; } } @media (prefers-reduced-motion:reduce) { .dots::after { animation:none; width:auto; } }
+#gSum { min-height:220px; }
+@media (max-width:760px) { header, main { padding-left:14px; padding-right:14px; } #cBox, #chat.wide #cBox { grid-template-columns:minmax(0,1fr); } #chat:not(.wide) #cMain { display:none; } #cSide { border-right:0; } #cTop { flex-wrap:wrap; } #cSet { max-height:none; } }
 </style></head><body>
 <header><h1>Brighella</h1><span>v__VERSION__</span><button id="tabWatch" data-act="tabWatch">Activity</button><button id="tabChat" data-act="tabChat">Chat</button><span id="clock" role="status"></span><span class="spacer"></span><button id="viewBtn" data-act="toggleView" aria-pressed="false">Show charts</button></header>
 <main id="watch">
@@ -101,17 +111,16 @@ details summary { cursor:pointer; color:var(--mute); font-size:13px; margin-top:
 <div id="chat" hidden>
   <div id="cAsk" class="card" hidden></div>
   <div id="cBox" hidden>
-    <nav id="cSide" aria-label="Conversations"><div class="row"><select id="cAgent" aria-label="AI"></select><button data-act="cNew">New</button></div><input id="cFind" type="search" placeholder="Search a title or a folder" aria-label="Search the conversations"><div id="cList"></div></nav>
+    <nav id="cSide" aria-label="Conversations and settings">
+      <div class="row"><select id="cAgent" aria-label="AI"></select><button data-act="cNew">New</button><button data-act="cSide" aria-label="Hide the panel" title="Hide the panel">&#x2039;</button></div>
+      <input id="cFind" type="search" placeholder="Search a title or a folder" aria-label="Search the conversations"><div id="cList"></div>
+      <div id="cSet"><label>Model<input id="cModel" list="cModels"></label><datalist id="cModels"></datalist><label>Effort<select id="cEffort"></select></label><label>Rights<select id="cRights"><option value="read">Read only</option><option value="write">Can edit files</option></select></label><label id="cDirL">Folder<input id="cDir" list="cDirs"></label><datalist id="cDirs"></datalist><label class="check"><input type="checkbox" id="cWeb">Web search</label><label class="check"><input type="checkbox" id="cUse">Use my tools and skills</label><div id="cToolList" hidden></div></div>
+    </nav>
     <section id="cMain" aria-label="Conversation">
-      <div class="top"><div><h2 id="cTitle"></h2><div class="mute" id="cInfo"></div></div><button id="cBack" data-act="cBack">All conversations</button></div>
-      <div class="row" id="cTools"></div>
-      <div id="cForm" hidden></div>
-      <div id="cView" tabindex="0" aria-label="Messages"></div>
-      <div id="cMsg" role="status"></div>
-      <div id="cWrite">
-        <textarea id="cText" rows="3" aria-label="Your message" placeholder="Your message. Cmd or Ctrl + Enter sends it."></textarea>
-        <div class="row"><label>Model<input id="cModel" list="cModels"></label><datalist id="cModels"></datalist><label>Effort<select id="cEffort"></select></label><label>Rights<select id="cRights"><option value="read">Read only</option><option value="write">Can edit files</option></select></label><label><input type="checkbox" id="cWeb">Web search</label><label id="cDirL">Folder<input id="cDir" list="cDirs"></label><datalist id="cDirs"></datalist><span class="spacer"></span><button class="main" id="cSend" data-act="cSend">Send</button></div>
-      </div>
+      <div id="cTop"><button id="cShow" data-act="cSide" aria-label="Show the panel" title="Conversations and settings">&#9776;</button><div><h2 id="cTitle"></h2><div class="mute" id="cInfo"></div></div><div id="cTools"></div></div>
+      <div id="cScroll" tabindex="0" aria-label="Messages"><div id="cForm" hidden></div><div id="cView"></div></div>
+      <div id="cFootBox"><div id="cFoot"><div id="cMsg" role="status"></div>
+        <div id="cPen"><textarea id="cText" rows="1" aria-label="Your message"></textarea><div class="bar"><button id="cNow" data-act="cSet" title="Change it in the panel"></button><span class="spacer"></span><button class="main" id="cStop" data-act="cStop" aria-label="Stop" title="Stop" hidden>&#9632;</button><button class="main" id="cSend" data-act="cSend" aria-label="Send" title="Send">&#8593;</button></div></div></div></div>
     </section>
   </div>
 </div>
