@@ -6,6 +6,10 @@
 
 [Get started](#get-started) · [What you can ask](#what-you-can-ask) · [Safety](#safety) · [Reference](docs/REFERENCE.md) · [Version française](README.fr.md)
 
+<a href=".github/assets/brighella.mp4"><img src=".github/assets/video.gif" alt="Brighella in one minute: the agents race, debate, split a job, review each other, and share one page and one chat" width="100%"></a>
+
+<sub>Click to watch the video, with sound (in English, 1 min 15).</sub>
+
 <img src=".github/assets/demo.gif" alt="A real run: three agents write the same function, mark each other, and the best change is applied in one click from the watch page" width="100%">
 
 <sub>A real run, sped up while the agents work: three agents write the same function, mark each other without names, and the best change is applied in one click.</sub>

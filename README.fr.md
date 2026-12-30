@@ -6,6 +6,10 @@
 
 [Démarrer](#démarrer) · [Ce que tu peux demander](#ce-que-tu-peux-demander) · [Sécurité](#sécurité) · [Référence](docs/REFERENCE.fr.md) · [English version](README.md)
 
+<a href=".github/assets/brighella.mp4"><img src=".github/assets/video.gif" alt="Brighella en une minute : les agents font la course, débattent, se partagent un travail, se relisent, avec une page et un chat communs" width="100%"></a>
+
+<sub>Clique pour voir la vidéo, avec le son (en anglais, 1 min 15).</sub>
+
 <img src=".github/assets/demo.gif" alt="Un vrai essai : trois agents écrivent la même fonction, se notent entre eux, et le meilleur changement est appliqué en un clic depuis la page de suivi" width="100%">
 
 <sub>Un vrai essai, accéléré pendant que les agents travaillent : trois agents écrivent la même fonction, se notent sans savoir qui a écrit quoi, et le meilleur changement est appliqué en un clic.</sub>
