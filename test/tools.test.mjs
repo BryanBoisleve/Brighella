@@ -99,7 +99,8 @@ if (a[0] !== "-p") real(); else {
   fs.appendFileSync(process.env.CALLS, JSON.stringify({ a, key: s && s.headers.Authorization, url: s && s.url }) + "\\n");
   const rpc = async (method, params) => { const r = await fetch(s.url, { method: "POST", headers: { ...s.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }); const t = await r.text(); return JSON.parse(t.includes("data:") ? t.split("data:")[1] : t).result; };
   const text = a.at(-1), asked = text.includes("<request>") ? JSON.parse(text.split("<request>\\n")[1].split("\\n</request>")[0]) : text.startsWith("[") ? JSON.parse(text) : [];
-  for (const [name, args] of asked) { let r = name === "list" ? { content: [{ text: (await rpc("tools/list")).tools.map((t) => t.name).join(" ") }] } : await rpc("tools/call", { name, arguments: args });
+  for (const [name, args] of asked) { if (args?.arguments?.text === "LONG") args.arguments.text = "x".repeat(100_001); // more than a command line takes on Windows
+    let r = name === "list" ? { content: [{ text: (await rpc("tools/list")).tools.map((t) => t.name).join(" ") }] } : await rpc("tools/call", { name, arguments: args });
     for (let m; (m = r.content[0].text.match(/tool wait with id "(\\w+)"/)); ) { out.push("waited"); r = await rpc("tools/call", { name: "wait", arguments: { id: m[1] } }); }
     out.push(r.content[0].text); }
   for (const [role, content] of [["user", text], ["assistant", [{ type: "text", text: out.join(" | ") }]]]) fs.appendFileSync(dir + "/" + id + ".jsonl", JSON.stringify({ type: role, cwd: process.cwd(), entrypoint: "cli", message: { role, content } }) + "\\n");
@@ -264,7 +265,7 @@ test("a yes is for one server, for all that is shown, and for an action somebody
     assert.equal(other.asked.length, 1, "asked again: it is another server");
     const both = await say([["find_tools", {}]], ["copilot:notes", "claude:notes"]);
     assert.match(both.said, /notes \(Copilot\) \/ save/); assert.match(both.said, /notes \(Claude\) \/ save/);
-    const long = await say([save("notes", "x".repeat(100_001))], ["copilot:notes"]);
+    const long = await say([save("notes", "LONG")], ["copilot:notes"]);
     assert.match(long.said, /too long to be shown/);
     assert.equal(saved(), "A\n");
 
