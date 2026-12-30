@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0
+
+**More in the chat**
+- **Files**: paste, drop or pick pictures, PDF and text files.
+- **Several AIs**: one question, the answers side by side, and you go on with the one you prefer.
+- **No quota left?** The page offers to go on with another AI, with your message and a summary written by the AI that takes over.
+- **Search in the messages** of every AI, on your disk, without quota.
+- Named choices of tools, "Mail and calendar" for instance, to tick them again in one click. Each action still asks.
+- Model and folder are real lists, with **Other...** to type a name. Copilot and Grok now give their models.
+
+**Scheduled tasks**
+- An AI does the same thing on the days and at the hour you choose. It can propose a change, which waits for your yes: nothing is written before. Also `brighella tasks`.
+
 ## 1.3.0
 
 **Your tools and skills, with every AI**

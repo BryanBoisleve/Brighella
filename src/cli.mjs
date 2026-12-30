@@ -31,6 +31,8 @@ Usage: brighella <command>
   resume <job> ["what you say"] [--plan file]
                      Go on with a relay that waits for you, or that stopped. --plan: your version of its last step.
   memory             What every agent is told about the project of the current folder. add, edit, forget, accept, reject.
+  tasks [run|on|off|remove <id>]
+                     Your scheduled tasks. They are made on the page, and run by it.
   digest [--days N] [--json]
                      What went well, what failed and why, compared with the days before (default: 7).
   recipes [name]     The recipes, yours included.
@@ -203,6 +205,7 @@ export async function main(argv) {
       case "memory": { const { memory } = await import("./memory.mjs"); return await memory(args); }
       case "digest": { const { digest } = await import("./digest.mjs"); return digest(args); }
       case "rate": { const { rate } = await import("./ratings.mjs"); return console.log(rate(args[0], args[1])); }
+      case "tasks": { const { tasksCli } = await import("./tasks.mjs"); return await tasksCli(args); }
       case "bench": { const { bench } = await import("./bench-cli.mjs"); return await bench(args); }
       case "recipes": {
         const { listRecipes, recipe } = await import("./recipes.mjs");
@@ -225,9 +228,10 @@ export async function main(argv) {
       case "stats": { const { usage } = await import("./usage.mjs"); return usage(args); }
       case "watch": {
         const { startWatch } = await import("./watch.mjs");
-        const { firstTime, forgetPage, onePage, openBrowser, runningPage, savePage } = await import("./dashboard.mjs");
+        const { firstTime, forgetPage, isThePage, onePage, openBrowser, runningPage, savePage } = await import("./dashboard.mjs");
         const port = Number(opt(args, "--port") || 0), auto = flag(args, "--auto"), asked = flag(args, "--asked"), open = !flag(args, "--no-open");
-        firstTime(); // the user knows the page now
+        if (open) firstTime(); // the user knows the page now
+        const { tasksOn } = await import("./tasks.mjs");
         // One page for everybody, unless a port or a page without a browser is asked for.
         const begin = async () => { const x = await startWatch({ port, open, auto: auto && !asked }); savePage(x); return x; };
         let w = await onePage(begin);
@@ -265,7 +269,7 @@ export async function main(argv) {
           const every = Number(process.env.BRIGHELLA_WATCH_CHECK_MS) || 60_000;
           let seen = w.asked(), idle = 0;
           setInterval(() => {
-            const busy = w.asked() !== seen || anyRunning() || listJobs({ limit: Infinity, all: true }).some((j) => j.status === "running" && j.pid === process.pid);
+            const busy = w.asked() !== seen || (tasksOn() && isThePage()) || anyRunning() || listJobs({ limit: Infinity, all: true }).some((j) => j.status === "running" && j.pid === process.pid);
             seen = w.asked();
             idle = busy ? 0 : idle + 1;
             if (idle >= 10) stop();

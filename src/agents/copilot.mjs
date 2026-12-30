@@ -11,7 +11,7 @@
 //     The sign-in stays in the system keychain (or in COPILOT_GITHUB_TOKEN / GH_TOKEN); only the
 //     name of the signed-in account is copied, so that Copilot finds it there;
 //   - the folder is not trusted: its MCP servers and hooks are not loaded.
-import { spawnSyncBin } from "../proc.mjs";
+import { output, spawnSyncBin } from "../proc.mjs";
 import { stateDir } from "../paths.mjs";
 import { userCopilot } from "../chat-sources.mjs";
 import { mkdirSync, realpathSync, symlinkSync, readFileSync, writeFileSync, renameSync } from "node:fs";
@@ -73,6 +73,8 @@ export default {
   },
 
   images: "option",
+  // Only in its help: the lines under `model`.
+  models: async (bin, spawnBin) => [...((await output(spawnBin, bin, ["help", "config"])).match(/^\s*`model`:.*\n((?:\s*- ".*"\s*\n)+)/m)?.[1] || "").matchAll(/"([\w.-]+)"/g)].map((m) => m[1]),
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);

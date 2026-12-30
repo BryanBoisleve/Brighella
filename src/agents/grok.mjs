@@ -13,7 +13,7 @@
 // The user's sign-in stays where it is (GROK_AUTH_PATH): copying it could sign them out when the
 // token is renewed. The process must be able to read it; the tools are not allowed to.
 // On Windows Grok has no sandbox: refused.
-import { spawnSyncBin, which } from "../proc.mjs";
+import { output, spawnSyncBin, which } from "../proc.mjs";
 import { stateDir } from "../paths.mjs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -99,6 +99,7 @@ export default {
   },
 
   images: "cwd",
+  models: async (bin, spawnBin) => [...(await output(spawnBin, bin, ["models"])).matchAll(/^\s*[*-]\s+([\w.-]+)/gm)].map((m) => m[1]),
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);

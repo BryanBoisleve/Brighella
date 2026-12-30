@@ -29,9 +29,9 @@ export function notifyCommand(title, body, platform = process.platform) {
 
 export function finished(job) {
   try {
-    if (job.group || !effective(null).values.notify || job.ended - job.started < LONG_MS) return;
+    if (job.group || !effective(null).values.notify || (!job.task && job.ended - job.started < LONG_MS)) return;
     const s = Math.round((job.ended - job.started) / 1000);
-    const cmd = notifyCommand("Brighella", `${job.agent}: ${job.status} after ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`} (job ${job.id})`);
+    const cmd = notifyCommand("Brighella", job.task && job.status === "done" && job.review?.snap?.kind === "patch" ? `${job.agent}: a scheduled task proposes a change, which waits for you (job ${job.id})` : `${job.agent}: ${job.status} after ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`} (job ${job.id})`);
     if (!cmd) return;
     const c = spawn(cmd[0], cmd[1], { stdio: "ignore", detached: true, windowsHide: true, env: { ...process.env, ...cmd[2] } });
     c.on("error", () => {});

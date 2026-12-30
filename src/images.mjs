@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, basename } from "node:path";
 import { UserError } from "./errors.mjs";
 
 const TYPES = /\.(png|jpe?g|gif|webp)$/i;
-const MAX = 5, MAX_BYTES = 10 * 1024 * 1024;
+export const MAX = 5, MAX_BYTES = 10 * 1024 * 1024;
 const under = (p, dir) => { const r = relative(dir, p); return r && !r.startsWith("..") && !isAbsolute(r) ? r : null; };
 
 // adapter.images: "option", "read" (any path), "cwd" (only inside the folder), or nothing.

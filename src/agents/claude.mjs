@@ -43,6 +43,7 @@ export default {
   },
 
   images: "read",
+  pdf: true,
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);

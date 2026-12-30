@@ -27,7 +27,7 @@ npx brighella@latest setup     # add --hook for the edit lock (see Safety nets)
 npx brighella@latest doctor    # check that everything is in place
 ```
 
-`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.3.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
+`@latest` makes npx look for the newest version instead of one it kept. For a fixed version: `brighella@1.4.0`. The GitHub address works too: `npx github:BryanBoisleve/Brighella#semver:x setup`. Run through npx, `setup` copies Brighella to `~/.local/share/brighella/<version>` (Windows: `%LOCALAPPDATA%\brighella\versions\<version>`; the npx cache is temporary), so the clients start it directly, with no download at each start.
 
 `setup` shows what it changes and backs up each file first (`*.bak-brighella`):
 
@@ -260,11 +260,12 @@ Watch and measure:
 brighella watch          # local page (127.0.0.1, random token): see below
 brighella usage          # calls, success rate, timeouts, quota errors, median and p90 duration, tokens, models, per agent (--days N, --json)
 brighella digest         # what worked, what failed and why, against the period before (--days 7, --json)
+brighella tasks          # your scheduled tasks: see below
 brighella resume <job_id> # go on with a relay
 brighella open <job_id>  # go on by hand with the session of a call, in the agent's own CLI
 ```
 
-The page opens by itself once, at the first call that starts an agent. After that, use `/brighella:watch`, ask your agent to open the Brighella page, or run `brighella watch`. To have it at each session, or never, set `open_dashboard` or use the choice at the bottom of the page. Every conversation shares one page. The one that opened by itself stops after about ten minutes without a tab, unless a job started from it is still running; a tab left open says "Not connected" then.
+The page opens by itself once, at the first call that starts an agent. After that, use `/brighella:watch`, ask your agent to open the Brighella page, or run `brighella watch`. To have it at each session, or never, set `open_dashboard` or use the choice at the bottom of the page. Every conversation shares one page. The one that opened by itself stops after about ten minutes without a tab, unless a job started from it is still running or a [scheduled task](#scheduled-tasks) is on; a tab left open says "Not connected" then.
 
 On the page of `brighella watch`, **Show charts** draws the calls per day, the success, speed and tokens of each agent, and the bench. Point at a bar, or reach it with the Tab key, for its numbers. Relays that wait for you are at the top; the bench and the project memory are at the bottom.
 
@@ -287,10 +288,14 @@ The **Chat** tab of the watch page shows the conversations of each CLI on this m
 - **Rights.** The AI can read the folder of the conversation, not edit it, unless you choose **Can edit files**. The limits are those of any call (`deny_paths`, `max_effort`, calls per hour...), and the footer of the answer gives the command to undo. The project memory and `short_answers` are not added: the AI gets your words only.
 - **Send to another AI** starts a new conversation there. You choose what is sent:
   - **the whole conversation**: what you and the first AI said, without what its tools returned. Above 300,000 bytes, the middle is left out and the page says how many messages. It also says when an entry was too large to be read;
-  - **a summary**, written by the AI of the conversation: the goal, the decisions, what is done, what is left. It takes one more call to that AI, in a session of its own. You read it, and change it if you want, before it goes. Details can be lost.
+  - **a summary**, written by the AI of the conversation: the goal, the decisions, what is done, what is left. It takes one more call to that AI, in a session of its own. You read it, and change it if you want, before it goes. Details can be lost;
+  - **a summary written by the AI that takes over**, for when the first one has no quota left. It then reads the whole conversation once.
 
   You first see the size and the provider that will receive it, with a warning if something looks like a key. The first conversation does not change.
-- **The page.** Model, effort, rights and folder are in the panel on the left, which can be hidden. Enter sends, Shift + Enter starts a new line.
+- **No quota left?** The page says when it is back, if the CLI told it, and offers the other AIs. Your message goes with you: in a new conversation it is simply asked to the other AI, otherwise the conversation goes too, with a summary written by the one that takes over.
+- **Files.** Paste, drop or pick pictures (png, jpg, gif, webp), PDF and text files, ten per message, five of them pictures. A text goes in the message itself (200 KB at most). Pictures work with Codex, Claude, Gemini and Copilot, PDF with Claude. Mistral and Grok only open pictures that are in the folder. A file whose name is in `deny_paths` is refused. Copies are kept with the jobs, for `retention_days`.
+- **Search in the messages.** Type in the search box, then **Search in the messages of every AI**. It reads the conversations on your disk, without quota, whatever the accents and capitals. It stops after 20 seconds or 40 conversations, the latest first, and says so.
+- **The page.** Model, effort, rights and folder are in the panel on the left, which can be hidden. **Other...** lets you type a model that is not in the list. Enter sends, Shift + Enter starts a new line.
 - Nothing is sent, so no quota is used, before you press **Send**.
 
 | CLI | On the page | Good to know |
@@ -303,6 +308,10 @@ The **Chat** tab of the watch page shows the conversations of each CLI on this m
 | Grok | read, continue, new | Grok only goes on with a conversation in the sandbox it was started with. For your own conversations, the page says what that changes and asks you to accept, once for each: Grok then runs with your own Grok settings and hooks, and the limits are kept by its rules, without the sandbox of the system behind them. Those started on the page keep the sandbox, and stay on the page. |
 
 Conversations started by programs, Brighella's calls included, are hidden until you ask for them. The format of these files belongs to each CLI and can change: a conversation Brighella cannot read is not shown as if it were complete.
+
+#### One question to several AIs
+
+Choose **Several AIs** in the list of AIs, tick at least two, with a model for each if you want, and ask. The answers come side by side: **Go on with** opens the conversation of the one you prefer. Each answer is one call, and as many run at once as `max_parallel` allows. They can read the folder, not edit it, and do not get your tools. The question is a new conversation in each CLI. To have the agents judge each other's answers, see [juries](#use).
 
 #### Your tools and skills in the chat
 
@@ -317,10 +326,25 @@ By default, an AI called from the chat has none of your MCP servers, except Code
 - **You say yes to each action.** A tool that its server declares as read-only runs at once. For any other, the page shows the tool and what it will be given, with **Allow**, **Allow in this conversation** and **Refuse**. For the services of Claude, reading asks too, unless your own Claude Code permissions already allow the tool. Without an answer after ten minutes, the action is not done.
 - These servers act **outside the folder**, whatever the rights of the message: sending a mail is not editing a file.
 - What a tool returns goes to the provider of the AI that uses it.
-- The choice is made again for each conversation. Nothing is ticked in advance.
+- The choice is made again for each conversation. Nothing is ticked in advance. **Keep this choice for another time** gives it a name, "Mail and calendar" for instance, to tick it again in one click. It never gives a yes in advance.
 - Not possible: servers that use the old SSE transport, those another CLI than Claude Code is signed in to with its own account, and the servers of a project (`.mcp.json`). Your own Grok conversations cannot use your tools: send them to a new one.
 - Gemini gets them through the Brighella server of Antigravity: it needs `brighella setup`, with 1.3.0 or newer.
 - With a service of Claude ticked, Claude does not load the settings of the project, which could allow a tool without asking. It is told to read `CLAUDE.md`.
+
+### Scheduled tasks
+
+On the page, **Scheduled tasks** has an AI do the same thing on the days and at the hour you choose: read the commits of the day before, look something up each Monday. Choose the AI, the model, the folder, and whether it can search the web.
+
+- **It can propose changes, if you tick it.** It then works on a copy of the project (a git repository is needed). The change waits at the top of the page: read it, then **Apply** or **No, thanks**. Nothing is written in the folder before.
+- It never gets your MCP servers or skills. An agent can neither make nor start a task: only you, on the page or with `brighella tasks`.
+- **The page runs them**, so your computer must be on. While a task is on, the page stays in the background once opened. After a restart, your next Claude Code, Codex or Antigravity session starts it again, without a window. Nothing is installed in the system.
+- A task missed by less than 12 hours runs when the page is back. Later than that, it is marked as missed. It never runs twice for the same hour.
+- Each run uses your quota, with your usual limits. `notify` tells you when one is over, whatever its duration.
+
+```sh
+brighella tasks             # the list
+brighella tasks run <id>    # now. Also: on, off, remove
+```
 
 `brighella open` works for Codex, Claude and Gemini. For Codex, it gives back the rights Brighella uses, read-only unless you add `--write`. Codex saves only the name of these rights, so a session opened from its own list fails with "Could not load saved permission profile `brighella`". For Claude and Gemini, the session opens with your own settings.
 
