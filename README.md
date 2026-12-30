@@ -82,7 +82,7 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 - **Cross review:** on demand, after every change of an agent, or after every turn of Claude Code itself (`setup --auto-review`).
 - **Images:** show a screenshot or a mockup to Codex, Claude, Mistral, Grok or Copilot.
 - **A page to follow it all:** `brighella watch` shows each step, replays a job with another agent, applies or undoes a patch in one click, and compares the agents on your own tasks, as charts or tables. It opens by itself once, at your first call; later, `/brighella:watch`. `brighella digest` sums up the week.
-- **A chat with any of them:** the **Chat** tab of that page shows the conversations of each CLI. Go on with one, start a new one, or pass a whole conversation to another AI. What you write there is in the CLI too, and the other way round.
+- **A chat with any of them:** the **Chat** tab of that page shows the conversations of each CLI. Go on with one, start a new one, or pass one to another AI, whole or summed up. Tick your MCP servers and skills, and any of the six can use them, with your yes before it acts. What you write there is in the CLI too, and the other way round.
 - **Quota care:** a preview before sending, short answers, a fallback agent, or a job that waits for the quota to come back.
 - **Your limits:** calls per hour and per day, reasoning effort, tasks at once, forbidden paths.
 - **Light:** no dependencies, no server to host, no account to create.

@@ -151,6 +151,8 @@ export async function main(argv) {
   try {
     switch (cmd) {
       case "serve": {
+        const { BRIGHELLA_TOOLS_URL: url, BRIGHELLA_TOOLS_TOKEN: token } = process.env;
+        if (url && token) return (await import("./tools-proxy.mjs")).proxyTools(url, token);
         const { serve } = await import("./server.mjs");
         return serve({ self: opt(args, "--self"), expose: opt(args, "--expose") });
       }

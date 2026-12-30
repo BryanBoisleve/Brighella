@@ -74,9 +74,14 @@ export function denyTargets(denyPaths, cwd) {
 
 const WEB = ["read_url(*)", "execute_url(*)"];
 
+function configured() { try { return Object.keys(JSON.parse(readFileSync(join(homedir(), ".gemini", "config", "mcp_config.json"), "utf8")).mcpServers || {}); } catch { return []; } }
+const otherServers = () => configured().filter((n) => n !== "brighella");
+
 export function sessionSettings(o) {
-  const deny = ["mcp(*)", "download_url(*)"]; // no MCP: the called agent cannot call back
-  const allow = [];
+  // No MCP: the called agent cannot call back. With the user's tools, in the chat, only the Brighella
+  // server of Antigravity, which then gives these tools and none of its own (tools-proxy.mjs).
+  const mine = o.chat?.tools, deny = [...(mine ? otherServers().map((n) => `mcp(${n}/*)`) : ["mcp(*)"]), "download_url(*)"];
+  const allow = mine ? ["mcp(brighella/*)"] : [];
   if (o.webSearch) allow.push(...WEB); else deny.push(...WEB);
   for (const t of denyTargets(o.denyPaths, o.cwd)) deny.push(`read_file(${t})`, `write_file(${t})`);
   if (!o.write) {
@@ -140,6 +145,7 @@ export default {
   build(o, caps) {
     // Without these the limits would silently not apply.
     if (!caps.settings || (o.write && !caps.sandbox)) throw new Error(`this Antigravity CLI has no ${caps.settings ? "--sandbox" : "--settings"} option, so Brighella cannot restrict it. Update it.`);
+    if (o.chat?.tools && !configured().includes("brighella")) throw new Error("Gemini gets your tools through the Brighella server of Antigravity, which is not set up. Run `brighella setup`.");
     const args = ["--print", o.prompt, "--output-format", "stream-json"];
     if (caps.settings) args.push("--settings", JSON.stringify(sessionSettings(o)));
     if (caps.sandbox && o.write) args.push("--sandbox");
@@ -148,6 +154,8 @@ export default {
     if (o.sessionId && caps.conversation) args.push("--conversation", o.sessionId);
     return args;
   },
+
+  env: (o) => (o.chat?.tools ? { BRIGHELLA_TOOLS_URL: o.chat.tools.url, BRIGHELLA_TOOLS_TOKEN: o.chat.tools.token } : {}),
 
   // Events: {"event":"init"}, {"event":"step_update"} (many), {"event":"result"}.
   parse(line, st) {

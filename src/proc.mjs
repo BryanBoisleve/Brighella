@@ -80,7 +80,7 @@ export function spawnBin(bin, args, opts = {}) {
 
 // ---------- stopping it ----------
 
-function killTree(child, sig) {
+export function killTree(child, sig) {
   if (isWin()) {
     // No process groups on Windows: taskkill /T ends the whole tree.
     try { spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }); } catch { /* gone */ }

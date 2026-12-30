@@ -16,7 +16,7 @@ import { stateDir } from "../paths.mjs";
 import { userCopilot } from "../chat-sources.mjs";
 import { mkdirSync, realpathSync, symlinkSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, isAbsolute } from "node:path";
+import { dirname, join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 
 const capsCache = new Map();
@@ -90,10 +90,15 @@ export default {
   build(o, caps) {
     const missing = ["tools", "denyTool", "noTemp", "json", "noMcp"].filter((k) => !caps[k]);
     if (missing.length) throw new Error(`this Copilot CLI has no option for ${missing.join(", ")}, so Brighella cannot restrict it. Update it (npm install -g @github/copilot).`);
-    const tools = ["view", "glob", ...(o.write ? ["create", "edit", "apply_patch"] : []), ...(o.webSearch ? ["web_fetch"] : [])];
+    const tools = ["view", "glob", ...(o.write ? ["create", "edit", "apply_patch"] : []), ...(o.webSearch ? ["web_fetch"] : []), ...(o.chat?.tools?.names || []).map((n) => `brighella_tools-${n}`)];
     const args = ["-p", o.prompt, "--output-format", "json", "--disable-builtin-mcps", "--disallow-temp-dir", `--available-tools=${tools.join(",")}`];
     if (o.write) args.push("--allow-tool=write"); else args.push("--deny-tool=write");
     args.push("--deny-tool=shell");
+    if (o.chat?.tools) {
+      const f = join(dirname(o.outDir), "mcp.json");
+      writeFileSync(f, JSON.stringify({ mcpServers: { brighella_tools: { type: "http", url: o.chat.tools.url, headers: { Authorization: `Bearer ${o.chat.tools.token}` }, tools: ["*"], timeout: 900_000 } } }), { mode: 0o600 });
+      args.push("--additional-mcp-config", `@${f}`, "--allow-tool=brighella_tools");
+    }
     if (o.webSearch) args.push("--allow-all-urls"); else args.push("--deny-tool=url");
     for (const p of denyRules(o.denyPaths)) args.push(`--deny-tool=read(${p})`, ...(o.write ? [`--deny-tool=write(${p})`] : []));
     if (caps.noAsk) args.push("--no-ask-user");

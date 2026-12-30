@@ -159,7 +159,7 @@ export function prepare(adapter, a, { inWorktree = false, chat = false } = {}) {
   // (checked live), so a call that did not ask for write must not continue a write session.
   // From the page the conversation may be the user's own: chats.mjs checks that the permission
   // profile, which does apply to a continued session, is there.
-  if (a.session_id && adapter.resumeKeepsWrite && !a.write && !(chat && adapter.profileOnResume)) {
+  if (a.session_id && adapter.resumeKeepsWrite && !a.write && !(chat && (adapter.profileOnResume || chat.own))) {
     if (sessionDir) throw new UserError(`This ${adapter.label} session was started with write=true, and ${adapter.label} keeps that right when a session is continued. Pass write=true to continue it, or start a new session to stay read-only.`);
     if (!writeSessionDir(`${adapter.id}:read`, a.session_id))
       throw new UserError(`Brighella does not know this ${adapter.label} session (started elsewhere, or too old), so it cannot tell whether it may write. Start a new session, or pass write=true.`);
