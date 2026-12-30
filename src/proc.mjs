@@ -78,6 +78,15 @@ export function spawnBin(bin, args, opts = {}) {
   return spawn(l.cmd, l.args, { windowsHide: true, ...opts, shell: l.shell });
 }
 
+// What a short command prints.
+export const output = (spawner, bin, args) => new Promise((resolve, reject) => {
+  const c = spawner(bin, args, { stdio: ["ignore", "pipe", "ignore"], timeout: 20_000 });
+  let text = "";
+  c.stdout.setEncoding("utf8").on("data", (d) => (text += d));
+  c.on("error", reject);
+  c.on("close", () => resolve(text));
+});
+
 // ---------- stopping it ----------
 
 export function killTree(child, sig) {

@@ -9,13 +9,17 @@ import { listJobs, requestCancel, outFileOf } from "./run.mjs";
 import { computeStats } from "./stats.mjs";
 import { VERSION, jobsDir } from "./paths.mjs";
 import { readEvents, readRequest } from "./events.mjs";
-import { applyJob, readJob, readPatch, patchOf } from "./apply.mjs";
+import { applyJob, dismissJob, readJob, readPatch, patchOf } from "./apply.mjs";
 import { replay } from "./replay.mjs";
 import { installedAgents, launch } from "./dispatch.mjs";
 import { canResume, readState, nextStep } from "./relay.mjs";
 import { addTask, benchHistory, benchSummary, blocked, latestResults, listTasks, planBench, removeTask, runBench, KINDS } from "./bench.mjs";
 import * as chats from "./chats.mjs";
 import * as gateway from "./gateway.mjs";
+import * as several from "./several.mjs";
+import * as tasks from "./tasks.mjs";
+import { keep as keepFile, MOST_BYTES } from "./attach.mjs";
+import { searchChats } from "./search.mjs";
 import { rate, readRatings } from "./ratings.mjs";
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
 import { computeDigest } from "./digest.mjs";
@@ -44,6 +48,13 @@ async function readBody(req, most = 300_000) {
   let b;
   try { b = JSON.parse(text); } catch { throw new UserError("bad request"); }
   return b && typeof b === "object" && !Array.isArray(b) ? b : {};
+}
+async function readBytes(req) {
+  const all = [];
+  let size = 0;
+  for await (const d of req) if ((size += d.length) <= MOST_BYTES) all.push(d);
+  if (size > MOST_BYTES) throw new UserError("This file is larger than 20 MB.");
+  return Buffer.concat(all);
 }
 const words = (x) => (typeof x === "string" ? x : undefined);
 
@@ -86,6 +97,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
     return [...out].map(([key, dir]) => ({ key, dir }));
   });
   const projectDir = (key) => projects().find((p) => p.key === key)?.dir || (() => { throw new UserError("unknown project"); })();
+  const tasksState = () => cached("tasks", 3_000, () => { try { return { list: tasks.listTasks() }; } catch (e) { return { list: [], error: `Your scheduled tasks cannot be read: ${e.message}` }; } });
   const memoryOf = (key) => { const dir = projectDir(key); return { key, dir, text: getMemory(dir).text, waiting: waitingFor(dir) }; };
   const benchState = () => cached("bench", 5_000, () => {
     const { tasks, problems } = listTasks();
@@ -132,7 +144,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
         const ratings = cached("ratings", 5_000, readRatings);
         return json(200, { now: Date.now(), agents: adapters().map((x) => ({ id: x.id, label: x.label })), kinds: KINDS, opens: { auto, when: effective(null).values.open_dashboard },
           jobs: listJobs({ limit: 200, all: true }).map(({ review, footer, ...j }) => ({ ...j, rating: ratings.get(j.id)?.rating, patch: !!patchOf({ review }), resumable: j.kind === "relay" && canResume(j) && existsSync(join(jobsDir(), `${j.id}.relay.json`)) })),
-          stats: cached(`stats ${days}`, 5_000, () => computeStats(pageDays(days))), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects() });
+          stats: cached(`stats ${days}`, 5_000, () => computeStats(pageDays(days))), digest: cached(`digest ${days}`, 15_000, () => computeDigest(days)), bench: benchState(), projects: projects(), tasks: tasksState() });
       }
       if (get && u.pathname === "/api/answer") {
         let text = "";
@@ -149,6 +161,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       if (post && u.pathname === "/api/cancel") return json(200, { ok: true, result: requestCancel(id) });
       if (post && u.pathname === "/api/apply") return json(200, { ok: true, result: await applyJob(id) });
       if (post && u.pathname === "/api/undo") return json(200, { ok: true, result: await applyJob(id, { undo: true }) });
+      if (post && u.pathname === "/api/dismiss") { dismissJob(id); return json(200, { ok: true }); }
       if (post && u.pathname === "/api/replay") {
         const agent = u.searchParams.get("agent") || undefined, level = u.searchParams.get("level") || undefined;
         return json(200, { ok: true, ...replay(adapters(), id, { agent, level, preview: u.searchParams.get("preview") === "1" }) });
@@ -165,13 +178,17 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
           return json(200, { setting, agents: setting === "on" ? await cached("chat agents", 300_000, () => chats.choices(adapters())) : [], folders: projects().map((p) => p.dir) });
         }
         chats.allowed();
+        if (u.pathname === "/api/chat/several") return json(200, id ? several.readSeveral(id) : several.listSeveral({ q: q("q"), limit: Math.min(num("n") || 60, 500) }));
+        if (u.pathname === "/api/chat/search") return json(200, await searchChats(adapters().map((x) => x.id), q("q"), { on: (stop) => res.on("close", stop) }));
         if (u.pathname === "/api/chat/list") return json(200, chats.list(q("agent"), { all: q("all") === "1", q: q("q"), limit: Math.min(num("n") || 60, 500) }));
         if (u.pathname === "/api/chat/read") return json(200, chats.read(q("agent"), q("chat"), { before: num("before"), have: q("have"), wasOpen: q("open") === "1" }));
-        if (u.pathname === "/api/chat/tools") return json(200, await gateway.catalog(adapters(), { again: q("again") === "1" }));
+        if (u.pathname === "/api/chat/tools") return json(200, { ...await gateway.catalog(adapters(), { again: q("again") === "1" }), sets: chats.toolsets() });
         if (u.pathname === "/api/chat/summary") return json(200, { text: chats.summaryOf(id) });
-        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { asks: gateway.asksOf(id), status: chats.settling(m.agent, m.sessionId, id) ? "running" : m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
+        if (u.pathname === "/api/chat/job") { const m = readJob(id); return json(200, { quota: m.quota ? chats.outOf(adapters(), m.agent) : null, asks: gateway.asksOf(id), status: chats.settling(m.agent, m.sessionId, id) ? "running" : m.status, chat: m.sessionId || null, error: m.error || "", footer: m.footer || "", model: m.model, effort: m.effort, mode: m.mode, started: m.started, steps: readEvents(id).slice(-40).map((e) => e.text) }); }
       }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
+      if (get && u.pathname === "/api/tasks/choices") return json(200, { agents: await cached("chat agents", 300_000, () => chats.choices(adapters())), folders: projects().map((p) => p.dir) });
+      if (post && u.pathname === "/api/chat/attach") { chats.allowed(); return json(200, keepFile(u.searchParams.get("name"), await readBytes(req))); }
       if (post) {
         const b = await readBody(req);
         const changed = (...keys) => keys.forEach((k) => kept.delete(k));
@@ -184,8 +201,21 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
           setSetting("chat", "on");
           return json(200, { ok: true });
         }
+        if (u.pathname.startsWith("/api/tasks/")) {
+          const t = words(b.id);
+          if (u.pathname === "/api/tasks/save") tasks.saveTask(b);
+          else if (u.pathname === "/api/tasks/turn") tasks.turnTask(t, b.on === true);
+          else if (u.pathname === "/api/tasks/remove") tasks.removeTask(t);
+          else if (u.pathname === "/api/tasks/run") tasks.runTask(adapters(), t);
+          else return send(404, "text/plain", "not found");
+          changed("tasks");
+          return json(200, { ok: true });
+        }
         if (u.pathname.startsWith("/api/chat/")) {
-          const c = { agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last, summary: words(b.summary), tools: Array.isArray(b.tools) ? b.tools.map(String).slice(0, 200) : [] };
+          const c = { by: words(b.by), files: Array.isArray(b.files) ? b.files.map(String).slice(0, 20) : [], agent: words(b.agent), id: words(b.chat), to: words(b.to), text: words(b.text), model: words(b.model)?.trim(), effort: words(b.effort), cwd: words(b.cwd)?.trim(), write: b.write === true, web: b.web === true, sure: b.sure === true, seen: b.seen, last: b.last, summary: words(b.summary), tools: Array.isArray(b.tools) ? b.tools.map(String).slice(0, 200) : [] };
+          if (u.pathname === "/api/chat/several") return json(200, { ok: true, ...several.askSeveral(adapters(), { ...c, to: b.to }) });
+          if (u.pathname === "/api/chat/several/stop") { several.stopSeveral(words(b.id)); return json(200, { ok: true }); }
+          if (u.pathname === "/api/chat/toolset") return json(200, { sets: chats.keepToolset(b.name, b.ids === null ? null : c.tools) });
           if (u.pathname === "/api/chat/send") return json(200, { ok: true, ...chats.send(adapters(), c) });
           if (u.pathname === "/api/chat/plan") return json(200, chats.plan(adapters(), c));
           if (u.pathname === "/api/chat/reply") { gateway.reply(words(b.job), words(b.ask), words(b.how)); return json(200, { ok: true }); }
@@ -220,9 +250,10 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       addr = srv.address();
       gateway.setAddress(`http://127.0.0.1:${addr.port}`);
       chats.repair().catch(() => {});
+      const stopTasks = tasks.keepTasks(adapters);
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
       if (open) openBrowser(link());
-      resolve({ url, port: addr.port, token, asked: () => asked, close: () => new Promise((r) => srv.close(r)) });
+      resolve({ url, port: addr.port, token, asked: () => asked, close: () => { stopTasks(); return new Promise((r) => srv.close(r)); } });
     });
   });
 }

@@ -89,8 +89,13 @@ body.talk { height:100vh; height:100dvh; display:flex; flex-direction:column; } 
 #cFoot { flex:none; padding:0 0 14px; display:grid; gap:8px; } #cPen { border:1px solid var(--line); background:var(--card); border-radius:20px; padding:10px 10px 8px 16px; box-shadow:0 2px 12px rgb(0 0 0 / .05); } #cPen:focus-within { border-color:var(--mute); }
 #cText { border:0; outline:none; background:none; resize:none; width:100%; margin:0; padding:2px 0; font:inherit; font-size:15px; line-height:1.5; max-height:40vh; color:var(--fg); display:block; } #cPen .bar { display:flex; align-items:center; gap:8px; margin-top:4px; }
 #cNow { border:0; background:none; padding:2px 0; color:var(--mute); font-size:12px; text-align:left; min-width:0; overflow:hidden; text-overflow:ellipsis; } #cSend, #cStop { width:34px; height:34px; border-radius:50%; padding:0; flex:none; font-size:17px; line-height:1; } #cFootBox { padding:0 16px; flex:none; }
-.dots::after { content:"..."; display:inline-block; width:0; overflow:hidden; vertical-align:bottom; animation:dots 1.2s steps(4, end) infinite; } @keyframes dots { to { width:1.2em; } } @media (prefers-reduced-motion:reduce) { .dots::after { animation:none; width:auto; } }
-#gSum { min-height:220px; }
+.dots::after { content:"..."; white-space:nowrap; display:inline-block; width:0; overflow:hidden; vertical-align:bottom; animation:dots 1.2s steps(4, end) infinite; } @keyframes dots { to { width:1.2em; } } @media (prefers-reduced-motion:reduce) { .dots::after { animation:none; width:auto; } }
+#gSum { min-height:220px; } #cSet label > .own { grid-column:2; } #cSet .own { margin-top:4px; }
+#cView.many { max-width:none; } .many .said.me { align-self:center; } .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap:14px; align-items:start; } .grid2 .card { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); } .grid2 .said { max-height:60vh; overflow:auto; }
+#cMany { display:grid; gap:6px; font-size:13px; } #cSet #cMany label { grid-template-columns:auto 72px minmax(0,1fr); color:var(--fg); }
+.files { display:flex; flex-wrap:wrap; gap:6px; } .files:empty { display:none; } .files .tag button { border:0; background:none; padding:0 0 0 6px; } .files .tag { padding:3px 10px; } #cPen.over { border-color:var(--run); border-style:dashed; } #cAdd { width:30px; height:30px; border-radius:50%; padding:0; flex:none; }
+.hit { outline:2px solid var(--acc); outline-offset:6px; border-radius:6px; } .conv .found { display:block; font-size:12px; color:var(--fg); }
+#taskForm .days { display:flex; flex-wrap:wrap; gap:4px 12px; } #taskForm label.check, #taskForm .days label { display:flex; gap:6px; align-items:center; } #taskForm label.check input, #taskForm .days input { margin:0; } #taskForm input[type=text], #taskForm select { width:100%; } #taskForm .two { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap:0 14px; }
 @media (max-width:760px) { header, main { padding-left:14px; padding-right:14px; } #cBox, #chat.wide #cBox { grid-template-columns:minmax(0,1fr); } #chat:not(.wide) #cMain { display:none; } #cSide { border-right:0; } #cTop { flex-wrap:wrap; } #cSet { max-height:none; } }
 </style></head><body>
 <header><h1>Brighella</h1><span>v__VERSION__</span><button id="tabWatch" data-act="tabWatch">Activity</button><button id="tabChat" data-act="tabChat">Chat</button><span id="clock" role="status"></span><span class="spacer"></span><button id="viewBtn" data-act="toggleView" aria-pressed="false">Show charts</button></header>
@@ -104,6 +109,7 @@ body.talk { height:100vh; height:100dvh; display:flex; flex-direction:column; } 
     <div id="digest"></div>
     <div id="charts" hidden></div>
     <div id="tables"><h3>On your own tasks</h3><div id="ranking"></div><h3>Usage</h3><div id="stats"></div></div></section>
+  <section><div class="head"><h2>Scheduled tasks</h2><button data-act="taskNew" id="taskBtn">New...</button></div><div id="taskMsg" role="status"></div><div id="taskForm" class="card" hidden></div><div id="tasks"></div></section>
   <section><div class="head"><h2>Bench: the same tasks for each agent</h2><button data-act="benchPlan" id="benchBtn">Run...</button></div><div id="benchMsg" role="status"></div><div id="bench"></div></section>
   <section><div class="head"><h2>Project memory</h2><select id="project" aria-label="Project"></select></div><div id="memory"></div></section>
   <label class="mute" id="opensBox">This page opens by itself: <select id="opens"><option value="once">once, at the first call</option><option value="always">at the first call of each session</option><option value="never">never</option></select></label>
@@ -113,14 +119,14 @@ body.talk { height:100vh; height:100dvh; display:flex; flex-direction:column; } 
   <div id="cBox" hidden>
     <nav id="cSide" aria-label="Conversations and settings">
       <div class="row"><select id="cAgent" aria-label="AI"></select><button data-act="cNew">New</button><button data-act="cSide" aria-label="Hide the panel" title="Hide the panel">&#x2039;</button></div>
-      <input id="cFind" type="search" placeholder="Search a title or a folder" aria-label="Search the conversations"><div id="cList"></div>
-      <div id="cSet"><label>Model<input id="cModel" list="cModels"></label><datalist id="cModels"></datalist><label>Effort<select id="cEffort"></select></label><label>Rights<select id="cRights"><option value="read">Read only</option><option value="write">Can edit files</option></select></label><label id="cDirL">Folder<input id="cDir" list="cDirs"></label><datalist id="cDirs"></datalist><label class="check"><input type="checkbox" id="cWeb">Web search</label><label class="check"><input type="checkbox" id="cUse">Use my tools and skills</label><div id="cToolList" hidden></div></div>
+      <input id="cFind" type="search" placeholder="Search a title or a folder" aria-label="Search the conversations"><button id="cDeep" data-act="cDeep" hidden>Search in the messages of every AI</button><div id="cList"></div>
+      <div id="cSet"><div id="cMany" hidden></div><label id="cModelL">Model<select id="cModel"></select><input class="own" id="cModelOwn" placeholder="Name of the model" aria-label="Name of the model" hidden></label><label id="cEffortL">Effort<select id="cEffort"></select></label><label id="cRightsL">Rights<select id="cRights"><option value="read">Read only</option><option value="write">Can edit files</option></select></label><label id="cDirL">Folder<select id="cDir"></select><input class="own" id="cDirOwn" placeholder="/path/of/the/project" aria-label="Path of the folder" hidden></label><label class="check"><input type="checkbox" id="cWeb">Web search</label><label class="check" id="cUseL"><input type="checkbox" id="cUse">Use my tools and skills</label><div id="cToolList" hidden></div></div>
     </nav>
     <section id="cMain" aria-label="Conversation">
       <div id="cTop"><button id="cShow" data-act="cSide" aria-label="Show the panel" title="Conversations and settings">&#9776;</button><div><h2 id="cTitle"></h2><div class="mute" id="cInfo"></div></div><div id="cTools"></div></div>
       <div id="cScroll" tabindex="0" aria-label="Messages"><div id="cForm" hidden></div><div id="cView"></div></div>
       <div id="cFootBox"><div id="cFoot"><div id="cMsg" role="status"></div>
-        <div id="cPen"><textarea id="cText" rows="1" aria-label="Your message"></textarea><div class="bar"><button id="cNow" data-act="cSet" title="Change it in the panel"></button><span class="spacer"></span><button class="main" id="cStop" data-act="cStop" aria-label="Stop" title="Stop" hidden>&#9632;</button><button class="main" id="cSend" data-act="cSend" aria-label="Send" title="Send">&#8593;</button></div></div></div></div>
+        <div id="cPen"><div class="files" id="cFiles"></div><textarea id="cText" rows="1" aria-label="Your message"></textarea><div class="bar"><button id="cAdd" data-act="cAdd" aria-label="Attach files" title="Attach pictures, PDF or text files">+</button><input type="file" id="cPick" multiple hidden><button id="cNow" data-act="cSet" title="Change it in the panel"></button><span class="spacer"></span><button class="main" id="cStop" data-act="cStop" aria-label="Stop" title="Stop" hidden>&#9632;</button><button class="main" id="cSend" data-act="cSend" aria-label="Send" title="Send">&#8593;</button></div></div></div></div>
     </section>
   </div>
 </div>
@@ -146,6 +152,15 @@ async function api(path, params = {}, method = "GET", data) {
   if (!r.ok) throw new Error(json ? body.error : body);
   return body;
 }
+// A list to choose from, with a way to type something else: value(id) gives the choice.
+const OWN = "+other";
+function fill(id, items, now = "", none) {
+  const l = [...new Set([...(now ? [now] : []), ...items])];
+  $(id).innerHTML = (none === undefined ? "" : '<option value="">' + esc(none) + "</option>") + l.map((x) => '<option value="' + esc(x) + '">' + esc(x) + "</option>").join("") + '<option value="' + OWN + '">Other...</option>';
+  $(id).value = now || (none === undefined ? l[0] ?? OWN : ""); $(id + "Own").value = ""; $(id + "Own").hidden = $(id).value !== OWN;
+}
+const value = (id) => ($(id).value === OWN ? $(id + "Own").value.trim() : $(id).value);
+document.addEventListener("change", (e) => { const o = e.target.tagName === "SELECT" && e.target.id && $(e.target.id + "Own"); if (o) { o.hidden = e.target.value !== OWN; if (!o.hidden) o.focus(); } });
 const STATUS = ["running", "waiting", "done", "failed", "lost", "cancelled", "timeout"];
 const status = (s) => '<span class="' + (STATUS.includes(s) ? s : "") + '">' + esc(s) + "</span>";
 const used = (j) => j.level ? esc(j.model || "CLI default") + ' <span class="tag" title="Reasoning effort">' + esc(j.effort || "default") + "</span>" : "";
@@ -162,8 +177,9 @@ function render() {
     '<div class="kids">' + kidsOf(j).map((k) => "<div>" + status(k.status) + " " + esc(k.agent) + " " + used(k) + ": " + esc(k.progress || k.title) + "</div>").join("") + "</div>" +
     '<div class="row"><button data-act="show" data-id="' + esc(j.id) + '">Follow</button><button data-act="cancel" data-id="' + esc(j.id) + '">Stop</button></div></div>').join("") || '<div class="empty">Nothing is running. Ask Claude Code, Codex or Antigravity to call another agent, and it shows up here.</div>';
   const waits = top.filter((j) => j.status === "waiting");
-  $("waitingBox").hidden = !waits.length;
-  $("waiting").innerHTML = waits.map((j) => '<div class="card"><div class="top"><span><b>' + esc(j.agent) + '</b></span><span class="waiting">for ' + dur(S.now - j.ended) + '</span></div><div class="title">' + esc(j.title) + '</div><div class="mute">It stopped for you to read what was done and say how to go on.</div><div class="row"><button class="main" data-act="show" data-id="' + esc(j.id) + '">Read and answer</button></div></div>').join("");
+  const offers = top.filter((j) => j.task && j.status === "done" && j.patch && !j.applied && !j.dismissed);
+  $("waitingBox").hidden = !waits.length && !offers.length;
+  $("waiting").innerHTML = offers.map((j) => '<div class="card"><div class="top"><span><b>' + esc(NAMES[j.agent] || j.agent) + '</b> <span class="tag">scheduled</span></span><span class="waiting">for ' + dur(S.now - j.ended) + '</span></div><div class="title">' + esc(j.title) + '</div><div class="mute">It proposes a change. Nothing is written in ' + esc(j.cwd) + ' before you apply it.</div><div class="row"><button class="main" data-act="showDiff" data-id="' + esc(j.id) + '">Read the change</button><button data-act="dismiss" data-id="' + esc(j.id) + '">No, thanks</button></div></div>').join("") + waits.map((j) => '<div class="card"><div class="top"><span><b>' + esc(j.agent) + '</b></span><span class="waiting">for ' + dur(S.now - j.ended) + '</span></div><div class="title">' + esc(j.title) + '</div><div class="mute">It stopped for you to read what was done and say how to go on.</div><div class="row"><button class="main" data-act="show" data-id="' + esc(j.id) + '">Read and answer</button></div></div>').join("");
   const find = $("find").value.trim().toLowerCase();
   const recent = top.filter((j) => j.status !== "running" && j.status !== "waiting" && (!find || [j.title, j.agent, j.mode, j.status, j.cwd, j.id, j.model].join(" ").toLowerCase().includes(find))).slice(0, 60);
   $("recent").innerHTML = recent.map((j) => '<tr><td class="task"><button class="link" data-act="show" data-id="' + esc(j.id) + '">' + esc(j.title || j.id) + "</button>" +
@@ -180,7 +196,7 @@ function render() {
     a.map((x) => "<tr><td>" + esc(x.label) + "</td><td>" + (Object.entries(x.models).sort((p, q) => q[1] - p[1]).slice(0, 4).map(([k, c]) => "<div>" + esc(k) + ' <span class="mute">x' + esc(c) + "</span></div>").join("") || "-") + '</td><td class="n">' + esc(x.calls) + '</td><td class="n">' + (x.successRate == null ? "-" : Math.round(100 * x.successRate) + "%") + '</td><td class="n">' + esc(x.failed) + '</td><td class="n">' + esc(x.timeout) +
       '</td><td class="n">' + esc(x.quota) + '</td><td class="n">' + (x.medianMs == null ? "-" : dur(x.medianMs)) + '</td><td class="n">' + Number(x.tokensIn).toLocaleString() + '</td><td class="n">' + Number(x.tokensOut).toLocaleString() + "</td></tr>").join("") + "</tbody></table></div>" : '<div class="empty">No calls in this period.</div>';
   $("digest").innerHTML = S.digest.tips.length ? '<div class="card"><h3>Worth a look</h3><ul class="tips">' + S.digest.tips.map((t) => "<li>" + esc(t) + "</li>").join("") + "</ul></div>" : "";
-  renderCharts(); renderBench(); renderProjects();
+  renderCharts(); renderBench(); renderProjects(); renderTasks();
 }
 
 // ---------- charts ----------
@@ -401,8 +417,54 @@ async function play() {
   if (film === me) film = 0;
 }
 
+// ---------- scheduled tasks ----------
+const DAYS = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
+const when = (w) => (w.days.length === 7 ? "every day" : w.days.join() === "1,2,3,4,5" ? "Monday to Friday" : DAYS.filter(([d]) => w.days.includes(d)).map(([, n]) => n).join(", ")) + " at " + w.at;
+let tasksHtml = "", tc = null; // tc: the agents and folders the form offers
+function renderTasks() {
+  const { list, error } = S.tasks, day = (t) => new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const html = error ? '<div class="failed">' + esc(error) + "</div>" : list.length ? '<div class="cards">' + list.map((t) => '<div class="card"><div class="top"><b>' + esc(t.name) + '</b><span class="tag">' + (t.on ? "on" : "paused") + '</span></div><div class="mute">' + esc(NAMES[t.agent] || t.agent) + ", " + esc(when(t.when)) + "<br>" + (t.patch ? "can propose changes" : "read only") + (t.web ? ", web search" : "") + "<br>" + esc(t.cwd) + (t.next ? "<br>Next: " + esc(day(t.next)) : "") + (t.missed && t.missed === t.slot ? '<br><span class="waiting">Missed: ' + esc(day(t.missed)) + ", the computer was off</span>" : "") + "</div>" +
+    (t.last ? "<div>Last: " + esc(day(t.last.t)) + ", " + status(t.status) + (t.last.error ? ' <span class="failed">' + esc(t.last.error) + "</span>" : "") + (t.last.job && S.jobs.some((j) => j.id === t.last.job) ? ' <button class="link" data-act="show" data-id="' + esc(t.last.job) + '"><u>read it</u></button>' : "") + "</div>" : "") +
+    '<div class="row"><button data-act="taskRun" data-id="' + esc(t.id) + '"' + (t.status === "running" ? " disabled" : "") + '>Run now</button><button data-act="taskEdit" data-id="' + esc(t.id) + '">Change</button><button data-act="taskTurn" data-id="' + esc(t.id) + '">' + (t.on ? "Pause" : "Turn on") + '</button><button data-act="taskRemove" data-id="' + esc(t.id) + '">Remove</button></div></div>').join("") + "</div>"
+    : '<div class="empty">None. An AI can do the same thing for you on chosen days: read what changed in a project each morning, look something up each Monday...</div>';
+  if (html !== tasksHtml) $("tasks").innerHTML = tasksHtml = html;
+}
+async function taskForm(t) {
+  $("taskMsg").textContent = tc ? "" : "Looking for your agents...";
+  tc = await api("tasks/choices");
+  $("taskMsg").textContent = "";
+  if (!tc.agents.length) throw new Error("No agent is installed.");
+  $("taskForm").hidden = false; $("taskForm").dataset.id = t?.id || "";
+  $("taskForm").innerHTML = '<label>What is to be done<textarea id="tPrompt" rows="4" placeholder="Read the commits of the last day and tell me what could break."></textarea></label><div class="two"><label>Name (optional)<input type="text" id="tName" maxlength="80"></label><label>AI<select id="tAgent">' + tc.agents.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.label) + "</option>").join("") + '</select></label><label>Model<select id="tModel"></select><input type="text" id="tModelOwn" placeholder="Name of the model" hidden></label><label>Effort<select id="tEffort"></select></label><label>Folder<select id="tDir"></select><input type="text" id="tDirOwn" placeholder="/path/of/the/project" hidden></label><label>Hour<input type="time" id="tAt"></label></div>' +
+    '<label>Days</label><div class="days">' + DAYS.map(([d, n]) => '<label><input type="checkbox" data-day="' + d + '">' + n + "</label>").join("") + '</div><label class="check"><input type="checkbox" id="tWeb">Web search</label><label class="check"><input type="checkbox" id="tPatch">It can propose changes. It works on a copy, and nothing is written in the folder before you say yes on this page.</label>' +
+    '<div class="mute">Each run uses your quota. Your tools and skills are not given to it. It runs while this computer is on: this page stays in the background for that, and your next Claude Code, Codex or Antigravity session starts it again after a restart.</div><div class="row"><button class="main" data-act="taskSave">Save</button><button data-act="taskCancel">Cancel</button></div>';
+  $("tPrompt").value = t?.prompt || ""; $("tName").value = t?.name || ""; $("tAt").value = t?.when.at || "08:30"; $("tWeb").checked = !!t?.web; $("tPatch").checked = !!t?.patch;
+  if (t && tc.agents.some((a) => a.id === t.agent)) $("tAgent").value = t.agent;
+  for (const b of document.querySelectorAll("[data-day]")) b.checked = (t?.when.days || [1, 2, 3, 4, 5]).includes(Number(b.dataset.day));
+  fill("tDir", tc.folders, t?.cwd || ""); taskAgent(t); $("tPrompt").focus();
+}
+function taskAgent(t) {
+  const a = tc.agents.find((x) => x.id === $("tAgent").value);
+  fill("tModel", a.models, t?.model || "", "Default" + (a.model ? " (" + a.model + ")" : ""));
+  $("tEffort").innerHTML = '<option value="">Default (' + esc(a.effort) + ")</option>" + a.efforts.map((e) => "<option" + (t?.effort === e ? " selected" : "") + ">" + esc(e) + "</option>").join("");
+}
+$("taskForm").addEventListener("change", (e) => { if (e.target.id === "tAgent") taskAgent(); });
+const taskCall = async (what, data) => { await api("tasks/" + what, {}, "POST", data); $("taskMsg").textContent = ""; await refresh(); };
+
 const setOpens = async (when) => { S.opens.when = (await api("opens", {}, "POST", { when })).when; render(); };
 const act = {
+  taskNew: () => taskForm(null),
+  taskEdit: (id) => taskForm(S.tasks.list.find((t) => t.id === id)),
+  taskCancel: () => { $("taskForm").hidden = true; $("taskMsg").textContent = ""; },
+  taskSave: async () => {
+    await taskCall("save", { id: $("taskForm").dataset.id, name: $("tName").value, prompt: $("tPrompt").value, agent: $("tAgent").value, model: value("tModel"), effort: $("tEffort").value, cwd: value("tDir"), at: $("tAt").value, days: [...document.querySelectorAll("[data-day]:checked")].map((b) => Number(b.dataset.day)), web: $("tWeb").checked, patch: $("tPatch").checked });
+    $("taskForm").hidden = true;
+  },
+  taskRun: (id) => taskCall("run", { id }),
+  taskTurn: (id) => taskCall("turn", { id, on: !S.tasks.list.find((t) => t.id === id).on }),
+  taskRemove: async (id, b) => { if (b.dataset.sure) await taskCall("remove", { id }); else { b.dataset.sure = "1"; b.textContent = "Remove for good?"; } },
+  showDiff: (id) => show(id, "diff"),
+  dismiss: async (id) => { await api("dismiss", { id }, "POST"); await refresh(); },
   helloAlways: () => setOpens("always"),
   helloDone: () => { helloSeen = true; render(); },
   toggleView: () => { charts = !charts; document.cookie = "brighella_view=" + (charts ? "charts" : "tables") + "; max-age=31536000; samesite=strict; path=/"; drawn = ""; applyView(); renderCharts(); if (charts) $("agentsBox").scrollIntoView({ block: "nearest" }); },
@@ -450,7 +512,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   b.disabled = true;
   try { await act[b.dataset.act](b.dataset.id, b); if (["apply", "undo", "cancel"].includes(b.dataset.act)) { await refresh(); if ($("job").open) actions(); } }
-  catch (err) { if (b.closest("#cBox")) cSay(esc(err.message), "failed"); else if ($("job").open) say(err.message, "err"); else if (b.dataset.act.startsWith("bench")) { $("benchMsg").textContent = err.message; $("benchMsg").className = "failed"; } else { $("clock").textContent = err.message; quiet = Date.now() + 6000; } }
+  catch (err) { if (b.closest("#cBox")) cSay(esc(err.message), "failed"); else if ($("job").open) say(err.message, "err"); else if (b.dataset.act.startsWith("task")) { $("taskMsg").textContent = err.message; $("taskMsg").className = "failed"; } else if (b.dataset.act.startsWith("bench")) { $("benchMsg").textContent = err.message; $("benchMsg").className = "failed"; } else { $("clock").textContent = err.message; quiet = Date.now() + 6000; } }
   finally { b.disabled = false; if (b.id === "cSend") drawBar(); }
 });
 $("job").addEventListener("close", () => { open = null; playing++; });

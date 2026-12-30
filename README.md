@@ -6,6 +6,10 @@
 
 [Get started](#get-started) · [What you can ask](#what-you-can-ask) · [Safety](#safety) · [Reference](docs/REFERENCE.md) · [Version française](README.fr.md)
 
+https://github.com/user-attachments/assets/29092135-1ae8-4bac-bb86-b4ad9294a6ca
+
+<sub>Brighella in 1 min 15, with sound.</sub>
+
 <img src=".github/assets/demo.gif" alt="A real run: three agents write the same function, mark each other, and the best change is applied in one click from the watch page" width="100%">
 
 <sub>A real run, sped up while the agents work: three agents write the same function, mark each other without names, and the best change is applied in one click.</sub>
@@ -82,7 +86,8 @@ A real answer, from Claude Code asking the two others *"what is the main risk of
 - **Cross review:** on demand, after every change of an agent, or after every turn of Claude Code itself (`setup --auto-review`).
 - **Images:** show a screenshot or a mockup to Codex, Claude, Mistral, Grok or Copilot.
 - **A page to follow it all:** `brighella watch` shows each step, replays a job with another agent, applies or undoes a patch in one click, and compares the agents on your own tasks, as charts or tables. It opens by itself once, at your first call; later, `/brighella:watch`. `brighella digest` sums up the week.
-- **A chat with any of them:** the **Chat** tab of that page shows the conversations of each CLI. Go on with one, start a new one, or pass one to another AI, whole or summed up. Tick your MCP servers and skills, and any of the six can use them, with your yes before it acts. What you write there is in the CLI too, and the other way round.
+- **A chat with any of them:** the **Chat** tab of that page shows the conversations of each CLI. Go on with one, start a new one, or pass one to another AI, whole or summed up. Attach files, ask several AIs at once and go on with the best answer, search in all your conversations. When a quota is empty, the page offers to go on with another AI. Tick your MCP servers and skills, and any of the six can use them, with your yes before it acts. What you write there is in the CLI too, and the other way round.
+- **Scheduled tasks:** an AI does the same thing on the days you choose. If it proposes a change, it waits for your yes.
 - **Quota care:** a preview before sending, short answers, a fallback agent, or a job that waits for the quota to come back.
 - **Your limits:** calls per hour and per day, reasoning effort, tasks at once, forbidden paths.
 - **Light:** no dependencies, no server to host, no account to create.

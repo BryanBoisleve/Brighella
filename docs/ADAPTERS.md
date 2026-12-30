@@ -44,7 +44,8 @@ An adapter is a default-exported object:
 | `openArgs(o, caps)` | Optional: arguments that open a session in the CLI's interactive mode, for `brighella open`. |
 | `beforeResume(bin, id, caps)`, `archive(bin, id, caps)` | Optional: keep called sessions out of the user's session list, and bring one back before it is continued. |
 | `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex, Grok). Such a write session is only continued with `write=true`. |
-| `models()` | Optional: the models to offer in the chat. |
+| `models()` | Optional: the models to offer on the page, or a promise of them. Without it, the user types the name. |
+| `pdf` | Optional: `true` when its reading tool opens PDF files anywhere on the disk. |
 | `profileOnResume`, `restoreSettings(...)` | Optional: the CLI takes new rights when a conversation goes on, and how to put its own settings back afterwards (Codex). |
 | `images` | Optional: how it sees an image. `"option"`: `build` passes `images` to the CLI; `"read"`: its reading tool opens any path; `"cwd"`: only inside the folder. Without it, `images` is refused. |
 

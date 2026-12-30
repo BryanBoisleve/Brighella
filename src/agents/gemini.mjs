@@ -11,7 +11,7 @@
 //               blocked by the OS sandbox), no access outside the workspace except reads
 //               (allow read_file(*)); a write outside cwd needs a prompt, so the run stops
 //               before writing anything.
-import { spawnSyncBin } from "../proc.mjs";
+import { output, spawnSyncBin } from "../proc.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
@@ -190,13 +190,7 @@ export default {
     try { return String(JSON.parse(readFileSync(join(homedir(), ".gemini", "antigravity-cli", "settings.json"), "utf8")).model || "").replace(/\s*\([^)]*\)$/, "") || null; } catch { return null; }
   },
   models(bin, spawnBin) {
-    return new Promise((resolve, reject) => {
-      const c = spawnBin(bin, ["models"], { stdio: ["ignore", "pipe", "ignore"], timeout: 20_000 });
-      let text = "";
-      c.stdout.setEncoding("utf8").on("data", (d) => (text += d));
-      c.on("error", reject);
-      c.on("close", () => resolve(text.split("\n").map((l) => l.split("\t")[0].trim()).filter((x) => /^[a-z][\w.-]+$/.test(x))));
-    });
+    return output(spawnBin, bin, ["models"]).then((text) => text.split("\n").map((l) => l.split("\t")[0].trim()).filter((x) => /^[a-z][\w.-]+$/.test(x)));
   },
   openArgs: (o) => ["--conversation", o.sessionId],
 
