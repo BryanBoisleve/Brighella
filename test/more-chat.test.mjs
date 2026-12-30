@@ -155,7 +155,36 @@ test("no quota left: the page says who else can go on, and that one writes the s
   });
 });
 
+test("a stop that comes while a job starts stops it too", () => {
+  const s = sandbox(), from = (f) => JSON.stringify(new URL(`../src/${f}`, import.meta.url).href);
+  // `web` is read between the look at the stop and the start of the job: another page stops it there.
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", `import { readdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
+    const { askSeveral, readSeveral } = await import(${from("several.mjs")}), { installedAgents } = await import(${from("dispatch.mjs")}), { stateDir } = await import(${from("paths.mjs")});
+    const dir = join(stateDir(), "chats", "several"); let n = 0;
+    const { id } = askSeveral(installedAgents(), { to: [{ agent: "codex" }, { agent: "gemini" }], text: "q", cwd: ${JSON.stringify(s.work)}, get web() { if (!n++) writeFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".json")).replace("json", "stop")), ""); return false; } });
+    let l; do { await new Promise((r) => setTimeout(r, 100)); l = readSeveral(id).items.map((x) => x.status); } while (l.includes("running") || l.includes("waiting"));
+    console.log(l.join()); process.exit(0);`], { env: { ...s.env, HOME: s.home, USERPROFILE: s.home, BRIGHELLA_CHAT: "on", FAKE_MS: "4000", BRIGHELLA_MAX_PARALLEL: "1" }, encoding: "utf8" });
+  assert.equal(out.trim(), "cancelled,cancelled");
+});
+
 // ---------- scheduled tasks ----------
+
+test("a run whose process died before its job is made up for, once, and never started twice", async () => {
+  const s = sandbox(), now = new Date(Date.now() - 60_000), slot = new Date(now).setSeconds(0, 0), dead = 2 ** 22 + 12345, f = join(s.state, "tasks.json");
+  const task = (id, last) => ({ id, name: id, prompt: "do it", agent: "codex", model: "", effort: "", cwd: s.work, patch: false, web: false, on: true, since: Date.now() - 86_400_000, slot,
+    when: { at: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`, days: [0, 1, 2, 3, 4, 5, 6] }, last: { t: slot, by: dead, slot, ...last } });
+  mkdirSync(join(s.state, "jobs"), { recursive: true });
+  // The first never started, the second had already been tried again, the third had started its job.
+  writeFileSync(f, JSON.stringify([task("aaaaaaa1"), task("aaaaaaa2", { again: true }), task("aaaaaaa3")]));
+  writeFileSync(join(s.state, "jobs", "bbbbbbb3.json"), JSON.stringify({ id: "bbbbbbb3", agent: "codex", status: "done", started: slot, ended: slot + 1, title: "aaaaaaa3", task: "aaaaaaa3", run: `aaaaaaa3 ${slot}` }));
+  await page(s, { BRIGHELLA_TASKS_MS: "200" }, async ({ get, until }) => {
+    const l = (await until("state", (x) => x.tasks.list[0].status === "done" && x.tasks.list[2].status === "done")).tasks.list;
+    assert.equal(l[1].status, "lost");
+    assert.equal(l[2].last.job, "bbbbbbb3");
+    await sleep(700);
+    assert.deepEqual((await get("state")).jobs.map((j) => j.task).sort(), ["aaaaaaa1", "aaaaaaa3"]);
+  });
+});
 
 test("when a task is due", () => {
   const at = (...x) => new Date(2026, 11, ...x).getTime(); // 28 Dec 2026 is a Monday

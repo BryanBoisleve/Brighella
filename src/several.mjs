@@ -46,6 +46,8 @@ export function askSeveral(adapters, b) {
       done = jobs.get(x.job).done.catch(() => {});
     } catch (e) { x.error = e.message; }
     save(g);
+    // A stop of another page may have come meanwhile, before it could see this job.
+    if (x.job && existsSync(stopFile(g.id))) try { requestCancel(x.job); } catch { /* it has ended */ }
     done.then(next);
   };
   for (let i = 0; i < Math.min(most, to.length); i++) next();

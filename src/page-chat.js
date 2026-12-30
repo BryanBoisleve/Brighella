@@ -1,9 +1,9 @@
 // The Chat tab of the watch page. Put inside page.html by watch.mjs; uses its api(), esc() and act.
-const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, sure: false, mine: null, picked: new Set(), files: [], unsent: null, folders: [], found: null, mark: null, stuck: null, many: new Map() };
+const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, sure: false, mine: null, picked: new Set(), files: [], folders: [], found: null, mark: null, stuck: null, many: new Map() };
 const TOOLS = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity", mistral: "Vibe", grok: "Grok", copilot: "Copilot" };
 const agentOf = (id) => C.agents.find((x) => x.id === id), labelOf = (id) => agentOf(id)?.label || NAMES[id] || id;
 const SEVERAL = "several", many = () => C.agent === SEVERAL; // one question to several AIs: a list of its own
-const cSay = (html, kind = "") => { $("cMsg").innerHTML = html; $("cMsg").className = kind; };
+const cSay = (html, kind = "") => { $("cMsg").innerHTML = html; $("cMsg").className = kind; showUnsent(); };
 const post = (path, data) => fetch("/api/chat/" + path, { method: "POST", headers: { "x-brighella-token": T, "content-type": "application/json" }, body: JSON.stringify(data) }).then(async (r) => { const b = await r.json(); if (!r.ok) throw Object.assign(new Error(b.error), { code: b.code }); return b; });
 
 // ---------- text ----------
@@ -187,12 +187,39 @@ async function readChat(first, keep) { // keep: the settings of its first messag
 }
 // What is being written stays with its conversation. A new one has no AI yet: its text follows the user.
 const drafts = new Map(), attached = new Map(), draftOf = () => (C.chat ? C.agentOfChat + " " + C.chat.id : "new");
+// Messages that did not get in, by conversation, until they are taken back. And the answers still awaited
+// in the conversations the user has left.
+const unsent = new Map(), away = [];
+function notSent(key, sent) { unsent.set(key, [...(unsent.get(key) || []), sent]); if (key === draftOf()) showUnsent(); }
+function showUnsent() {
+  $("cMsg").querySelector(".unsent")?.remove();
+  const n = unsent.get(draftOf())?.length;
+  if (n) $("cMsg").insertAdjacentHTML("beforeend", '<div class="row unsent"><button data-act="cUnsent">Take back the message that was not sent' + (n > 1 ? " (" + n + ")" : "") + "</button></div>");
+}
+async function gotLost(sent, got, agent, chat) { // did the conversation stay as it was?
+  if (!sent || sent.passed || got.status === "done") return false;
+  if (got.quota || !chat) return true;
+  return (await api("chat/read", { agent, chat, have: "", open: "" })).last === sent.seen;
+}
+async function followAway() {
+  for (const a of [...away]) {
+    const got = await api("chat/job", { id: a.job.id });
+    if (got.status === "running" || !away.includes(a)) continue;
+    const chat = a.chat || got.chat, lost = await gotLost(a.sent, got, a.agent, chat);
+    if (!away.includes(a)) continue;
+    away.splice(away.indexOf(a), 1);
+    if (lost) notSent(chat ? a.agent + " " + chat : "new", a.sent);
+  }
+}
 async function openChat(id) {
   C.view++;
   drafts.set(draftOf(), $("cText").value);
   attached.set(draftOf(), C.files);
+  if (C.job && C.pending) away.push({ job: C.job, sent: C.pending, agent: C.agentOfChat, chat: C.chat?.id });
   C.agentOfChat = C.agent;
-  Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null, sure: false, mark: null, stuck: null, unsent: null });
+  const back = id && away.find((a) => a.agent === C.agent && a.chat === id);
+  if (back) away.splice(away.indexOf(back), 1);
+  Object.assign(C, { chat: id ? { id } : null, job: back?.job || null, pending: back?.sent || null, after: "", form: null, sure: false, mark: null, stuck: null });
   C.files = attached.get(draftOf()) || []; attached.delete(draftOf()); drawFiles();
   $("cText").value = drafts.get(draftOf()) || ""; grow();
   cSay(""); drawForm(); drawList(); drawBar(); drawChat(); if (narrow()) side(false);
@@ -210,9 +237,12 @@ async function followJob() {
   C.after = got.status === "done" ? got.footer : "";
   const sent = C.pending; C.pending = null;
   if (!C.chat && got.chat) C.chat = { id: got.chat };
-  const view = C.view;
-  if (C.chat) await readChat(!C.chat.messages, true).catch((e) => cSay(esc(e.message), "failed"));
-  if (C.view !== view) return loadList(); // the user is in another conversation by now
+  const view = C.view, agent = C.agentOfChat, chat = C.chat?.id, key = draftOf();
+  if (C.chat) await readChat(!C.chat.messages, true).catch((e) => { if (C.view === view) cSay(esc(e.message), "failed"); });
+  if (C.view !== view) { // the user is in another conversation by now
+    if (await gotLost(sent, got, agent, chat).catch(() => true)) notSent(key, sent);
+    return loadList();
+  }
   if (got.status !== "done") {
     cSay(esc(got.status === "cancelled" ? "Stopped." : got.error.split("\n\n---\n")[0].slice(0, 1500) || "It ended without an answer (" + got.status + ")."), got.status === "cancelled" ? "" : "failed");
     // Nothing got in the conversation: the message goes back in the box.
@@ -223,8 +253,7 @@ async function followJob() {
       cSay("<b>" + esc(labelOf(C.agent)) + " has no quota left" + (got.quota.back ? ", back in " + dur(got.quota.back - Date.now()) : "") + ".</b>" + (got.quota.others.length ? ' <div class="row"><span>Go on with</span>' + got.quota.others.map((id) => '<button data-act="cRelay" data-id="' + esc(id) + '">' + esc(labelOf(id)) + "</button>").join("") + "</div>" : "") + '<details><summary>What it said</summary><div>' + esc(got.error.split("\n\n---\n")[0].slice(0, 1500)) + "</div></details>");
     }
     // Something else is being written: what was not sent stays one click away.
-    C.unsent = lost && !back ? sent : null;
-    if (C.unsent) $("cMsg").insertAdjacentHTML("beforeend", '<div class="row"><button data-act="cUnsent">Take back the message that was not sent</button></div>');
+    if (lost && !back) notSent(key, sent);
   }
   drawBar(); drawChat(); loadList();
 }
@@ -287,7 +316,14 @@ Object.assign(act, {
   tabWatch: () => { location.hash = ""; }, tabChat: () => { location.hash = "talk"; },
   cAllow: async () => { await post("allow", {}); await startChat(); },
   cOpen: (id) => openChat(id),
-  cUnsent: () => { const u = C.unsent; if (!u) return; C.unsent = null; $("cText").value = [u.text, $("cText").value].filter(Boolean).join("\n\n"); C.files = [...(u.files || []), ...C.files].slice(0, 10); drawFiles(); grow(); cSay(""); },
+  cUnsent: () => {
+    const l = unsent.get(draftOf()), u = l?.[0];
+    if (!u) return;
+    const files = [...(u.files || []), ...C.files];
+    if (files.length > 10 || files.filter((f) => f.kind === "image").length > 5) { cSay("With its files and those you have added, there would be too many (at most 10, 5 of them pictures). Send this message or remove files, then take the other one back.", "failed"); return; }
+    if (l.length > 1) unsent.set(draftOf(), l.slice(1)); else unsent.delete(draftOf());
+    $("cText").value = [u.text, $("cText").value].filter(Boolean).join("\n\n"); C.files = files; drawFiles(); grow(); cSay("");
+  },
   cAdd: () => $("cPick").click(),
   cFileNo: (i) => { C.files.splice(Number(i), 1); drawFiles(); },
   cStopAll: async () => { await post("several/stop", { id: C.chat.id }); await readChat(); },
@@ -311,7 +347,9 @@ Object.assign(act, {
   cHit: async (i) => {
     const h = C.found.hits[Number(i)];
     if (C.agent !== h.agent) { C.agent = $("cAgent").value = h.agent; C.list = null; }
-    await openChat(h.id);
+    const opened = openChat(h.id), view = C.view;
+    await opened;
+    if (C.view !== view) return; // the user has opened another one meanwhile
     const c = C.chat;
     for (let n = 0; n < 20 && C.chat === c && c.more != null && !c.messages.some((m) => m.k === h.k); n++) await act.cEarlier();
     if (C.chat !== c) return;
@@ -327,7 +365,11 @@ Object.assign(act, {
   cReply: async (id, b) => { const j = C.job; await post("reply", { job: j.id, ask: id, how: b.dataset.how }); j.asks = (j.asks || []).filter((a) => a.id !== id); drawChat(); },
   cToolsAgain: () => drawTools(true),
   cSet: () => { side(true); $("cModel").focus(); },
-  cAccept: async () => { await post("accept", { agent: C.agent, chat: C.chat.id }); await sendIt(false); },
+  cAccept: async () => {
+    const view = C.view, text = $("cText").value, files = C.files;
+    await post("accept", { agent: C.agent, chat: C.chat.id });
+    if (C.view === view && $("cText").value === text && C.files === files) await sendIt(false); // what was accepted, and nothing else
+  },
   cAll: () => { C.all = !C.all; return loadList(); },
   cMore: () => { C.n += 100; return loadList(); },
   cEarlier: async () => { const c = C.chat, got = await api("chat/read", { agent: C.agent, chat: c.id, before: c.more }); if (C.chat !== c) return; c.messages = [...got.messages, ...c.messages]; c.more = got.more; drawChat(true); },
@@ -337,15 +379,16 @@ Object.assign(act, {
   cGive: (to) => { C.form = { to: to || C.agents.find((x) => x.id !== C.agent)?.id || C.agent }; cSay(""); drawForm(); drawBar(); },
   cGiveNo: () => { C.form = null; drawForm(); drawBar(); },
   cSum: async () => {
-    const f = C.form, c = C.chat, by = $("gWhat").value === "by" ? $("gTo").value : "", look = f.look, stop = () => C.form !== f || (f.look !== look && !f.summary);
+    const f = C.form, c = C.chat, by = $("gWhat").value === "by" ? $("gTo").value : "", look = f.look, stop = () => C.form !== f || f.look !== look;
     $("gGo").disabled = true; $("gPlan").innerHTML = '<div class="mute"><span class="dots">' + esc(labelOf(by || C.agent)) + " writes the summary</span></div>";
     try {
       const { job, left, unread } = await post("summarize", { agent: C.agent, chat: c.id, by });
       let got;
       do { await new Promise((r) => setTimeout(r, 1200)); if (stop()) { api("cancel", { id: job }, "POST").catch(() => {}); return; } got = await api("chat/job", { id: job }); } while (got.status === "running");
       if (got.status !== "done") throw new Error("No summary: " + (got.error || got.status).split("\n\n---\n")[0].slice(0, 600));
-      f.summary = (await api("chat/summary", { id: job })).text;
-      if (stop()) return;
+      const { text } = await api("chat/summary", { id: job });
+      if (stop()) return; // it was asked for something else
+      f.summary = text;
       $("gSum").value = f.summary; giveWhat();
       if (left || unread) $("gPlan").innerHTML = '<div class="waiting">' + esc(left + unread) + " entries were too long to be read for this summary.</div>";
     } catch (e) { if (!stop()) unplan(); throw e; }
@@ -425,6 +468,6 @@ let ticks = 0, ticking = false;
 setInterval(async () => {
   if (!chatShown() || document.hidden || !C.agents.length || ticking) return;
   ticking = true;
-  try { if (C.chat?.messages || going()) await readChat(); if (C.job) await followJob(); if (++ticks % 8 === 0) await loadList(); } catch { /* said by the other refresh, or tried again */ } finally { ticking = false; }
+  try { if (C.chat?.messages || going()) await readChat(); if (C.job) await followJob(); if (away.length) await followAway(); if (++ticks % 8 === 0) await loadList(); } catch { /* said by the other refresh, or tried again */ } finally { ticking = false; }
 }, 1500);
 showTab();

@@ -49,7 +49,7 @@ export function saveMeta(job) {
     // Written aside, then renamed: list_jobs and the watch page never read half a file.
     const f = metaFile(id), t = `${f}.${process.pid}.tmp`;
     writeFileSync(t, JSON.stringify({ id, agent, kind, status, started, ended, error, sessionId, chars, background, cwd, title,
-      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid, fromChat, pid: process.pid, quota: job.quota, task: job.task, footer: job.footer }), { mode: 0o600 });
+      mode, group, children, progress, review, model, effort, level, askedModel, expect, author, applied, base, chosen, agentPid, fromChat, pid: process.pid, quota: job.quota, task: job.task, run: job.run, footer: job.footer }), { mode: 0o600 });
     renameSync(t, f);
   } catch { /* best effort */ }
 }
@@ -254,11 +254,11 @@ function pickLevelModel(adapter, level, cfg, a) {
 }
 
 // Starts a job. Returns the job; job.done resolves to the result text or rejects with an Error.
-export function start(p, { onProgress, group, task } = {}) {
+export function start(p, { onProgress, group, task, run } = {}) {
   const id = newJobId();
   const job = {
     id, agent: p.adapter.id, kind: "agent", status: "running", started: Date.now(), background: p.background, cancelRequested: false,
-    cwd: p.cwd, title: task || titleOf(p.task, p.cfg.keep_prompts), task, group, chosen: p.chosen, fromChat: !!p.chat || undefined,
+    cwd: p.cwd, title: task || titleOf(p.task, p.cfg.keep_prompts), task, run, group, chosen: p.chosen, fromChat: !!p.chat || undefined,
     mode: p.patch ? "patch" : p.worktree ? "worktree" : p.write ? "write" : "read",
   };
   let proc = null;

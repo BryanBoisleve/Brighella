@@ -12,7 +12,7 @@ import { log } from "./log.mjs";
 import { withMutexSync } from "./mutex.mjs";
 import { privateState, stateDir } from "./paths.mjs";
 import { pidAlive } from "./lock.mjs";
-import { newJobId } from "./run.mjs";
+import { listJobs, newJobId } from "./run.mjs";
 import { readJob } from "./apply.mjs";
 
 const MOST = 50;
@@ -112,10 +112,12 @@ export function runTask(adapters, id, { slot } = {}) {
   // Taken first: two pages never run it twice.
   const t = change((l) => {
     const x = one(l, id);
-    if (slot && !(slot > (x.slot || 0) && x.on)) return null;
+    const again = slot && x.last?.slot === slot && !x.last.again && cut(x); // its process died: made up for, once
+    if (slot && !((slot > (x.slot || 0) || again) && x.on)) return null;
+    if (again) { const j = listJobs({ limit: Infinity, all: true }).find((y) => y.run === `${id} ${slot}`); if (j) { x.last = { t: x.last.t, job: j.id }; return null; } } // it had started after all
     if (isRunning(x)) { if (slot) { x.slot = slot; return null; } throw new UserError("This task is already running."); }
     if (slot) x.slot = slot;
-    x.last = { t: Date.now(), by: process.pid };
+    x.last = { t: Date.now(), by: process.pid, ...(slot ? { slot } : {}), ...(again ? { again } : {}) };
     return { ...x };
   });
   if (!t) return null;
@@ -123,7 +125,7 @@ export function runTask(adapters, id, { slot } = {}) {
   try {
     const adapter = adapters.find((a) => a.id === t.agent);
     if (!adapter) throw new UserError("This agent is not installed, or turned off.");
-    ({ job } = launch(adapters, adapter.tool, { prompt: t.prompt + ALONE, cwd: t.cwd, patch: t.patch, web_search: t.web, background: effective(t.agent).values.allow_background, ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) }, { task: t.name }));
+    ({ job } = launch(adapters, adapter.tool, { prompt: t.prompt + ALONE, cwd: t.cwd, patch: t.patch, web_search: t.web, background: effective(t.agent).values.allow_background, ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) }, { task: t.name, run: slot ? `${id} ${slot}` : undefined }));
   } catch (e) { error = e.message; }
   change((l) => { const x = l.find((y) => y.id === id); if (x) x.last = { t: Date.now(), ...(job ? { job: job.id } : { error }) }; });
   log("info", { event: "task", task: id, agent: t.agent, job: job?.id, late: slot ? Date.now() - slot : undefined, error: error ? "not started" : undefined });
@@ -137,7 +139,7 @@ export function keepTasks(adapters) {
     let l = [];
     try { l = readTasks(); } catch (e) { log("error", { event: "task", error: e.message }); return; }
     for (const t of l) try {
-      const due = dueNow(t);
+      const due = dueNow(t) || (t.on && cut(t) && t.last.slot && !t.last.again && t.last.slot === lastSlot(t.when) && Date.now() - t.last.slot <= LATE_MS ? "run" : null);
       if (due === "run") runTask(adapters(), t.id, { slot: lastSlot(t.when) });
       else if (due === "missed") change((all) => { const x = one(all, t.id); x.slot = lastSlot(x.when); x.missed = x.slot; });
     } catch (e) { log("error", { event: "task", task: t.id, error: e.message }); }
