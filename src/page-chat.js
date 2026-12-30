@@ -202,13 +202,18 @@ async function gotLost(sent, got, agent, chat) { // did the conversation stay as
   return (await api("chat/read", { agent, chat, have: "", open: "" })).last === sent.seen;
 }
 async function followAway() {
-  for (const a of [...away]) {
+  for (const a of [...away]) try {
     const got = await api("chat/job", { id: a.job.id });
     if (got.status === "running" || !away.includes(a)) continue;
     const chat = a.chat || got.chat, lost = await gotLost(a.sent, got, a.agent, chat);
     if (!away.includes(a)) continue;
     away.splice(away.indexOf(a), 1);
     if (lost) notSent(chat ? a.agent + " " + chat : "new", a.sent);
+  } catch { // its trace is gone: after a while, the message is given back rather than forgotten
+    a.missed = (a.missed || 0) + 1;
+    if (a.missed < 20 || !away.includes(a)) continue;
+    away.splice(away.indexOf(a), 1);
+    notSent(a.chat ? a.agent + " " + a.chat : "new", a.sent);
   }
 }
 async function openChat(id) {
@@ -288,20 +293,21 @@ async function askThem() {
     await openChat(id); loadList();
   } catch (e) { if (C.view === view) cSay(esc(e.message), "failed"); } finally { C.sending = false; drawBar(); }
 }
+const message = () => ({ agent: C.agent, chat: C.chat?.id, text: $("cText").value, model: C.chat && agentOf(C.agent).fixedModel ? "" : value("cModel"), files: C.files.map((f) => f.id || null), effort: $("cEffort").value, cwd: value("cDir"), write: $("cRights").value === "write", web: $("cWeb").checked, tools: toolsOn() });
 async function sendIt(sure) {
   if (many()) return C.chat ? undefined : askThem();
   if (C.files.some((f) => !f.id)) return;
   const files = C.files;
   const text = $("cText").value, c = C.chat;
   if (!text.trim() || C.job || C.sending) return;
-  const view = C.view, draft = draftOf();
+  const view = C.view, draft = draftOf(), agent = C.agent, seen = c?.last;
   if (sure) C.sure = true; // for as long as this conversation is shown
   C.sending = true; cSay(""); drawBar();
   try {
-    const { job } = await post("send", { agent: C.agent, chat: c?.id, text, seen: c?.last, sure: sure || C.sure, model: c && agentOf(C.agent).fixedModel ? "" : value("cModel"), files: files.map((f) => f.id), effort: $("cEffort").value, cwd: value("cDir"), write: $("cRights").value === "write", web: $("cWeb").checked, tools: toolsOn() });
-    if (C.view !== view) { if (drafts.get(draft) === text) drafts.delete(draft); if (attached.get(draft) === files) attached.delete(draft); return; }
+    const { job } = await post("send", { ...message(), seen, sure: sure || C.sure });
+    if (C.view !== view) { away.push({ job: { id: job, started: Date.now() }, sent: { text, files, seen }, agent, chat: c?.id }); if (drafts.get(draft) === text) drafts.delete(draft); if (attached.get(draft) === files) attached.delete(draft); return; }
     if ($("cText").value === text) { $("cText").value = ""; grow(); } // not what was typed meanwhile
-    Object.assign(C, { job: { id: job, started: Date.now() }, pending: { text, files, seen: c?.last }, after: "", stuck: null });
+    Object.assign(C, { job: { id: job, started: Date.now() }, pending: { text, files, seen }, after: "", stuck: null });
     if (C.files === files) { C.files = []; drawFiles(); }
     drawBar(); drawChat(); toEnd();
   } catch (e) {
@@ -319,6 +325,7 @@ Object.assign(act, {
   cUnsent: () => {
     const l = unsent.get(draftOf()), u = l?.[0];
     if (!u) return;
+    if (C.files.some((f) => !f.id)) return cSay("A file is still being added. Take the message back after that.");
     const files = [...(u.files || []), ...C.files];
     if (files.length > 10 || files.filter((f) => f.kind === "image").length > 5) { cSay("With its files and those you have added, there would be too many (at most 10, 5 of them pictures). Send this message or remove files, then take the other one back.", "failed"); return; }
     if (l.length > 1) unsent.set(draftOf(), l.slice(1)); else unsent.delete(draftOf());
@@ -366,9 +373,11 @@ Object.assign(act, {
   cToolsAgain: () => drawTools(true),
   cSet: () => { side(true); $("cModel").focus(); },
   cAccept: async () => {
-    const view = C.view, text = $("cText").value, files = C.files;
+    const view = C.view, was = JSON.stringify(message());
     await post("accept", { agent: C.agent, chat: C.chat.id });
-    if (C.view === view && $("cText").value === text && C.files === files) await sendIt(false); // what was accepted, and nothing else
+    if (C.view !== view) return;
+    if (JSON.stringify(message()) === was) await sendIt(false); // what was there at the click, and nothing else
+    else cSay("Accepted. Your message has changed since: press Send.");
   },
   cAll: () => { C.all = !C.all; return loadList(); },
   cMore: () => { C.n += 100; return loadList(); },

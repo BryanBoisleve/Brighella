@@ -88,7 +88,8 @@ export function listSeveral({ q = "", limit = 60 } = {}) {
 
 export function stopSeveral(id) {
   allowed();
-  const g = load(id);
+  load(id);
   writeFileSync(stopFile(id), "", { mode: 0o600 });
-  for (const x of g.items) if (x.job) try { requestCancel(x.job); } catch { /* it has ended */ }
+  // read after the stop is written: a job that is not there yet sees it
+  for (const x of load(id).items) if (x.job) try { requestCancel(x.job); } catch { /* it has ended */ }
 }

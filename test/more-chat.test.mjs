@@ -174,15 +174,19 @@ test("a run whose process died before its job is made up for, once, and never st
   const task = (id, last) => ({ id, name: id, prompt: "do it", agent: "codex", model: "", effort: "", cwd: s.work, patch: false, web: false, on: true, since: Date.now() - 86_400_000, slot,
     when: { at: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`, days: [0, 1, 2, 3, 4, 5, 6] }, last: { t: slot, by: dead, slot, ...last } });
   mkdirSync(join(s.state, "jobs"), { recursive: true });
-  // The first never started, the second had already been tried again, the third had started its job.
-  writeFileSync(f, JSON.stringify([task("aaaaaaa1"), task("aaaaaaa2", { again: true }), task("aaaaaaa3")]));
+  // The first never started, the second had already been tried again, the third had started its job, the job
+  // of the fourth was made but its agent never started, and the fifth was changed since.
+  writeFileSync(f, JSON.stringify([task("aaaaaaa1"), task("aaaaaaa2", { again: true }), task("aaaaaaa3"), task("aaaaaaa4", { by: undefined, job: "bbbbbbb4" }), { ...task("aaaaaaa5"), since: Date.now() }]));
+  writeFileSync(join(s.state, "jobs", "bbbbbbb4.json"), JSON.stringify({ id: "bbbbbbb4", agent: "codex", status: "running", pid: dead, started: slot, title: "aaaaaaa4", task: "aaaaaaa4", run: `aaaaaaa4 ${slot}` }));
   writeFileSync(join(s.state, "jobs", "bbbbbbb3.json"), JSON.stringify({ id: "bbbbbbb3", agent: "codex", status: "done", started: slot, ended: slot + 1, title: "aaaaaaa3", task: "aaaaaaa3", run: `aaaaaaa3 ${slot}` }));
   await page(s, { BRIGHELLA_TASKS_MS: "200" }, async ({ get, until }) => {
-    const l = (await until("state", (x) => x.tasks.list[0].status === "done" && x.tasks.list[2].status === "done")).tasks.list;
+    const l = (await until("state", (x) => [0, 2, 3].every((i) => x.tasks.list[i].status === "done"))).tasks.list;
     assert.equal(l[1].status, "lost");
+    assert.equal(l[4].status, "lost");
     assert.equal(l[2].last.job, "bbbbbbb3");
+    assert.notEqual(l[3].last.job, "bbbbbbb4");
     await sleep(700);
-    assert.deepEqual((await get("state")).jobs.map((j) => j.task).sort(), ["aaaaaaa1", "aaaaaaa3"]);
+    assert.deepEqual((await get("state")).jobs.map((j) => j.task).sort(), ["aaaaaaa1", "aaaaaaa3", "aaaaaaa4", "aaaaaaa4"]);
   });
 });
 
