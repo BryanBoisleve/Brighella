@@ -16,8 +16,8 @@ export const installedAgents = () => AGENT_LIST.filter((a) => effective(a.id).va
 const byName = (adapters, name) => adapters.find((x) => x.tool === name || x.id === name);
 
 // Returns { job, background, what } or, for preview=true, { text }.
-// chat: from the chat of the watch page. Never set from the arguments an agent sends.
-export function launch(adapters, tool, a, { onProgress, chat } = {}) {
+// chat: from the chat of the watch page; task: the name of a scheduled task. Never set from the arguments an agent sends.
+export function launch(adapters, tool, a, { onProgress, chat, task } = {}) {
   if (tool === "run_recipe") {
     const r = fillRecipe(a.name, a);
     return launch(adapters, r.tool, { ...r.args, ...(a.preview !== undefined ? { preview: a.preview } : {}) }, { onProgress });
@@ -62,7 +62,7 @@ export function launch(adapters, tool, a, { onProgress, chat } = {}) {
   if (!adapter) throw new UserError(`unknown tool ${tool}`);
   if (a.preview) return { text: previewText([{ label: adapter.label, adapter, args: a }]) };
   const p = prepare(adapter, a, { chat });
-  return keep(start(p, { onProgress: p.background ? undefined : onProgress }), p.background, adapter.label);
+  return keep(start(p, { onProgress: p.background ? undefined : onProgress, task }), p.background, adapter.label);
 }
 
 // preview=true: what would be sent and with which rights. Nothing is started, no quota is used.

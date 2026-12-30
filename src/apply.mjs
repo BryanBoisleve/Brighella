@@ -70,6 +70,12 @@ export async function applyJob(id, { undo = false } = {}) {
   } finally { release(); }
 }
 
+// The user does not want this change: it is not asked about any more. The patch stays with the job.
+export function dismissJob(id) {
+  if (!patchOf(readJob(id))) throw new UserError(`Job ${id} has no change.`);
+  updateMeta(id, { dismissed: Date.now() });
+}
+
 function updateMeta(id, fields) {
   const t = `${metaFile(id)}.${process.pid}.tmp`;
   writeFileSync(t, JSON.stringify({ ...readJob(id), ...fields }), { mode: 0o600 });

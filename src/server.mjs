@@ -15,7 +15,7 @@ import { releaseAllLocks, pruneSessions, pidAlive, activeLocks } from "./lock.mj
 import { killAll, anyRunning, depth } from "./proc.mjs";
 import { spawnedDir, VERSION, privateState } from "./paths.mjs";
 import { log } from "./log.mjs";
-import { openByItself, openOnRequest } from "./dashboard.mjs";
+import { openByItself, openOnRequest, pageForTasks } from "./dashboard.mjs";
 
 export const ADAPTERS = BY_TOOL;
 // Tools every server adds to the agent tools it exposes.
@@ -235,6 +235,7 @@ export function serve(opts = {}) {
   const currentTools = () => toolList(enabledAdapters());
   housekeeping();
   depth(); // walk the process tree once, before the first call
+  pageForTasks();
 
   const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
   const inflight = new Map(); // request id -> job

@@ -61,6 +61,17 @@ export function openByItself() {
   } catch { /* a page is never worth a failed call */ }
 }
 
+// Scheduled tasks need the page: a session of a CLI starts it, without a window.
+export async function pageForTasks() {
+  try {
+    const { tasksOn } = await import("./tasks.mjs");
+    if (!tasksOn() || depth() > 0 || (process.env.CI && process.env.CI !== "false") || await runningPage()) return;
+    startPage("--no-open");
+  } catch { /* the page starts them when it is opened */ }
+}
+// Whether the page that is registered is this one: only that one stays for the tasks.
+export const isThePage = () => { try { return JSON.parse(readFileSync(pageFile(), "utf8")).pid === process.pid; } catch { return false; } };
+
 // The user asked for it (list_jobs open_page=true).
 export function openOnRequest() {
   const why = whyNot();

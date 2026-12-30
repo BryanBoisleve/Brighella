@@ -25,7 +25,7 @@ npx brighella@latest setup     # ajouter --hook pour le verrou des modifications
 npx brighella@latest doctor    # vérifier que tout est en place
 ```
 
-`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.3.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
+`@latest` fait chercher la dernière version par npx, au lieu d'une version qu'il aurait gardée. Pour une version précise : `brighella@1.4.0`. L'adresse GitHub marche aussi : `npx github:BryanBoisleve/Brighella#semver:x setup`. Lancé par npx, `setup` copie Brighella dans `~/.local/share/brighella/<version>` (le cache de npx est temporaire) : les clients le lancent ensuite directement, sans téléchargement à chaque démarrage.
 
 `setup` montre ce qu'il modifie et sauvegarde chaque fichier avant (`*.bak-brighella`) :
 
@@ -200,11 +200,12 @@ Lance-les avec `/brighella:recipe` dans Claude Code, en le demandant à ton agen
 brighella watch   # page locale (127.0.0.1, jeton aléatoire) : voir plus bas
 brighella usage   # appels, réussite, délais dépassés, quotas, durée médiane, p90 et totale, tokens, coût et modèles, par agent (--days N, --json ; alias : stats)
 brighella digest  # ce qui a marché, ce qui a échoué et pourquoi, face à la période d'avant (--days 7, --json)
+brighella tasks   # tes tâches planifiées : voir plus bas
 brighella resume <job_id> # continue un relais
 brighella open <job_id>   # reprend à la main la session d'un appel, dans la CLI de l'agent
 ```
 
-La page s'ouvre toute seule une fois, au premier appel qui lance un agent. Ensuite : `/brighella:watch`, ou demande à ton agent d'ouvrir la page de Brighella, ou lance `brighella watch`. Pour l'avoir à chaque session, ou jamais, change `open_dashboard` (`once`, `always`, `never`) ou le choix en bas de la page. Toutes les conversations partagent la même page. Celle qui s'est ouverte seule s'arrête après environ dix minutes sans onglet, sauf si un job lancé depuis elle tourne encore ; un onglet resté ouvert affiche alors « Not connected ».
+La page s'ouvre toute seule une fois, au premier appel qui lance un agent. Ensuite : `/brighella:watch`, ou demande à ton agent d'ouvrir la page de Brighella, ou lance `brighella watch`. Pour l'avoir à chaque session, ou jamais, change `open_dashboard` (`once`, `always`, `never`) ou le choix en bas de la page. Toutes les conversations partagent la même page. Celle qui s'est ouverte seule s'arrête après environ dix minutes sans onglet, sauf si un job lancé depuis elle tourne encore ou si une [tâche planifiée](#tâches-planifiées) est active ; un onglet resté ouvert affiche alors « Not connected ».
 
 Sur la page de `brighella watch`, **Show charts** dessine les appels par jour, la réussite, la vitesse et les tokens de chaque agent, et le banc d'essai. Passe sur une barre, ou va dessus avec Tab, pour voir ses nombres. Les relais qui t'attendent sont en haut ; le banc et la mémoire de projet sont en bas.
 
@@ -230,10 +231,14 @@ L'onglet **Chat** de la page montre les conversations de chaque CLI sur cette ma
 - **Droits.** L'IA peut lire le dossier de la conversation, pas le modifier, sauf si tu choisis **Can edit files**. Les limites sont celles de tout appel (`deny_paths`, `max_effort`, appels par heure...), et le bas de la réponse donne la commande d'annulation. La mémoire de projet et `short_answers` ne sont pas ajoutés : l'IA ne reçoit que tes mots.
 - **Send to another AI** ouvre là-bas une nouvelle conversation. Tu choisis ce qui est envoyé :
   - **toute la conversation** : ce que toi et la première IA avez dit, sans ce que ses outils ont renvoyé. Au-delà de 300 000 octets, le milieu est retiré et la page dit combien de messages. Elle dit aussi quand un élément était trop gros pour être lu ;
-  - **un résumé**, écrit par l'IA de la conversation : le but, les décisions, ce qui est fait, ce qui reste. Il coûte un appel de plus à cette IA, dans une session à part. Tu le lis, et tu le modifies si tu veux, avant l'envoi. Des détails peuvent se perdre.
+  - **un résumé**, écrit par l'IA de la conversation : le but, les décisions, ce qui est fait, ce qui reste. Il coûte un appel de plus à cette IA, dans une session à part. Tu le lis, et tu le modifies si tu veux, avant l'envoi. Des détails peuvent se perdre ;
+  - **un résumé écrit par l'IA qui prend la suite**, pour quand la première n'a plus de quota. Elle lit alors toute la conversation une fois.
 
   Tu vois d'abord la taille et le fournisseur qui recevra le texte, avec un avertissement si quelque chose ressemble à une clé. La première conversation ne change pas.
-- **La page.** Modèle, effort, droits et dossier sont dans le panneau de gauche, qui peut être masqué. Entrée envoie, Maj + Entrée va à la ligne.
+- **Plus de quota ?** La page dit quand il revient, si la CLI l'a indiqué, et propose les autres IA. Ton message te suit : dans une nouvelle conversation, il est simplement posé à l'autre IA ; sinon la conversation part aussi, avec un résumé écrit par celle qui prend la suite.
+- **Fichiers.** Colle, dépose ou choisis des images (png, jpg, gif, webp), des PDF et des fichiers texte, dix par message. Un texte part dans le message lui-même (200 Ko au plus). Les images marchent avec Codex, Claude, Gemini et Copilot, les PDF avec Claude. Mistral et Grok n'ouvrent que les images qui sont dans le dossier. Un fichier dont le nom est dans `deny_paths` est refusé. Les copies sont gardées avec les jobs, pendant `retention_days`.
+- **Chercher dans les messages.** Écris dans la recherche, puis **Search in the messages of every AI**. La page lit les conversations sur ton disque, sans quota, quels que soient les accents et les majuscules. Elle s'arrête après 20 secondes ou 40 conversations, les plus récentes d'abord, et le dit.
+- **La page.** Modèle, effort, droits et dossier sont dans le panneau de gauche, qui peut être masqué. **Other...** permet d'écrire un modèle absent de la liste. Entrée envoie, Maj + Entrée va à la ligne.
 - Rien n'est envoyé, donc aucun quota n'est utilisé, avant que tu appuies sur **Send**.
 
 | CLI | Sur la page | À savoir |
@@ -246,6 +251,10 @@ L'onglet **Chat** de la page montre les conversations de chaque CLI sur cette ma
 | Grok | lire, continuer, créer | Grok ne reprend une conversation que dans le bac à sable où elle a commencé. Pour tes propres conversations, la page dit ce que cela change et te demande d'accepter, une fois pour chacune : Grok tourne alors avec tes réglages et tes hooks Grok, et les limites tiennent par ses règles, sans le bac à sable du système derrière. Celles commencées sur la page gardent le bac à sable, et restent sur la page. |
 
 Les conversations lancées par des programmes, appels de Brighella compris, sont masquées tant que tu ne les demandes pas. Le format de ces fichiers appartient à chaque CLI et peut changer : une conversation que Brighella ne sait pas lire n'est pas présentée comme complète.
+
+#### Une question à plusieurs IA
+
+Choisis **Several AIs** dans la liste des IA, coches-en au moins deux, avec un modèle pour chacune si tu veux, et pose ta question. Les réponses arrivent côte à côte : **Go on with** ouvre la conversation de celle que tu préfères. Chaque réponse coûte un appel, et `max_parallel` limite combien tournent en même temps. Elles peuvent lire le dossier, pas le modifier, et ne reçoivent pas tes outils. La question est une nouvelle conversation dans chaque CLI.
 
 #### Tes outils et tes skills dans le chat
 
@@ -260,10 +269,25 @@ Par défaut, une IA appelée depuis le chat n'a aucun de tes serveurs MCP, sauf 
 - **Tu dis oui à chaque action.** Un outil que son serveur déclare en lecture seule tourne tout de suite. Pour tout autre, la page montre l'outil et ce qu'il va recevoir, avec **Allow**, **Allow in this conversation** et **Refuse**. Pour les services de Claude, la lecture demande aussi, sauf si tes propres permissions Claude Code autorisent déjà l'outil. Sans réponse après dix minutes, l'action n'est pas faite.
 - Ces serveurs agissent **en dehors du dossier**, quels que soient les droits du message : envoyer un mail n'est pas modifier un fichier.
 - Ce qu'un outil renvoie va au fournisseur de l'IA qui s'en sert.
-- Le choix se refait pour chaque conversation. Rien n'est coché d'avance.
+- Le choix se refait pour chaque conversation. Rien n'est coché d'avance. **Keep this choice for another time** lui donne un nom, « Mail et agenda » par exemple, pour le recocher d'un clic. Il ne donne jamais un oui d'avance.
 - Pas possible : les serveurs qui utilisent l'ancien transport SSE, ceux auxquels une autre CLI que Claude Code est connectée avec son propre compte, et les serveurs d'un projet (`.mcp.json`). Tes propres conversations Grok ne peuvent pas utiliser tes outils : envoie-les vers une nouvelle.
 - Gemini les reçoit par le serveur Brighella d'Antigravity : il faut `brighella setup`, en 1.3.0 ou plus récent.
 - Quand un service de Claude est coché, Claude ne charge pas les réglages du projet, qui pourraient autoriser un outil sans demander. Il lui est dit de lire `CLAUDE.md`.
+
+### Tâches planifiées
+
+Sur la page, **Scheduled tasks** fait faire la même chose à une IA, aux jours et à l'heure que tu choisis : lire les commits de la veille, chercher une information chaque lundi. Tu choisis l'IA, le modèle, le dossier, et si elle peut chercher sur le web.
+
+- **Elle peut proposer des modifications, si tu le coches.** Elle travaille alors sur une copie du projet (il faut un dépôt git). La modification attend en haut de la page : lis-la, puis **Apply** ou **No, thanks**. Rien n'est écrit dans le dossier avant.
+- Elle ne reçoit jamais tes serveurs MCP ni tes skills. Un agent ne peut ni créer ni lancer une tâche : seulement toi, sur la page ou avec `brighella tasks`.
+- **C'est la page qui les lance**, donc l'ordinateur doit être allumé. Tant qu'une tâche est active, la page une fois ouverte reste en arrière-plan. Après un redémarrage, ta prochaine session Claude Code, Codex ou Antigravity la relance, sans fenêtre. Rien n'est installé dans le système.
+- Une tâche manquée de moins de 12 heures tourne quand la page revient. Au-delà, elle est marquée manquée. Elle ne tourne jamais deux fois pour la même heure.
+- Chaque passage utilise ton quota, avec tes limites habituelles. `notify` te prévient quand l'une est finie, quelle que soit sa durée.
+
+```sh
+brighella tasks             # la liste
+brighella tasks run <id>    # maintenant. Aussi : on, off, remove
+```
 
 ## Ce que l'agent appelé peut faire
 
