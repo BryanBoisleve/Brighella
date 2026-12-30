@@ -88,6 +88,28 @@ test("one question to several AIs: each answers on its own, and can be stopped",
   });
 });
 
+test("two pages: a stop reaches the one that asks, and a task is started once", async () => {
+  const s = sandbox(), more = { FAKE_MS: "4000", BRIGHELLA_MAX_PARALLEL: "1" };
+  await page(s, more, ({ post, until }) => page(s, more, async (other) => {
+    const { id } = await post("chat/several", { to: [{ agent: "codex" }, { agent: "gemini" }], text: "q", cwd: s.work });
+    await until(`chat/several?id=${id}`, (x) => x.items[0].status === "running");
+    await other.post("chat/several/stop", { id });
+    const g = await until(`chat/several?id=${id}`, (x) => x.items.every((i) => !["running", "waiting"].includes(i.status)));
+    assert.deepEqual(g.items.map((x) => [x.status, !!x.job]), [["cancelled", true], ["cancelled", false]]);
+    await post("tasks/save", { prompt: "do it", agent: "codex", cwd: s.work, at: "00:00", days: [1] });
+    const task = (await until("state", (x) => x.tasks.list.length)).tasks.list[0].id;
+    const both = await Promise.all([post("tasks/run", { id: task }), other.post("tasks/run", { id: task })]);
+    assert.equal(both.filter((r) => r.ok).length, 1);
+    assert.match(both.find((r) => r.error).error, /already running/);
+    // The process that had claimed it is gone, before any job: it is said, and it can run again.
+    const f = join(s.state, "tasks.json"), l = JSON.parse(readFileSync(f, "utf8"));
+    l[0].last = { t: Date.now(), by: 2 ** 22 + 12345 };
+    writeFileSync(f, JSON.stringify(l));
+    await until("state", (x) => x.tasks.list[0].status === "lost");
+    assert.deepEqual(await post("tasks/run", { id: task }), { ok: true });
+  }));
+});
+
 test("the search reads the messages, whatever the accents and the way they are written", async () => {
   const s = sandbox();
   const a = chat(s, [["user", "first"], ["assistant", "The \"Été\" of 2026 was hot"], ["user", "thanks"]]);

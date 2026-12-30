@@ -97,9 +97,11 @@ export const turnTask = (id, on) => change((l) => { const t = one(l, id); if (on
 export const removeTask = (id) => change((l) => { l.splice(l.indexOf(one(l, id)), 1); });
 
 const jobOf = (id) => { try { return readJob(id); } catch { return null; } };
-const isRunning = (t) => { const m = t.last?.job && jobOf(t.last.job); return !!m && m.status === "running" && pidAlive(m.pid); };
+// Between the moment a run is claimed and its job, `by` is the process that starts it.
+const cut = (t) => !!t.last?.by && !pidAlive(t.last.by);
+const isRunning = (t) => { if (t.last?.by) return !cut(t); const m = t.last?.job && jobOf(t.last.job); return !!m && m.status === "running" && pidAlive(m.pid); };
 export function listTasks() {
-  return readTasks().map((t) => { const m = t.last?.job && jobOf(t.last.job); return { ...t, next: t.on ? nextSlot(t.when) : null, status: t.last?.error ? "failed" : isRunning(t) ? "running" : m ? (m.status === "running" ? "lost" : m.status) : t.last ? "done" : null }; });
+  return readTasks().map((t) => { const m = t.last?.job && jobOf(t.last.job); return { ...t, next: t.on ? nextSlot(t.when) : null, status: t.last?.error ? "failed" : cut(t) ? "lost" : isRunning(t) ? "running" : m ? (m.status === "running" ? "lost" : m.status) : t.last ? "done" : null }; });
 }
 export function tasksOn() { try { return readTasks().some((t) => t.on); } catch { return false; } }
 
@@ -113,7 +115,7 @@ export function runTask(adapters, id, { slot } = {}) {
     if (slot && !(slot > (x.slot || 0) && x.on)) return null;
     if (isRunning(x)) { if (slot) { x.slot = slot; return null; } throw new UserError("This task is already running."); }
     if (slot) x.slot = slot;
-    x.last = { t: Date.now() };
+    x.last = { t: Date.now(), by: process.pid };
     return { ...x };
   });
   if (!t) return null;

@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { effective } from "./config.mjs";
 import { deniedName } from "./deny.mjs";
 import { UserError } from "./errors.mjs";
+import { MAX } from "./images.mjs";
 import { privateState, stateDir } from "./paths.mjs";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i, PDF = /\.pdf$/i;
@@ -52,6 +53,7 @@ export function withFiles(text, ids, adapter) {
   if (ids.length > MOST_FILES) throw new UserError(`At most ${MOST_FILES} files in a message.`);
   const files = ids.map(fileOf), images = files.filter((f) => f.kind === "image").map((f) => f.path);
   if (images.length && !["option", "read"].includes(adapter.images)) throw new UserError(`${adapter.label} only opens pictures that are in the folder of the conversation. Put the picture there and name it in your message, or choose another AI.`);
+  if (images.length > MAX) throw new UserError(`At most ${MAX} pictures in a message.`);
   const pdf = files.filter((f) => f.kind === "pdf");
   if (pdf.length && !adapter.pdf) throw new UserError(`${adapter.label} cannot be given a PDF from here. Claude can.`);
   const parts = files.filter((f) => f.kind === "text").map((f) => { const tag = `file-${randomBytes(4).toString("hex")}`; return `<${tag} name="${f.name}">\n${textOf(readFileSync(f.path))}\n</${tag}>`; });

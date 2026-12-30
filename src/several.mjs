@@ -1,6 +1,6 @@
 // One question of the user, from the chat, to several AIs at once: a new conversation with each, read
 // side by side, and any of them can be gone on with. Read-only: they share one folder.
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { namesOf } from "./attach.mjs";
@@ -15,6 +15,7 @@ import { readJob } from "./apply.mjs";
 
 const dir = () => join(stateDir(), "chats", "several");
 const fileOf = (id) => { if (!/^[0-9a-f]{8}$/.test(String(id))) throw new UserError("unknown question"); return join(dir(), `${id}.json`); };
+const stopFile = (id) => fileOf(id).replace(/json$/, "stop"); // seen by the process that asks the others, whichever it is
 const live = new Map(); // those whose calls this process starts
 function save(g) {
   privateState();
@@ -37,7 +38,7 @@ export function askSeveral(adapters, b) {
   live.set(g.id, g);
   save(g);
   const next = () => {
-    const x = !g.stopped && g.items.find((i) => !i.job && !i.error);
+    const x = !existsSync(stopFile(g.id)) && g.items.find((i) => !i.job && !i.error);
     if (!x) return;
     let done = Promise.resolve();
     try {
@@ -57,7 +58,7 @@ export function readSeveral(id) {
   return { id: g.id, title: g.title, text: g.text, files: (g.files || []).map((name) => ({ name })), cwd: g.cwd, at: g.t, items: g.items.map((x) => {
     const out = { agent: x.agent, model: x.model, job: x.job, status: "failed", error: x.error || "" };
     if (x.error) return out;
-    if (!x.job) return { ...out, ...(g.stopped ? { status: "cancelled" } : pidAlive(g.owner) ? { status: "waiting" } : { error: "The page was closed before this one was asked." }) };
+    if (!x.job) return { ...out, ...(existsSync(stopFile(g.id)) ? { status: "cancelled" } : pidAlive(g.owner) ? { status: "waiting" } : { error: "The page was closed before this one was asked." }) };
     let m;
     try { m = readJob(x.job); } catch { return { ...out, error: "This answer is no longer kept by Brighella. It is still in the conversations of the CLI." }; }
     Object.assign(out, { model: m.model || x.model, started: m.started, ended: m.ended, chat: m.sessionId || null });
@@ -76,7 +77,7 @@ export function listSeveral({ q = "", limit = 60 } = {}) {
   for (const f of files) {
     let g;
     try { g = JSON.parse(readFileSync(join(dir(), f), "utf8")); } catch { continue; }
-    if (g.t < before) { rmSync(join(dir(), f), { force: true }); continue; }
+    if (g.t < before) { for (const x of [f, f.replace(/json$/, "stop")]) rmSync(join(dir(), x), { force: true }); continue; }
     if (words.every((w) => `${g.title} ${g.cwd}`.toLowerCase().includes(w))) out.push({ id: g.id, title: g.title, cwd: g.cwd, at: g.t });
   }
   out.sort((a, b) => b.at - a.at);
@@ -86,6 +87,6 @@ export function listSeveral({ q = "", limit = 60 } = {}) {
 export function stopSeveral(id) {
   allowed();
   const g = load(id);
-  if (live.has(id)) { g.stopped = true; save(g); }
+  writeFileSync(stopFile(id), "", { mode: 0o600 });
   for (const x of g.items) if (x.job) try { requestCancel(x.job); } catch { /* it has ended */ }
 }

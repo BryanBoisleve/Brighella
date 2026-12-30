@@ -1,5 +1,5 @@
 // The Chat tab of the watch page. Put inside page.html by watch.mjs; uses its api(), esc() and act.
-const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, sure: false, mine: null, picked: new Set(), files: [], folders: [], found: null, mark: null, stuck: null, many: new Map() };
+const C = { agents: [], agent: null, list: null, all: false, chat: null, job: null, pending: null, form: null, n: 60, sending: false, view: 0, sure: false, mine: null, picked: new Set(), files: [], unsent: null, folders: [], found: null, mark: null, stuck: null, many: new Map() };
 const TOOLS = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity", mistral: "Vibe", grok: "Grok", copilot: "Copilot" };
 const agentOf = (id) => C.agents.find((x) => x.id === id), labelOf = (id) => agentOf(id)?.label || NAMES[id] || id;
 const SEVERAL = "several", many = () => C.agent === SEVERAL; // one question to several AIs: a list of its own
@@ -192,7 +192,7 @@ async function openChat(id) {
   drafts.set(draftOf(), $("cText").value);
   attached.set(draftOf(), C.files);
   C.agentOfChat = C.agent;
-  Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null, sure: false, mark: null, stuck: null });
+  Object.assign(C, { chat: id ? { id } : null, job: null, pending: null, after: "", form: null, sure: false, mark: null, stuck: null, unsent: null });
   C.files = attached.get(draftOf()) || []; attached.delete(draftOf()); drawFiles();
   $("cText").value = drafts.get(draftOf()) || ""; grow();
   cSay(""); drawForm(); drawList(); drawBar(); drawChat(); if (narrow()) side(false);
@@ -216,12 +216,15 @@ async function followJob() {
   if (got.status !== "done") {
     cSay(esc(got.status === "cancelled" ? "Stopped." : got.error.split("\n\n---\n")[0].slice(0, 1500) || "It ended without an answer (" + got.status + ")."), got.status === "cancelled" ? "" : "failed");
     // Nothing got in the conversation: the message goes back in the box.
-    const back = sent && !sent.passed && !$("cText").value && !C.files.length && (got.quota || !C.chat || C.chat.last === sent.seen);
+    const lost = sent && !sent.passed && (got.quota || !C.chat || C.chat.last === sent.seen), back = lost && !$("cText").value && !C.files.length;
     if (back) { $("cText").value = sent.text; C.files = sent.files || []; drawFiles(); grow(); }
     if (got.quota) {
       C.stuck = { fresh: !sent || sent.seen === undefined, passed: !!sent?.passed };
       cSay("<b>" + esc(labelOf(C.agent)) + " has no quota left" + (got.quota.back ? ", back in " + dur(got.quota.back - Date.now()) : "") + ".</b>" + (got.quota.others.length ? ' <div class="row"><span>Go on with</span>' + got.quota.others.map((id) => '<button data-act="cRelay" data-id="' + esc(id) + '">' + esc(labelOf(id)) + "</button>").join("") + "</div>" : "") + '<details><summary>What it said</summary><div>' + esc(got.error.split("\n\n---\n")[0].slice(0, 1500)) + "</div></details>");
     }
+    // Something else is being written: what was not sent stays one click away.
+    C.unsent = lost && !back ? sent : null;
+    if (C.unsent) $("cMsg").insertAdjacentHTML("beforeend", '<div class="row"><button data-act="cUnsent">Take back the message that was not sent</button></div>');
   }
   drawBar(); drawChat(); loadList();
 }
@@ -230,7 +233,7 @@ function drawFiles() { $("cFiles").innerHTML = C.files.map((f, i) => '<span clas
 async function addFiles(list) {
   if ($("cPen").hidden) return;
   const to = C.files;
-  cSay("");
+  cSay([...list].length > 10 - to.length ? "At most 10 files in a message." : "");
   await Promise.all([...list].slice(0, 10 - to.length).map(async (file) => {
     const f = { name: file.name || "picture.png" };
     to.push(f); drawFiles();
@@ -238,6 +241,7 @@ async function addFiles(list) {
       if (file.size > 20 * 1024 * 1024) throw new Error(f.name + " is larger than 20 MB.");
       const r = await fetch("/api/chat/attach?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "x-brighella-token": T }, body: file }), b = await r.json();
       if (!r.ok) throw new Error(b.error);
+      if (b.kind === "image" && to.filter((x) => x.kind === "image").length >= 5) throw new Error("At most 5 pictures in a message.");
       Object.assign(f, b);
     } catch (e) { if (to.includes(f)) to.splice(to.indexOf(f), 1); if (C.files === to) cSay(esc(e.message), "failed"); }
     if (C.files === to) drawFiles();
@@ -283,6 +287,7 @@ Object.assign(act, {
   tabWatch: () => { location.hash = ""; }, tabChat: () => { location.hash = "talk"; },
   cAllow: async () => { await post("allow", {}); await startChat(); },
   cOpen: (id) => openChat(id),
+  cUnsent: () => { const u = C.unsent; if (!u) return; C.unsent = null; $("cText").value = [u.text, $("cText").value].filter(Boolean).join("\n\n"); C.files = [...(u.files || []), ...C.files].slice(0, 10); drawFiles(); grow(); cSay(""); },
   cAdd: () => $("cPick").click(),
   cFileNo: (i) => { C.files.splice(Number(i), 1); drawFiles(); },
   cStopAll: async () => { await post("several/stop", { id: C.chat.id }); await readChat(); },
