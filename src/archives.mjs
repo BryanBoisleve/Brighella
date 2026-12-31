@@ -144,7 +144,7 @@ async function entriesOf(b, name, type, box) {
   if (type === "tar") return through(null);
   if (type === "gz") {
     const all = await through(zlib.createGunzip()), kept = gzName(b);
-    if (kept && all?.length === 1 && all[0].name === alone) all[0].also = [kept.toString("utf8"), kept.toString("latin1")].map(cleanName);
+    if (kept) for (const e of all || []) e.also = [kept.toString("utf8"), kept.toString("latin1")].map(cleanName); // protected, so is all it holds
     return all;
   }
   if (type === "zst" && zlib.createZstdDecompress) return through(zlib.createZstdDecompress());
@@ -172,14 +172,20 @@ async function describe(all, deny, box, deep) {
   const note = (n) => { const last = n.split("/").pop(); if (!last || box.names.has(last)) return true; box.names.add(last); return (box.letters -= last.length) >= 0; };
   for (const e of mine) for (const n of [e.name, ...(e.also || [])]) if (!note(n)) return "unreadable";
   // The archives in it first, listed or not, and whatever their name: they may hold protected files.
-  for (const e of mine) {
-    if (e.name.endsWith("/") || !e.size || !isPacked(e)) continue;
+  // The short ones first here too: they share the room for texts.
+  let seen = 0;
+  for (const e of [...mine].sort((x, y) => x.size - y.size)) {
+    if (e.name.endsWith("/") || !e.size) continue;
+    if (late()) { unsure++; notes.push("what comes after, for lack of time"); break; }
+    if (++seen % 50 === 0) await new Promise((r) => setImmediate(r)); // the page goes on answering
+    if (e.opaque) { unsure++; notes.push(e.name); continue; }
+    if (!isPacked(e)) continue;
     const b = late() ? null : e.read(), r = b && deep < DEEP ? await look(b, e.name, deny, box, deep + 1) : "unreadable";
     if (r === null) continue;
     if (r === "unreadable") { unsure++; notes.push(e.name); continue; }
     hidden += r.hidden; unsure += r.unsure || 0;
     for (const n of r.names) if (!note(n)) return "unreadable";
-    const t = r.text.slice(0, Math.min(TEXT + 1, Math.max(0, box.text)));
+    const t = Buffer.from(r.text.slice(0, Math.min(TEXT + 1, Math.max(0, box.text)))).toString(); // a copy: a slice keeps all of the text in memory
     box.text -= t.length;
     inside.set(e, t);
   }

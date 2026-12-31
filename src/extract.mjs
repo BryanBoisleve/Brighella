@@ -68,10 +68,10 @@ export function unzip(b, named = false, box = { left: ALL }) {
       at += before;
       const local = b.readUInt16LE(at + 26), data = b.subarray(at + 30 + local + b.readUInt16LE(at + 28)).subarray(0, size);
       if (!b.subarray(at + 30, at + 30 + local).equals(raw)) names.add(b.toString("utf8", at + 30, at + 30 + local));
-      const [name, ...also] = [...names].map(cleanName), open = !(flags & 1);
-      out.push({ name, also: also.filter((x) => x !== name), size: full,
-        // The first bytes, to know what it is. "" when nobody can tell.
-        head: () => { try { return !open ? Buffer.alloc(0) : how === 0 ? data.subarray(0, 600) : how === 8 ? inflateRawSync(data.subarray(0, 4096), { finishFlush: constants.Z_SYNC_FLUSH }).subarray(0, 600) : Buffer.alloc(0); } catch { return Buffer.alloc(0); } },
+      const [name, ...also] = [...names].map(cleanName), open = !(flags & 1); // no password
+      out.push({ name, also: also.filter((x) => x !== name), size: full, opaque: open && how !== 0 && how !== 8, // made smaller in a way that is not read here
+        // The first bytes, to know what it is.
+        head: () => { try { return !open ? Buffer.alloc(0) : how === 0 ? data.subarray(0, 600) : how === 8 ? inflateRawSync(data.subarray(0, 700), { finishFlush: constants.Z_SYNC_FLUSH }).subarray(0, 600) : Buffer.alloc(0); } catch { return Buffer.alloc(0); } },
         read: (most = ENTRY) => {
           most = Math.min(most, ENTRY, box.left);
           if (!open || full > most || size > most * 2 + 1000) return null;

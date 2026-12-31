@@ -204,6 +204,11 @@ test("a protected file in an archive does not come out under another name", asyn
   await safe(tar({ ...pay, "r.zip": zip({ "a.txt": "a" }) }), "x.tar", "a zip at its end");
   const gz = gzipSync("secret rows");
   await safe(Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 8]), gz.subarray(4, 10), Buffer.from("pay.csv\0"), gz.subarray(10)]), "backup.gz", "the name kept by gzip");
+  const held = gzipSync(tar({ "a.txt": "secret" }));
+  await safe(Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 8]), held.subarray(4, 10), Buffer.from("pay.csv\0"), held.subarray(10)]), "backup.gz", "the same, around a tar");
+  const odd = zip({ "members.bin": box });
+  odd[odd.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 10] = 12;
+  await safe(odd, "x.zip", "made smaller in a way that is not read");
   await safe(zip({ "members.bin": box }), "x.zip", "an archive with another ending");
   await safe(zip({ "a.txt": "a", "members.bin": box }), "x.zip", "the same, compressed");
   await safe(zip({ "__MACOSX/in.zip": box }), "x.zip", "where nothing is listed");
@@ -213,6 +218,8 @@ test("a protected file in an archive does not come out under another name", asyn
   await safe(zip({ "cafe\u0301.txt": "secret" }), "x.zip", "an accent written apart");
   const doc = await look(zip({ "n.docx": zip({ "[Content_Types].xml": "", "word/document.xml": "<w:t>x</w:t>", "word/comments.xml": "<w:t>y</w:t>" }) }), "x.zip", []);
   assert.ok(doc.names.includes("comments.xml"), "the parts of a document are known when it is sent");
+  const report = (words) => zip({ "[Content_Types].xml": "", "word/document.xml": `<w:p><w:t>${words}</w:t></w:p>` });
+  assert.match((await look(zip({ ...Object.fromEntries(Array.from({ length: 210 }, (_, i) => [`r${i}.docx`, report("z".repeat(100_100))])), "summary.docx": report("in short") }), "x.zip", [])).text, /in short/);
   // Empty, damaged, and heavy.
   assert.equal((await look(Buffer.alloc(1024), "a.tar", [])).names.length, 0);
   assert.equal((await look(gzipSync(Buffer.alloc(1024)), "a.tar.gz", [])).names.length, 0);
