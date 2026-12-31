@@ -162,6 +162,9 @@ function writeFile(data) {
   renameSync(tmp, f);
 }
 
+// strict_read is only for the agents that have it.
+export const readsStrictly = (agent, values) => !!values.strict_read && SCHEMA.strict_read.agents.includes(agent);
+
 // Effective settings for one agent, with the source of each value.
 // Invalid values in the file or env are skipped and reported in `problems`, never fatal.
 export function effective(agent, { strict = false } = {}) {

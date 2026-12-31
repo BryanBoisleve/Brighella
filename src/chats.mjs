@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { SOURCES, isId, linesBack, linesForward } from "./chat-sources.mjs";
-import { withFiles } from "./attach.mjs";
+import { shorter, withFiles } from "./attach.mjs";
 import { effective, EFFORTS } from "./config.mjs";
 import { launch } from "./dispatch.mjs";
 import { grant } from "./gateway.mjs";
@@ -151,7 +151,7 @@ export function read(agent, id, { before, have, wasOpen } = {}) {
   const { messages, more } = messagesOf(agent, e, before);
   const c = describe(agent, e, made(), folders()), command = src.resume(id, e);
   return { ...c, version, busy: working, more, last: before === undefined ? messages.filter(spoken).at(-1)?.k ?? null : undefined,
-    messages: messages.map((m) => ({ ...m, text: m.text.length > SHOWN ? `${m.text.slice(0, SHOWN)}\n[${m.text.length - SHOWN} more characters are not shown here]` : m.text })),
+    messages: messages.map((m) => (m.role === "user" ? { ...m, text: shorter(m.text, SHOWN) } : m)).map((m) => ({ ...m, text: m.text.length > SHOWN ? `${m.text.slice(0, SHOWN)}\n[${m.text.length - SHOWN} more characters are not shown here]` : m.text })),
     open: src.isOpen(id, e), gone: !!c.cwd && !existsSync(c.cwd), warning: working ? null : unrestored(agent, id),
     resume: command ? `${c.cwd ? `cd ${shellQuote(c.cwd)}${process.platform === "win32" ? "; " : " && "}` : ""}${command.join(" ")}` : null, shell: process.platform === "win32" ? "PowerShell" : null };
 }

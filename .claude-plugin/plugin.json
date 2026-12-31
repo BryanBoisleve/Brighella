@@ -1,7 +1,7 @@
 {
   "name": "brighella",
   "displayName": "Brighella",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Ask Codex, Gemini, Mistral, Grok or Copilot from Claude Code: second opinions, juries, races, relays, checked results and patches to approve, with the CLIs you already have.",
   "author": { "name": "Bryan Boisleve", "url": "https://github.com/BryanBoisleve" },
   "homepage": "https://github.com/BryanBoisleve/Brighella#readme",

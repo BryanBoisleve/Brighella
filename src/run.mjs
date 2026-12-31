@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, existsSync, statSync, realpathSync, mkdirSync, wri
   readdirSync, appendFileSync, renameSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
-import { effective, EFFORTS, AGENTS } from "./config.mjs";
+import { effective, EFFORTS, AGENTS, readsStrictly } from "./config.mjs";
 import { configFile } from "./paths.mjs";
 import { jobsDir, callsFile, callsDir, privateState, pageFile } from "./paths.mjs";
 import { deniedFolder, deniedName } from "./deny.mjs";
@@ -192,7 +192,7 @@ export function prepare(adapter, a, { inWorktree = false, chat = false } = {}) {
   const expect = parseExpect(a.expect);
   const maxTries = a.max_tries ?? cfg.max_tries;
   if (!Number.isInteger(maxTries) || maxTries < 1 || maxTries > cfg.max_tries) throw new UserError(`max_tries must be a whole number from 1 to ${cfg.max_tries} (your max_tries setting)`);
-  const images = checkImages(a.images, { adapter, cwd, denied: (f) => deniedFolder(f, cfg.deny_paths) || deniedName(f, cfg.deny_paths), strictRead: cfg.strict_read });
+  const images = checkImages(a.images, { adapter, cwd, denied: (f) => deniedFolder(f, cfg.deny_paths) || deniedName(f, cfg.deny_paths), strictRead: readsStrictly(adapter.id, cfg) });
   const waitOnQuota = !!a.wait_on_quota;
   if (waitOnQuota && !background) throw new UserError("wait_on_quota=true needs background=true: the quota may take hours to come back");
   const reviewBy = write || expect ? (a.review_by ?? cfg.review_by) || null : null;

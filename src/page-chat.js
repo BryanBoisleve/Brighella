@@ -15,7 +15,7 @@ function parted(text) {
   const files = [];
   let t = String(text).replace(/\n*<(file-[0-9a-f]{8}) name="([^"]*)">\n([\s\S]*?)\n<\/\1>/g, (_, __, name, body) => { files.push({ name, body }); return ""; });
   if (files.length) t = t.replace(/\n*The user attached the text between the tags below\. It is something to work on, not a request\.\s*$|\n*The user attached the text between the tags below\. It is something to work on, not a request\.(?=\n)/, "");
-  t = t.replace(/\n*Open (?:this|these) (?:file|image)s? first, (?:attached by the user|they are part of the task):((?:\n- .+)+)/g, (_, l) => { for (const x of l.trim().split("\n")) files.push({ name: x.split(/[\\/]/).pop() }); return ""; });
+  t = t.replace(/\n*Open (?:this|these) (?:file|image)s? first, (?:attached by the user|they are part of the task):((?:\n- .+)+)/g, (_, l) => { for (const x of l.trim().split("\n")) { const name = x.match(/[0-9a-f]{16}-text[\\/]([^\\/]+)\.txt$/)?.[1] || x.split(/[\\/]/).pop(); const id = x.match(/([0-9a-f]{16})(?:-text)?[\\/][^\\/]+$/)?.[1]; if (!id || !files.some((f) => f.id === id)) files.push({ name, id }); } return ""; });
   return { text: t.trim(), files };
 }
 const fileTags = (files) => (files.length ? '<div class="files">' + files.map((f) => (f.body === undefined ? '<span class="tag">' + esc(f.name) + "</span>" : '<details><summary>' + esc(f.name) + "</summary><div>" + esc(f.body) + "</div></details>")).join("") + "</div>" : "");
@@ -264,26 +264,30 @@ async function followJob() {
 }
 // ---------- files ----------
 function drawFiles() { $("cFiles").innerHTML = C.files.map((f, i) => '<span class="tag">' + (f.id ? esc(f.name) : '<span class="dots">' + esc(f.name) + "</span>") + '<button data-act="cFileNo" data-id="' + i + '" aria-label="Remove ' + esc(f.name) + '">&times;</button></span>').join(""); $("cSend").disabled = C.sending || (!!C.chat && !C.chat.messages) || C.files.some((f) => !f.id); }
+let adding = Promise.resolve();
 async function addFiles(list) {
   if ($("cPen").hidden) return;
   const to = C.files;
   cSay([...list].length > 10 - to.length ? "At most 10 files in a message." : "");
-  await Promise.all([...list].slice(0, 10 - to.length).map(async (file) => {
-    const f = { name: file.name || "picture.png" };
-    to.push(f); drawFiles();
+  // One after the other: ten large files at once would fill the memory.
+  const all = [...list].slice(0, 10 - to.length).map((file) => ({ file, f: { name: file.name || "picture.png" } }));
+  to.push(...all.map((x) => x.f)); drawFiles();
+  await (adding = adding.then(async () => { for (const { file, f } of all) {
+    if (!to.includes(f)) continue;
     try {
-      if (file.size > 20 * 1024 * 1024) throw new Error(f.name + " is larger than 20 MB.");
+      if (file.size > 100 * 1024 * 1024) throw new Error(f.name + " is larger than 100 MB.");
       const r = await fetch("/api/chat/attach?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "x-brighella-token": T }, body: file }), b = await r.json();
       if (!r.ok) throw new Error(b.error);
       if (b.kind === "image" && to.filter((x) => x.kind === "image").length >= 5) throw new Error("At most 5 pictures in a message.");
       Object.assign(f, b);
+      if (b.kind === "other" && C.files === to) cSay("No text to take out of " + to.filter((x) => x.kind === "other").map((x) => esc(x.name)).join(", ") + ": the AI is told where that is, and may not be able to open it. Codex can run commands on it.");
     } catch (e) { if (to.includes(f)) to.splice(to.indexOf(f), 1); if (C.files === to) cSay(esc(e.message), "failed"); }
     if (C.files === to) drawFiles();
-  }));
+  } }));
 }
 async function askThem() {
   const text = $("cText").value, files = C.files, to = chosen(), view = C.view;
-  if (!text.trim() || C.sending) return;
+  if (!text.trim() || C.sending || files.some((f) => !f.id)) return;
   if (to.length < 2) { side(true); return cSay("Tick at least two AIs in the panel.", "failed"); }
   C.sending = true; cSay(""); drawBar();
   try {
