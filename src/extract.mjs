@@ -1,12 +1,12 @@
-// The text of files that are not text: Word, Excel, PowerPoint, OpenDocument, PDF, archives. The first
-// ones are zip files with XML inside, which Node opens by itself. A file is not trusted: every size is
+// The text of files that are not text: Word, Excel, PowerPoint, OpenDocument, PDF. The first ones
+// are zip files with XML inside, which Node opens by itself. A file is not trusted: every size is
 // bounded, and what cannot be read gives null.
 import { execFile } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
 import { deniedName } from "./deny.mjs";
 
-const MOST = 2_000_000, ENTRY = 30 * 1024 * 1024, ALL = 80 * 1024 * 1024, ENTRIES = 20_000, ARCHIVE_TEXT = 100_000, LISTED = 500, REPEAT = 1000;
-const cut = (t) => (t.length > MOST ? `${t.slice(0, MOST)}\n[cut here: the file is longer]` : t);
+const MOST = 2_000_000, ENTRY = 30 * 1024 * 1024, ALL = 80 * 1024 * 1024, ENTRIES = 20_000, REPEAT = 1000;
+export const cut = (t) => (t.length > MOST ? `${t.slice(0, MOST)}\n[cut here: the file is longer]` : t);
 const tidy = (t) => t.split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").trimEnd();
 
 export function textOf(b) {
@@ -26,9 +26,9 @@ const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8;
 const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 // [{ name, size, read() }]; null: not a zip; "unreadable": a zip whose content cannot be listed.
 // `named`: the file says it is one. A zip can also start with something else (a program that opens itself).
-export function unzip(b, named = false) {
+export function unzip(b, named = false, box = { left: ALL }) {
   const no = named || (b.length > 3 && b.readUInt32LE(0) === 0x04034b50) ? "unreadable" : null;
-  let end = b.length - 22, left = ALL; // what may still be unpacked, all files together
+  let end = b.length - 22; // box.left: what may still be unpacked, all files together
   if (end < 0) return no;
   for (const stop = Math.max(0, end - 65_535); end > stop && b.readUInt32LE(end) !== 0x06054b50; end--);
   if (b.readUInt32LE(end) !== 0x06054b50) return no;
@@ -40,14 +40,14 @@ export function unzip(b, named = false) {
       const locked = b.readUInt16LE(p + 8) & 1, how = b.readUInt16LE(p + 10), size = b.readUInt32LE(p + 20), full = b.readUInt32LE(p + 24), len = b.readUInt16LE(p + 28), at = before + b.readUInt32LE(p + 42), sum = b.readUInt32LE(p + 16);
       const name = b.toString("utf8", p + 46, p + 46 + len).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, "_");
       out.push({ name, size: full, read: (most = ENTRY) => {
-        most = Math.min(most, ENTRY, left);
+        most = Math.min(most, ENTRY, box.left);
         if (locked || full > most || size > most * 2 + 1000) return null;
         try {
           const from = at + 30 + b.readUInt16LE(at + 26) + b.readUInt16LE(at + 28), raw = b.subarray(from, from + size);
           const data = how === 0 && raw.length <= most ? raw : how === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(1, most) }) : null;
-          left -= data?.length ?? 0;
+          box.left -= data?.length ?? 0;
           return data && data.length === full && crc32(data) === sum ? data : null;
-        } catch { left -= most; return null; }
+        } catch { box.left -= most; return null; }
       } });
       p += 46 + len + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
     }
@@ -206,29 +206,14 @@ function sheets(get, state) {
   return tidy(out.join(""));
 }
 
-// ---------- archives ----------
-function archive(entries, denyPaths) {
-  const files = entries.filter((e) => !e.name.endsWith("/") && !/(^|\/)(__MACOSX\/|\.DS_Store$)/.test(e.name)), kept = files.filter((e) => !deniedName(e.name, denyPaths)), texts = [];
-  let room = ARCHIVE_TEXT;
-  for (const e of kept) {
-    if (e.size > room) continue;
-    const b = e.read(room), t = b?.length ? textOf(b) : null;
-    if (t !== null) { texts.push(`--- ${e.name} ---\n${t}`); room -= b.length; }
-  }
-  const hidden = files.length - kept.length, left = kept.length - texts.length;
-  return [`${files.length} files in this archive${hidden ? `, ${hidden} of them left out: protected by the user's settings` : ""}. The text of ${texts.length} is below${left ? `; ${left} are only named: not text, or too long` : ""}.`,
-    kept.slice(0, LISTED).map((e) => `- ${e.name} (${e.size} bytes)`).join("\n") + (kept.length > LISTED ? `\n(and ${kept.length - LISTED} more, not named here)` : ""), ...texts].join("\n\n");
-}
-
-// Of a zip-based file: { text, archive, names, hidden }. `names`: the files in it that may be shown;
-// `hidden`: how many others are protected. "unreadable": a zip that cannot be looked into. null: not a zip.
-export function fromZip(bytes, denyPaths, named) {
-  const all = unzip(bytes, named);
-  if (!Array.isArray(all)) return all;
+// ---------- Office ----------
+// Of an Office file, from what its zip holds: { text, names, hidden }. `names`: its parts that may be shown;
+// `hidden`: how many others are protected. null: not an Office file (an archive, see archives.mjs).
+export function fromOffice(all, denyPaths) {
   const entries = all.filter((e) => !deniedName(e.name, denyPaths)), names = entries.map((e) => e.name), missed = [], state = { cut: false };
   const by = new Map(entries.map((e) => [e.name, e])), has = (n) => by.has(n);
   const get = (n) => { const e = by.get(n); if (!e) return ""; const b = e.read(); if (!b) { missed.push(n); return ""; } return (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff) ? textOf(b) || "" : b.toString("utf8"); };
-  const found = (text, more) => ({ names, hidden: all.length - entries.length, archive: false, text: cut(text) + (state.cut && text.length <= MOST ? "\n[cut here: the file is longer]" : "") + (missed.length ? `\n\n[These parts are too large or damaged, and are not here: ${missed.slice(0, 20).join(", ")}]` : ""), ...more });
+  const found = (text) => ({ names, hidden: all.length - entries.length, archive: false, text: cut(text) + (state.cut && text.length <= MOST ? "\n[cut here: the file is longer]" : "") + (missed.length ? `\n\n[These parts are too large or damaged, and are not here: ${missed.slice(0, 20).join(", ")}]` : "") });
   const office = { only: ["t"], skip: ["Fallback", "del", "moveFrom", "tabs"] };
   // Pieces under a title, as long as there is room.
   const join = (list) => { const out = []; let size = 0; for (const [title, make] of list) { if (size > MOST) { state.cut = true; break; } const t = make(); if (t || title.startsWith("## Slide")) { out.push(title ? `${title}\n${t}`.trimEnd() : t); size += t.length; } } return out.join("\n\n"); };
@@ -250,7 +235,7 @@ export function fromZip(bytes, denyPaths, named) {
     }])));
   }
   if (has("content.xml") && /opendocument/.test(get("mimetype"))) { const text = words(get("content.xml"), { odf: true, only: ["p", "h"], skip: ["tracked-changes", "automatic-styles", "font-face-decls", "scripts"], para: ["p", "h"], line: ["line-break"], cell: ["table-cell", "covered-table-cell"], row: ["table-row"] }, state); return found(text); }
-  return found(archive(all, denyPaths), { archive: true });
+  return null;
 }
 
 // ---------- the programs of the computer ----------

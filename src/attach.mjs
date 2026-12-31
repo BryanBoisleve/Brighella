@@ -8,12 +8,13 @@ import { AGENT_LIST } from "./agents/index.mjs";
 import { effective, readsStrictly } from "./config.mjs";
 import { deniedName } from "./deny.mjs";
 import { UserError } from "./errors.mjs";
-import { fromZip, oldText, pdfText, textOf, toJpeg } from "./extract.mjs";
+import { look } from "./archives.mjs";
+import { oldText, pdfText, textOf, toJpeg } from "./extract.mjs";
 import { MAX } from "./images.mjs";
 import { privateState, stateDir } from "./paths.mjs";
 import { promptLimit } from "./run.mjs";
 
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i, PHOTO = /\.(heic|heif|tiff?|bmp)$/i, PDF = /\.pdf$/i, OLD = /\.(doc|rtf)$/i, ZIP = /\.(zip|jar|docx|xlsx|pptx|od[tsp]|epub)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i, PHOTO = /\.(heic|heif|tiff?|bmp)$/i, PDF = /\.pdf$/i, OLD = /\.(doc|rtf)$/i;
 export const MOST_BYTES = 100 * 1024 * 1024;
 const MOST_TEXT = 200_000, MOST_FILES = 10, MOST_IMAGE = 10 * 1024 * 1024;
 // Beside each other: <id>/<name>, <id>-text/<name>.txt (the text taken out of it) and <id>.json (about it).
@@ -31,15 +32,15 @@ export async function keep(name, bytes) {
   if (IMAGE.test(own) && bytes.length > MOST_IMAGE) throw new UserError(`${own} is larger than 10 MB, the most for a picture.`);
   // Looked into before it is written: an archive with protected files in it never is. Protected for one AI
   // is enough here, as the text that is taken out serves them all.
-  const zip = fromZip(bytes, [...new Set([null, ...AGENT_LIST.map((x) => x.id)].flatMap(denied))], ZIP.test(own));
+  const zip = await look(bytes, own, [...new Set([null, ...AGENT_LIST.map((x) => x.id)].flatMap(denied))]);
   if (zip && IMAGE.test(own)) throw new UserError(`${own} is an archive, not a picture.`);
-  if (zip === "unreadable") throw new UserError(`${own} cannot be looked into (damaged, or more than 20,000 files in it), so Brighella cannot tell whether it holds protected files. Send the files you need from it.`);
+  if (zip === "unreadable") throw new UserError(`${own} cannot be looked into (damaged, locked, too large, or of a type this computer does not open), so Brighella cannot tell whether it holds protected files. Send the files you need from it.${process.platform === "linux" ? " For 7z, rar, xz and bz2, install bsdtar (libarchive-tools)." : ""}`);
   prune();
   const id = randomBytes(8).toString("hex"), at = join(dir(), id), about = { given, kind: "other" };
   privateState();
   try {
     mkdirSync(at, { recursive: true, mode: 0o700 });
-    writeFileSync(join(at, own), zip?.hidden ? "This file holds others that are protected by the settings of Brighella.\n" : bytes, { mode: 0o600 });
+    writeFileSync(join(at, own), zip?.hidden || zip?.unsure ? "This file holds others that are protected by the settings of Brighella, or that it could not look into.\n" : bytes, { mode: 0o600 });
     let text = zip?.text || null;
     if (PHOTO.test(own)) { // no AI opens these: a JPEG instead, where the computer can make one
       const jpg = own.replace(PHOTO, ".jpg");
@@ -47,7 +48,7 @@ export async function keep(name, bytes) {
       else rmSync(join(at, jpg), { force: true });
     } else if (PDF.test(own)) text = await pdfText(join(at, own));
     else if (!zip && OLD.test(own)) text = await oldText(join(at, own));
-    if (zip) Object.assign(about, { names: zip.names, hidden: zip.hidden, archive: zip.archive });
+    if (zip) Object.assign(about, { names: zip.names, hidden: zip.hidden + (zip.unsure || 0), archive: zip.archive });
     about.name = own;
     about.kind = IMAGE.test(own) ? "image" : PDF.test(own) ? "pdf" : text || zip?.hidden ? "document" : zip ? "other" : textOf(bytes) !== null ? "text" : "other";
     if (text || about.kind === "document") {
