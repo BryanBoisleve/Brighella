@@ -43,6 +43,7 @@ export default {
   },
 
   images: "read",
+  readsAnywhere: true,
   pdf: true,
 
   capabilities(bin) {

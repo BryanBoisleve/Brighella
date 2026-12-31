@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- **Files of any type in the chat**, 100 MB at most. Every AI gets the text of Word, Excel, PowerPoint and OpenDocument files, and what is in a zip archive. The text of a PDF goes to the AIs that cannot open it. Photos of an iPhone (HEIC) are turned into JPEG on macOS. For audio, video and the rest, Claude, Codex and Gemini are told where the file is.
+- Files of a zip archive that `deny_paths` protects are left out, and a rule written for one AI is applied to what you attach for it.
+- A text over 200 KB is no longer refused: Claude, Codex and Gemini open it. On Windows, where a message is shorter, this starts at about 16 KB.
+
 ## 1.4.0
 
 **More in the chat**

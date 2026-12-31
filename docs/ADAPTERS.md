@@ -46,6 +46,7 @@ An adapter is a default-exported object:
 | `resumeKeepsWrite` | Optional: `true` when the CLI keeps the rights a session was created with (Codex, Grok). Such a write session is only continued with `write=true`. |
 | `models()` | Optional: the models to offer on the page, or a promise of them. Without it, the user types the name. |
 | `pdf` | Optional: `true` when its reading tool opens PDF files anywhere on the disk. |
+| `readsAnywhere` | Optional: `true` when it can read files outside its folder. Files attached in the chat that do not fit in the message are then given by their path. |
 | `profileOnResume`, `restoreSettings(...)` | Optional: the CLI takes new rights when a conversation goes on, and how to put its own settings back afterwards (Codex). |
 | `images` | Optional: how it sees an image. `"option"`: `build` passes `images` to the CLI; `"read"`: its reading tool opens any path; `"cwd"`: only inside the folder. Without it, `images` is refused. |
 

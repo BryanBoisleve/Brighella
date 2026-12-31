@@ -18,7 +18,7 @@ import * as chats from "./chats.mjs";
 import * as gateway from "./gateway.mjs";
 import * as several from "./several.mjs";
 import * as tasks from "./tasks.mjs";
-import { keep as keepFile, MOST_BYTES } from "./attach.mjs";
+import { keep as keepFile, MOST_BYTES, prune as pruneFiles } from "./attach.mjs";
 import { searchChats } from "./search.mjs";
 import { rate, readRatings } from "./ratings.mjs";
 import { decide, getMemory, projectOf, setMemory, waitingFor } from "./memory.mjs";
@@ -53,7 +53,7 @@ async function readBytes(req) {
   const all = [];
   let size = 0;
   for await (const d of req) if ((size += d.length) <= MOST_BYTES) all.push(d);
-  if (size > MOST_BYTES) throw new UserError("This file is larger than 20 MB.");
+  if (size > MOST_BYTES) throw new UserError("This file is larger than 100 MB.");
   return Buffer.concat(all);
 }
 const words = (x) => (typeof x === "string" ? x : undefined);
@@ -188,7 +188,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
       if (get && u.pathname === "/api/tasks/choices") return json(200, { agents: await cached("chat agents", 300_000, () => chats.choices(adapters())), folders: projects().map((p) => p.dir) });
-      if (post && u.pathname === "/api/chat/attach") { chats.allowed(); return json(200, keepFile(u.searchParams.get("name"), await readBytes(req))); }
+      if (post && u.pathname === "/api/chat/attach") { chats.allowed(); return json(200, await keepFile(u.searchParams.get("name"), await readBytes(req))); }
       if (post) {
         const b = await readBody(req);
         const changed = (...keys) => keys.forEach((k) => kept.delete(k));
@@ -250,6 +250,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       addr = srv.address();
       gateway.setAddress(`http://127.0.0.1:${addr.port}`);
       chats.repair().catch(() => {});
+      pruneFiles();
       const stopTasks = tasks.keepTasks(adapters);
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
       if (open) openBrowser(link());

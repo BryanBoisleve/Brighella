@@ -125,6 +125,7 @@ export default {
   },
 
   images: "read",
+  readsAnywhere: true,
 
   capabilities(bin) {
     if (capsCache.has(bin)) return capsCache.get(bin);

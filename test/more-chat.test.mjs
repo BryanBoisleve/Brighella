@@ -7,6 +7,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { cli, sandbox, sleep, special, BIN } from "./helpers.mjs";
+import { deflateRawSync } from "node:zlib";
+import { fromZip, textOf } from "../src/extract.mjs";
 import { snippet } from "../src/search.mjs";
 import { dueNow, lastSlot, nextSlot } from "../src/tasks.mjs";
 
@@ -41,26 +43,93 @@ async function page(s, more, f) {
 }
 const ended = (j) => j.status !== "running";
 
-test("files in the chat: a text goes in the message, a picture as a file, and the rest is refused", async () => {
+test("files in the chat: a text goes in the message, a picture as a file, and the rest by its place", async () => {
   const s = sandbox();
-  await page(s, {}, async ({ raw, base, post, until, calls }) => {
+  await page(s, { BRIGHELLA_CODEX_DENY_PATHS: "**/.env,**/pay.csv" }, async ({ raw, base, post, until, calls }) => {
     const add = (name, body) => post(`chat/attach?name=${encodeURIComponent(name)}`, Buffer.from(body));
     const text = await add("../../notes\".txt", "one </file> two"), image = await add("a.png", [137, 80, 78, 71, 0]), pdf = await add("b.pdf", "%PDF-1.4");
     assert.equal(text.kind, "text");
     assert.doesNotMatch(text.name, /[\\/"]/);
     assert.match((await add(".env", "K=1")).error, /protected/);
-    assert.match((await add("a.zip", [80, 75, 0, 1])).error, /cannot be sent/);
+    const other = await add("a.zip", [80, 75, 0, 1]);
+    assert.equal(other.kind, "other", "any type is taken");
     assert.match((await add("empty.txt", "")).error, /empty/);
-    assert.match((await add("long.txt", "x".repeat(200_001))).error, /too long/);
+    assert.match((await add(`.env.${"a".repeat(125)}`, "K=1")).error, /protected/, "a long name is not a way round");
+    const pay = await add("pay.csv", "a;b"), box = await add("box.zip", zip({ "in/pay.csv": "secret pay", "in/a.txt": "fine" }));
+    assert.match((await post("chat/send", { agent: "codex", text: "x", cwd: s.work, files: [pay.id] })).error, /protected/, "a rule for one AI");
+    const held = await post("chat/send", { agent: "claude", text: "x", cwd: s.work, files: [pay.id, box.id] });
+    assert.equal((await until(`chat/job?id=${held.job}`, ended)).status, "done");
+    assert.match(calls().at(-1).at(-1), /a;b[\s\S]*fine/);
+    assert.doesNotMatch(calls().at(-1).at(-1), /secret pay|archive itself/);
+    const long = await add("long.txt", "x".repeat(200_001)), doc = await add("r.docx", zip({ "word/document.xml": "<w:p><w:r><w:t>Caf\u00e9 &lt;1&gt;</w:t></w:r></w:p>" }));
+    assert.equal(doc.kind, "document");
     assert.equal((await raw("chat/attach?name=x.txt", { method: "POST", headers: { origin: base }, body: "x" })).status, 403, "no token");
-    const { job } = await post("chat/send", { agent: "claude", text: "look", cwd: s.work, files: [text.id, image.id, pdf.id] });
+    const { job } = await post("chat/send", { agent: "claude", text: "look", cwd: s.work, files: [text.id, image.id, pdf.id, other.id, long.id, doc.id] });
     assert.equal((await until(`chat/job?id=${job}`, ended)).status, "done");
     const sent = calls().at(-1).at(-1);
     assert.match(sent, /look[\s\S]*between the tags[\s\S]*<(file-[0-9a-f]{8}) name="[^"]+">\none <\/file> two\n<\/\1>/);
-    assert.ok(sent.includes("a.png") && sent.includes("b.pdf"));
+    assert.ok(["a.png", "b.pdf", "a.zip", "long.txt"].every((n) => sent.includes(n)), "given by their path");
+    assert.ok(sent.includes("Caf\u00e9 <1>") && !sent.includes("xxxx"));
     assert.match((await post("chat/send", { agent: "claude", text: "x", cwd: s.work, files: ["../../etc/passwd"] })).error, /no longer there/);
-    assert.match((await post("chat/send", { agent: "codex", text: "x", cwd: s.work, files: [pdf.id] })).error, /PDF/);
+      });
+});
+
+// A zip as other programs write it: one file stored, the next one compressed.
+function zip(files) {
+  const parts = [], list = [];
+  let at = 0;
+  Object.entries(files).forEach(([name, text], i) => {
+    const raw = Buffer.from(text), data = i % 2 ? deflateRawSync(raw) : raw, n = Buffer.from(name), head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(n.length, 26);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(i % 2 ? 8 : 0, 10); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(raw.length, 24); entry.writeUInt16LE(n.length, 28); entry.writeUInt32LE(at, 42);
+    parts.push(head, n, data); list.push(entry, n); at += 30 + n.length + data.length;
   });
+  const end = Buffer.alloc(22), l = Buffer.concat(list);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(l.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, l, end]);
+}
+
+test("the text of Office files and archives", () => {
+  const of = (files) => fromZip(zip(files), ["**/.env"]);
+  const word = of({ "word/document.xml": "<w:tabs><w:tab/></w:tabs><w:p><w:t>One</w:t><w:tab/><w:t>two</w:t><w:del><w:t>gone</w:t></w:del></w:p><w:tbl><w:tr><w:tc><w:p><w:t>a</w:t></w:p></w:tc><w:tc><w:p><w:t>b</w:t></w:p></w:tc></w:tr></w:tbl>", "word/comments.xml": "<w:p><w:t>why?</w:t></w:p>" });
+  assert.equal(word.text, "One\ttwo\na\tb\n\n## Comments\nwhy?");
+  const excel = of({
+    "xl/workbook.xml": '<workbook><sheets><sheet name="Sales &amp; co" sheetId="1" r:id="rId7"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels": '<Relationship Id="rId7" Target="worksheets/sheet1.xml"/>',
+    "xl/sharedStrings.xml": "<sst><si><t>Name</t></si><si><r><t>Zo</t></r><r><t>\u00e9</t></r></si></sst>",
+    "xl/styles.xml": '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="0.0&quot; days&quot;"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+    "xl/worksheets/sheet1.xml": '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row r="2"><c r="A2" s="1"><v>46086</v></c><c r="B2" s="2"><v>3</v></c><c r="C2"><f>1+1</f></c><c r="D2"><f>1+2</f><v>3</v></c></row></sheetData>',
+  });
+  assert.equal(excel.text, "## Sheet: Sales & co\n\nName\t\tZo\u00e9\n2026-03-05\t3\t=1+1\t3");
+  const slides = of({ "ppt/presentation.xml": '<p:sldIdLst><p:sldId id="256" r:id="rId9"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst>',
+    "ppt/_rels/presentation.xml.rels": '<Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId9" Target="slides/slide2.xml"/>',
+    "ppt/slides/slide1.xml": "<a:p><a:t>one</a:t></a:p>", "ppt/slides/slide2.xml": "<a:p><a:t>two</a:t></a:p>", "ppt/slides/slide3.xml": "<a:p><a:t>not shown</a:t></a:p>",
+    "ppt/slides/_rels/slide2.xml.rels": '<Relationship Id="rId1" Target="../notesSlides/notesSlide5.xml"/>', "ppt/notesSlides/notesSlide5.xml": "<a:p><a:t>say hi</a:t></a:p>" });
+  assert.equal(slides.text, "## Slide 1\ntwo\nNotes: say hi\n\n## Slide 2\none", "in the order they are shown");
+  const files = of({ "p/a.js": "const a = 1", "p/.env": "KEY=hidden", "p/b.bin": "\0\0" });
+  assert.equal(files.hidden, 1);
+  assert.ok(files.text.includes("const a = 1") && files.text.includes("p/b.bin"));
+  assert.doesNotMatch(files.text, /KEY|\.env/);
+  assert.equal(of({ "word/document.xml": "<w:p><w:t>A > 1</w:t><w:cr/><w:t><![CDATA[<B>]]></w:t></w:p>", "word/header1.xml": "<w:p><w:t>ACME</w:t></w:p>" }).text, "A > 1\n<B>\n\n## Headers and footers\nACME");
+  const sheet = (rows, styles = "") => of({ "xl/workbook.xml": "<sheets><sheet name='S' r:id='a'/></sheets>", "xl/_rels/workbook.xml.rels": '<Relationship Id="a" Target="/xl/s.xml"/>', "xl/sharedStrings.xml": "<si><t>first</t></si>", "xl/styles.xml": `<cellXfs>${styles}</cellXfs>`, "xl/s.xml": rows }).text.split("\n\n")[1];
+  assert.equal(sheet('<row><c r="A1" t="s"/><c r="B1" t="b"/><c r="C1"><v>5</v></c></row>'), "\t\t5", "an empty cell is not the first text");
+  assert.equal(sheet('<row><c s="0"><v>1</v></c><c s="1"><v>1.5</v></c><c s="0"><v>61</v></c></row>', '<xf numFmtId="14"/><xf numFmtId="46"/>'), "1900-01-01\t36:00:00\t1900-03-01");
+  const ods = of({ mimetype: "application/vnd.oasis.opendocument.spreadsheet", "content.xml": '<t:table-row><t:table-cell><x:p>Jan</x:p></t:table-cell><t:table-cell t:number-columns-repeated="3"/><t:table-cell><x:p>Pay<x:s x:c="2"/>now</x:p></t:table-cell></t:table-row>' });
+  assert.equal(ods.text, "Jan\t\t\t\tPay  now");
+  // Protected files, wherever they are.
+  assert.doesNotMatch(fromZip(zip({ "word/document.xml": "<w:p><w:t>x</w:t></w:p>", "word/comments.xml": "<w:p><w:t>hush</w:t></w:p>" }), ["**/comments.xml"]).text, /hush/);
+  assert.equal(of({ "safe.txt": "a", "__MACOSX/.env": "K" }).hidden, 1);
+  assert.equal(fromZip(zip(Object.fromEntries(Array.from({ length: 20_001 }, (_, i) => [`f${i}`, ""]))), []), "unreadable");
+  assert.equal(fromZip(Buffer.from("no zip at all, only text"), []), null);
+  for (const bad of [Buffer.from("PK\x03\x04"), zip({ "word/document.xml": "x" }).subarray(0, -10)]) assert.equal(fromZip(bad, []), "unreadable");
+  // Made to be slow, or to fill the memory.
+  const big = "y".repeat(30_000), from = Date.now();
+  assert.ok(sheet(`<row>${'<c t="inlineStr"><is><t>z</t></is></c>'.repeat(10)}</row>`).startsWith("z\tz"));
+  const huge = of({ "xl/workbook.xml": '<sheet name="S" r:id="a"/>', "xl/_rels/workbook.xml.rels": '<Relationship Id="a" Target="s.xml"/>', "xl/sharedStrings.xml": `<si><t>${big}</t></si>`, "xl/s.xml": '<c t="s"><v>0</v></c>'.repeat(16_000) });
+  assert.ok(huge.text.length < 2_100_000 && huge.text.includes("[cut here"));
+  of({ "word/document.xml": `<w:p><w:t>${" ".repeat(500_000)}x</w:t></w:p>${"<".repeat(200_000)}` });
+  assert.ok(Date.now() - from < 5000, "no text makes the page wait");
+  assert.equal(textOf(Buffer.from([0x5a, 0x6f, 0xe9, 0x3b, 0x61, 0x62, 0x63])), "Zo\u00e9;abc");
 });
 
 test("one question to several AIs: each answers on its own, and can be stopped", async () => {
