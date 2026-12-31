@@ -181,7 +181,7 @@ test("archives of every kind, and what is in them", async () => {
   assert.match(nested.text, /Report/);
   assert.match(nested.text, /at the bottom/);
   assert.equal(nested.hidden, 1, "protected, however deep");
-  assert.ok(nested.names.includes("in.tar.gz/deep.zip/z.txt"));
+  assert.ok(nested.names.includes("z.txt"));
   // What cannot be opened is never said to be safe.
   assert.equal((await look(zip({ "bad.7z": "7z?", "a.txt": "a" }), "x.zip", deny)).unsure, 1);
   for (const [name, b] of [["x.7z", Buffer.from("377abcaf271c0004ffff", "hex")], ["x.rar", Buffer.from("not a rar")], ["x.tgz", gzipSync(tar(inner)).subarray(0, 60)]]) assert.equal(await look(b, name, deny), "unreadable", name);
@@ -196,6 +196,32 @@ function rar(files) {
     return block(0x74, 0x8000, Buffer.concat([h, Buffer.from(name)]), b);
   }), block(0x7b, 0x4000, Buffer.alloc(0))]);
 }
+test("a protected file in an archive does not come out under another name", async () => {
+  const deny = ["**/pay.csv", "**/caf\u00e9.txt"], pay = { "pay.csv": "secret rows" }, box = zip(pay);
+  const safe = async (b, name, why) => { const r = await look(b, name, deny); assert.ok(r === "unreadable" || (r.hidden + r.unsure > 0 && !/secret/.test(r.text)), why); return r; };
+  const both = tar({ "report.zip": zip({ "a.txt": "a" }), ...pay, "notes.txt": "n" });
+  assert.match((await safe(both, "x.tar", "a tar that holds a zip")).text, /notes\.txt/);
+  await safe(tar({ ...pay, "r.zip": zip({ "a.txt": "a" }) }), "x.tar", "a zip at its end");
+  const gz = gzipSync("secret rows");
+  await safe(Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 8]), gz.subarray(4, 10), Buffer.from("pay.csv\0"), gz.subarray(10)]), "backup.gz", "the name kept by gzip");
+  await safe(zip({ "members.bin": box }), "x.zip", "an archive with another ending");
+  await safe(zip({ "a.txt": "a", "members.bin": box }), "x.zip", "the same, compressed");
+  await safe(zip({ "__MACOSX/in.zip": box }), "x.zip", "where nothing is listed");
+  const dos = zip({ "caf_.txt": "secret" });
+  for (let i; (i = dos.indexOf("caf_")) >= 0;) dos[i + 3] = 0x82;
+  await safe(dos, "x.zip", "the letters of DOS");
+  await safe(zip({ "cafe\u0301.txt": "secret" }), "x.zip", "an accent written apart");
+  const doc = await look(zip({ "n.docx": zip({ "[Content_Types].xml": "", "word/document.xml": "<w:t>x</w:t>", "word/comments.xml": "<w:t>y</w:t>" }) }), "x.zip", []);
+  assert.ok(doc.names.includes("comments.xml"), "the parts of a document are known when it is sent");
+  // Empty, damaged, and heavy.
+  assert.equal((await look(Buffer.alloc(1024), "a.tar", [])).names.length, 0);
+  assert.equal((await look(gzipSync(Buffer.alloc(1024)), "a.tar.gz", [])).names.length, 0);
+  const pax = tar({ "x": "0.0000000000000000000001 path=a\n" });
+  pax[156] = 120; pax.write("        ", 148); pax.write(`${pax.subarray(0, 512).reduce((n, x) => n + x, 0).toString(8).padStart(6, "0")}\0 `, 148);
+  assert.equal(await look(pax, "a.tar", []), "unreadable");
+  const sheets = zip({ "[Content_Types].xml": "", "xl/workbook.xml": '<sheet name="S" r:id="a"/>', "xl/_rels/workbook.xml.rels": '<Relationship Id="a" Target="s.xml"/>', "xl/sharedStrings.xml": `<si><t>${"y".repeat(30_000)}</t></si>`, "xl/s.xml": '<c t="s"><v>0</v></c>'.repeat(200) });
+  assert.ok((await look(zip(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i}.xlsx`, sheets]))), "x.zip", [])).text.length < 130_000);
+});
 test("7z, rar, xz and bzip2, with the tar of the computer", { skip: process.platform === "linux" && "needs bsdtar" }, async () => {
   const s = sandbox(), bin = process.platform === "win32" ? join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
   writeFileSync(join(s.work, "a.js"), "const a = 1"); writeFileSync(join(s.work, ".env"), "KEY=hidden");
@@ -210,7 +236,7 @@ test("7z, rar, xz and bzip2, with the tar of the computer", { skip: process.plat
     }
     const r = await look(rar({ "a.js": "const a = 1", ".env": "KEY=hidden" }), "x.rar", ["**/.env"]);
     assert.ok(r.text?.includes("const a = 1") && r.hidden === 1 && !/KEY/.test(r.text), "rar");
-    assert.deepEqual(readdirSync(join(s.root, "looked", "chats", "files")), [], "nothing left on the disk");
+    assert.deepEqual(readdirSync(join(s.root, "looked", "looking")), [], "nothing left on the disk");
   } finally { if (before === undefined) delete process.env.BRIGHELLA_STATE_DIR; else process.env.BRIGHELLA_STATE_DIR = before; }
 });
 

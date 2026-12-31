@@ -2,8 +2,9 @@
 // are zip files with XML inside, which Node opens by itself. A file is not trusted: every size is
 // bounded, and what cannot be read gives null.
 import { execFile } from "node:child_process";
-import { inflateRawSync } from "node:zlib";
+import { constants, inflateRawSync } from "node:zlib";
 import { deniedName } from "./deny.mjs";
+import { track } from "./proc.mjs";
 
 const MOST = 2_000_000, ENTRY = 30 * 1024 * 1024, ALL = 80 * 1024 * 1024, ENTRIES = 20_000, REPEAT = 1000;
 export const cut = (t) => (t.length > MOST ? `${t.slice(0, MOST)}\n[cut here: the file is longer]` : t);
@@ -24,34 +25,65 @@ export function textOf(b) {
 // ---------- zip ----------
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
 const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-// [{ name, size, read() }]; null: not a zip; "unreadable": a zip whose content cannot be listed.
+// Older zips name their files in the letters of DOS, and do not always say so.
+const DOS = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
+const fromDos = (b) => Array.from(b, (c) => (c < 128 ? String.fromCharCode(c) : DOS[c - 128])).join("");
+export const cleanName = (n) => n.replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, "_");
+// Every name a file may have: `also` holds the other ways to read it. One of them protected is enough.
+export const guarded = (e, denyPaths) => [e.name, ...(e.also || [])].some((n) => [n, n.normalize("NFC"), n.normalize("NFD")].some((x) => deniedName(x, denyPaths)));
+const big = (b, at) => { const n = Number(b.readBigUInt64LE(at)); if (!Number.isSafeInteger(n)) throw new Error("size"); return n; };
+
+// [{ name, also, size, head(), read() }]; null: not a zip; "unreadable": a zip whose content cannot be listed.
 // `named`: the file says it is one. A zip can also start with something else (a program that opens itself).
 export function unzip(b, named = false, box = { left: ALL }) {
-  const no = named || (b.length > 3 && b.readUInt32LE(0) === 0x04034b50) ? "unreadable" : null;
+  const no = named || (b.length > 3 && b.readUInt32LE(0) === 0x04034b50) ? "unreadable" : null, out = [];
   let end = b.length - 22; // box.left: what may still be unpacked, all files together
-  if (end < 0) return no;
-  for (const stop = Math.max(0, end - 65_535); end > stop && b.readUInt32LE(end) !== 0x06054b50; end--);
-  if (b.readUInt32LE(end) !== 0x06054b50) return no;
-  const n = b.readUInt16LE(end + 10), out = [], before = end - b.readUInt32LE(end + 12) - b.readUInt32LE(end + 16);
-  if (n > ENTRIES || before < 0) return no ?? (n > ENTRIES && before >= 0 && b.readUInt32LE(before + b.readUInt32LE(end + 16)) === 0x02014b50 ? "unreadable" : null);
+  // Its end record goes to the end of the file: that of a zip inside another file does not.
+  for (const stop = Math.max(0, end - 65_535); end >= stop && !(b.readUInt32LE(end) === 0x06054b50 && end + 22 + b.readUInt16LE(end + 20) === b.length); end--);
+  if (end < 0 || b.readUInt32LE(end) !== 0x06054b50 || end + 22 + b.readUInt16LE(end + 20) !== b.length) return no;
   try {
-    for (let i = 0, p = before + b.readUInt32LE(end + 16); i < n; i++) {
-      if (b.readUInt32LE(p) !== 0x02014b50) return no;
-      const locked = b.readUInt16LE(p + 8) & 1, how = b.readUInt16LE(p + 10), size = b.readUInt32LE(p + 20), full = b.readUInt32LE(p + 24), len = b.readUInt16LE(p + 28), at = before + b.readUInt32LE(p + 42), sum = b.readUInt32LE(p + 16);
-      const name = b.toString("utf8", p + 46, p + 46 + len).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, "_");
-      out.push({ name, size: full, read: (most = ENTRY) => {
-        most = Math.min(most, ENTRY, box.left);
-        if (locked || full > most || size > most * 2 + 1000) return null;
-        try {
-          const from = at + 30 + b.readUInt16LE(at + 26) + b.readUInt16LE(at + 28), raw = b.subarray(from, from + size);
-          const data = how === 0 && raw.length <= most ? raw : how === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(1, most) }) : null;
-          box.left -= data?.length ?? 0;
-          return data && data.length === full && crc32(data) === sum ? data : null;
-        } catch { box.left -= most; return null; }
-      } });
-      p += 46 + len + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+    let n = b.readUInt16LE(end + 10), size = b.readUInt32LE(end + 12), from = b.readUInt32LE(end + 16), stop = end;
+    if (end >= 76 && b.readUInt32LE(end - 20) === 0x07064b50) { // zip64: the numbers are in a record before
+      stop = end - 76;
+      if (b.readUInt32LE(stop) !== 0x06064b50) return "unreadable";
+      n = big(b, stop + 32); size = big(b, stop + 40); from = big(b, stop + 48);
     }
-  } catch { return no; }
+    const before = stop - size - from;
+    if (before < 0) return no;
+    if (n && b.readUInt32LE(before + from) !== 0x02014b50) return no;
+    if (n > ENTRIES) return "unreadable";
+    for (let i = 0, p = before + from; i < n; i++) {
+      if (b.readUInt32LE(p) !== 0x02014b50) return "unreadable";
+      const flags = b.readUInt16LE(p + 8), how = b.readUInt16LE(p + 10), sum = b.readUInt32LE(p + 16), len = b.readUInt16LE(p + 28), more = b.readUInt16LE(p + 30), raw = b.subarray(p + 46, p + 46 + len);
+      let size = b.readUInt32LE(p + 20), full = b.readUInt32LE(p + 24), at = b.readUInt32LE(p + 42);
+      const names = new Set(), utf = raw.toString("utf8"), dos = fromDos(raw);
+      if (len > 4096) return "unreadable";
+      names.add(flags & 0x800 || !utf.includes("\uFFFD") ? utf : dos).add(utf).add(dos);
+      for (let q = p + 46 + len, last = q + more; q + 4 <= last;) {
+        const id = b.readUInt16LE(q), l = b.readUInt16LE(q + 2);
+        if (id === 0x7075 && l > 5) names.add(b.toString("utf8", q + 9, q + 4 + l));
+        if (id === 1) { let r = q + 4; if (full === 0xffffffff) { full = big(b, r); r += 8; } if (size === 0xffffffff) { size = big(b, r); r += 8; } if (at === 0xffffffff) at = big(b, r); }
+        q += 4 + l;
+      }
+      at += before;
+      const local = b.readUInt16LE(at + 26), data = b.subarray(at + 30 + local + b.readUInt16LE(at + 28)).subarray(0, size);
+      if (!b.subarray(at + 30, at + 30 + local).equals(raw)) names.add(b.toString("utf8", at + 30, at + 30 + local));
+      const [name, ...also] = [...names].map(cleanName), open = !(flags & 1);
+      out.push({ name, also: also.filter((x) => x !== name), size: full,
+        // The first bytes, to know what it is. "" when nobody can tell.
+        head: () => { try { return !open ? Buffer.alloc(0) : how === 0 ? data.subarray(0, 600) : how === 8 ? inflateRawSync(data.subarray(0, 4096), { finishFlush: constants.Z_SYNC_FLUSH }).subarray(0, 600) : Buffer.alloc(0); } catch { return Buffer.alloc(0); } },
+        read: (most = ENTRY) => {
+          most = Math.min(most, ENTRY, box.left);
+          if (!open || full > most || size > most * 2 + 1000) return null;
+          try {
+            const got = how === 0 && data.length <= most ? data : how === 8 ? inflateRawSync(data, { maxOutputLength: Math.max(1, most) }) : null;
+            box.left -= got?.length ?? 0;
+            return got && got.length === full && crc32(got) === sum ? got : null;
+          } catch { box.left -= most; return null; }
+        } });
+      p += 46 + len + more + b.readUInt16LE(p + 32);
+    }
+  } catch { return "unreadable"; }
   return out;
 }
 
@@ -210,7 +242,7 @@ function sheets(get, state) {
 // Of an Office file, from what its zip holds: { text, names, hidden }. `names`: its parts that may be shown;
 // `hidden`: how many others are protected. null: not an Office file (an archive, see archives.mjs).
 export function fromOffice(all, denyPaths) {
-  const entries = all.filter((e) => !deniedName(e.name, denyPaths)), names = entries.map((e) => e.name), missed = [], state = { cut: false };
+  const entries = all.filter((e) => !guarded(e, denyPaths)), names = entries.map((e) => e.name), missed = [], state = { cut: false };
   const by = new Map(entries.map((e) => [e.name, e])), has = (n) => by.has(n);
   const get = (n) => { const e = by.get(n); if (!e) return ""; const b = e.read(); if (!b) { missed.push(n); return ""; } return (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff) ? textOf(b) || "" : b.toString("utf8"); };
   const found = (text) => ({ names, hidden: all.length - entries.length, archive: false, text: cut(text) + (state.cut && text.length <= MOST ? "\n[cut here: the file is longer]" : "") + (missed.length ? `\n\n[These parts are too large or damaged, and are not here: ${missed.slice(0, 20).join(", ")}]` : "") });
@@ -239,16 +271,19 @@ export function fromOffice(all, denyPaths) {
 }
 
 // ---------- the programs of the computer ----------
-export const run = (bin, args) => new Promise((done) => {
-  execFile(bin, args, { timeout: 30_000, maxBuffer: 20 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (e, out) => done(e ? null : out)).stdin?.end();
+// `until`: when all of the work must be over.
+export const run = (bin, args, until = Infinity) => new Promise((done) => {
+  const left = until - Date.now();
+  if (left < 100) return done(null);
+  track(execFile(bin, args, { timeout: Math.min(30_000, left), maxBuffer: 20 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (e, out) => done(e ? null : out))).stdin?.end();
 });
 const PDF_MAC = 'ObjC.import("Quartz"); function run(a) { const d = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0])); return d.isNil() ? "" : d.string.js || ""; }';
 // The text of a PDF: poppler where it is installed, or what macOS has. null: none, or a scanned document.
-export async function pdfText(path) {
+export async function pdfText(path, until) {
   const made = (t) => (t ? tidy(t.slice(0, MOST * 2).replace(/\f/g, "\n")) : "");
-  const t = made(await run("pdftotext", ["-layout", "-enc", "UTF-8", path, "-"])) || (process.platform === "darwin" ? made(await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", PDF_MAC, path])) : "");
+  const t = made(await run("pdftotext", ["-layout", "-enc", "UTF-8", path, "-"], until)) || (process.platform === "darwin" ? made(await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", PDF_MAC, path], until)) : "");
   return t ? cut(t) : null;
 }
 // Older Word files and RTF, with what macOS has.
-export const oldText = async (path) => { const t = process.platform === "darwin" ? tidy((await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", "--", path])) || "") : ""; return t ? cut(t) : null; };
+export const oldText = async (path, until) => { const t = process.platform === "darwin" ? tidy((await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", "--", path], until)) || "") : ""; return t ? cut(t) : null; };
 export const toJpeg = async (from, to) => process.platform === "darwin" && (await run("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "3000", from, "--out", to])) !== null;
