@@ -149,6 +149,8 @@ export function runProcess(cmd, args, { cwd, env, timeoutMs, onLine, shell = fal
 export function killAll(sig = "SIGTERM") {
   for (const c of running) killTree(c, sig);
 }
+// A program that is not an agent, stopped with the rest.
+export function track(child) { running.add(child); const off = () => running.delete(child); child.once("error", off); child.once("close", off); return child; }
 export const anyRunning = () => running.size > 0;
 
 // ---------- loop guard ----------

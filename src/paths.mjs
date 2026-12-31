@@ -56,6 +56,7 @@ export const jobsDir = () => join(stateDir(), "jobs");
 export const logFile = () => join(stateDir(), "brighella.log");
 export const spawnedDir = () => join(stateDir(), "spawned");
 // The address of the watch page that is running, token included: refused to every agent.
+export const lookDir = () => resolve(stateDir(), "looking"); // archives being checked: no agent may read there
 export const pageFile = () => resolve(stateDir(), "watch.json");
 export const callsFile = () => join(stateDir(), "calls.log");
 

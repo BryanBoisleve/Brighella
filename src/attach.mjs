@@ -8,8 +8,8 @@ import { AGENT_LIST } from "./agents/index.mjs";
 import { effective, readsStrictly } from "./config.mjs";
 import { deniedName } from "./deny.mjs";
 import { UserError } from "./errors.mjs";
-import { look } from "./archives.mjs";
-import { oldText, pdfText, textOf, toJpeg } from "./extract.mjs";
+import { look, sweep } from "./archives.mjs";
+import { guarded, oldText, pdfText, textOf, toJpeg } from "./extract.mjs";
 import { MAX } from "./images.mjs";
 import { privateState, stateDir } from "./paths.mjs";
 import { promptLimit } from "./run.mjs";
@@ -61,6 +61,7 @@ export async function keep(name, bytes) {
   return { id, name: own, kind: about.kind };
 }
 export function prune() {
+  sweep();
   const before = Date.now() - effective(null).values.retention_days * 86_400_000;
   let all = [];
   try { all = readdirSync(dir()); } catch { return; }
@@ -85,7 +86,7 @@ export function withFiles(text, ids, adapter) {
   // The settings as they are now, which may not be those of when it was attached.
   for (const f of files) {
     refuse(f.name, deniedName(f.given, rules) || deniedName(f.name, rules));
-    if (f.names?.some((n) => deniedName(n, rules))) throw new UserError(`${f.name} holds files that your settings protect now (deny_paths). Attach it again.`);
+    if (f.names?.some((name) => guarded({ name }, rules))) throw new UserError(`${f.name} holds files that your settings protect now (deny_paths). Attach it again.`);
   }
   if (images.length && !["option", "read"].includes(adapter.images)) throw new UserError(`${adapter.label} only opens pictures that are in the folder of the conversation. Put the picture there and name it in your message, or choose another AI.`);
   if (images.length > MAX) throw new UserError(`At most ${MAX} pictures in a message.`);
