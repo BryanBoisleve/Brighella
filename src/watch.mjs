@@ -49,6 +49,7 @@ async function readBody(req, most = 300_000) {
   try { b = JSON.parse(text); } catch { throw new UserError("bad request"); }
   return b && typeof b === "object" && !Array.isArray(b) ? b : {};
 }
+let turn = Promise.resolve(); // one file at a time, whatever the number of pages: each is held in memory
 async function readBytes(req) {
   const all = [];
   let size = 0;
@@ -188,7 +189,7 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       }
       if (get && u.pathname === "/api/memory") return json(200, memoryOf(u.searchParams.get("project") || ""));
       if (get && u.pathname === "/api/tasks/choices") return json(200, { agents: await cached("chat agents", 300_000, () => chats.choices(adapters())), folders: projects().map((p) => p.dir) });
-      if (post && u.pathname === "/api/chat/attach") { chats.allowed(); return json(200, await keepFile(u.searchParams.get("name"), await readBytes(req))); }
+      if (post && u.pathname === "/api/chat/attach") { chats.allowed(); const mine = turn.then(async () => keepFile(u.searchParams.get("name"), await readBytes(req))); turn = mine.catch(() => {}); return json(200, await mine); }
       if (post) {
         const b = await readBody(req);
         const changed = (...keys) => keys.forEach((k) => kept.delete(k));
@@ -251,10 +252,12 @@ export function startWatch({ port = 0, open = true, host = "127.0.0.1", auto = f
       gateway.setAddress(`http://127.0.0.1:${addr.port}`);
       chats.repair().catch(() => {});
       pruneFiles();
+      const clean = setInterval(pruneFiles, 86_400_000);
+      clean.unref();
       const stopTasks = tasks.keepTasks(adapters);
       const url = `http://127.0.0.1:${addr.port}/?t=${token}`;
       if (open) openBrowser(link());
-      resolve({ url, port: addr.port, token, asked: () => asked, close: () => { stopTasks(); return new Promise((r) => srv.close(r)); } });
+      resolve({ url, port: addr.port, token, asked: () => asked, close: () => { stopTasks(); clearInterval(clean); return new Promise((r) => srv.close(r)); } });
     });
   });
 }
