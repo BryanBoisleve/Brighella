@@ -71,7 +71,7 @@ test("on request, one page for everybody: a tab that is open is not opened twice
   const s = withBrowser();
   try {
     assert.match((await ask(s, {}, "list_jobs", { open_page: true })).text, /Opening the page/);
-    assert.ok(await until(() => s.opened().length === 1));
+    assert.ok(await until(() => s.opened().length === 1 && s.page()), "the tab can open just before the page is written down");
     const p = s.page();
     // By hand: the same page again.
     const out = cli(s.env, "watch");
